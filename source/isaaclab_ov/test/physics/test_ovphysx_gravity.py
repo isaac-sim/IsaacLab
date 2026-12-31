@@ -97,14 +97,14 @@ def test_gravity_event_changes_rigid_body_motion(device: str, monkeypatch: pytes
 
         # A failed update may already have changed native gravity. Re-requesting
         # the last successful value must restore it rather than hit the cache.
-        wait_task = PhysX.wait_task
+        wait = PhysX.wait_op if hasattr(PhysX, "wait_op") else PhysX.wait_task
 
         def finish_then_fail(physx: PhysX, operation: object) -> None:
-            wait_task(physx, operation)
+            wait(physx, operation)
             raise RuntimeError("control completion failed")
 
         with monkeypatch.context() as failed_update:
-            failed_update.setattr(PhysX, "wait_task", finish_then_fail)
+            failed_update.setattr(PhysX, wait.__name__, finish_then_fail)
             with pytest.raises(RuntimeError, match="control completion failed"):
                 set_gravity((0.0, 0.0, 0.0))
         set_gravity((0.0, 0.0, -9.81))

@@ -29,6 +29,9 @@ __all__ = [
     "NewtonRaycastSensorData",
     "RayCaster",
     "RayCasterCamera",
+    "TactileSensor",
+    "TactileSensorCfg",
+    "TactileSensorData",
 ]
 
 from .contact_sensor import (
@@ -56,3 +59,4 @@ from .ray_caster import (
     RayCaster,
     RayCasterCamera,
 )
+from .tactile_sensor import TactileSensor, TactileSensorCfg, TactileSensorData

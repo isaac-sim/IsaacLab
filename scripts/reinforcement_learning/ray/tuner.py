@@ -6,16 +6,14 @@ import argparse
 import importlib.util
 import logging
 import os
-import random
+import secrets
 import shlex
-import subprocess
 import sys
-from time import sleep, time
+from time import monotonic, sleep
 
 import ray
 import util
 from ray import air, tune
-from ray.tune import Callback
 from ray.tune.progress_reporter import ProgressReporter
 from ray.tune.search.optuna import OptunaSearch
 from ray.tune.search.repeater import Repeater
@@ -87,17 +85,31 @@ class IsaacLabTuneTrainable(tune.Trainable):
     def setup(self, config: dict) -> None:
         """Get the invocation command, return quick for easy scheduling."""
         self.data = None
-        self.time_since_last_proc_response = 0.0
+        self.proc = None
         self.invoke_cmd = util.get_invocation_command_from_cfg(cfg=config, python_cmd=PYTHON_EXEC, workflow=WORKFLOW)
         print(f"[INFO]: Recovered invocation with {self.invoke_cmd}")
         self.experiment = None
 
     def reset_config(self, new_config: dict):
         """Allow environments to be reused by fetching a new invocation command"""
+        self.cleanup()
         self.setup(new_config)
         return True
 
+    def cleanup(self) -> None:
+        """Stop this worker's training process group on trial stop or actor reuse."""
+        if self.proc is not None:
+            util.stop_experiment(self.proc)
+            self.proc = None
+
     def step(self) -> dict:
+        try:
+            return self._step()
+        except BaseException:
+            self.cleanup()
+            raise
+
+    def _step(self) -> dict:
         if self.experiment is None:  # start experiment
             # When including this as first step instead of setup, experiments get scheduled faster
             # Don't want to block the scheduler while the experiment spins up
@@ -118,8 +130,8 @@ class IsaacLabTuneTrainable(tune.Trainable):
                 }
                 return self.data
             self.experiment = experiment
-            print(f"[INFO]: Tuner recovered experiment info {experiment}")
             self.proc = experiment["proc"]
+            print(f"[INFO]: Tuner recovered experiment info {experiment}")
             self.experiment_name = experiment["experiment_name"]
             self.isaac_logdir = experiment["logdir"]
             self.tensorboard_logdir = self.isaac_logdir + "/" + self.experiment_name
@@ -127,48 +139,23 @@ class IsaacLabTuneTrainable(tune.Trainable):
 
         if self.proc is None:
             raise ValueError("Could not start trial.")
-        proc_status = self.proc.poll()
-        if proc_status is not None:  # process finished, signal finish
-            self.data["done"] = True
-            print(f"[INFO]: Process finished with {proc_status}, returning...")
-        else:  # wait until the logs are ready or fresh
+        deadline = monotonic() + PROCESS_RESPONSE_TIMEOUT
+        while util.experiment_running(self.proc):
             data = util.load_tensorboard_logs(self.tensorboard_logdir)
+            if data:
+                previous = {k: v for k, v in (self.data or {}).items() if k != "done"}
+                if not util._dicts_equal({k: v for k, v in data.items() if k != "done"}, previous):
+                    self.data = data
+                    self.data["done"] = False
+                    return self.data
+            if monotonic() >= deadline:
+                logger.warning("Training workflow process is not responding, terminating...")
+                break
+            sleep(2)  # Lazy report metrics to avoid performance overhead
 
-            while data is None:
-                data = util.load_tensorboard_logs(self.tensorboard_logdir)
-                proc_status = self.proc.poll()
-                if proc_status is not None:
-                    break
-                sleep(2)  # Lazy report metrics to avoid performance overhead
-
-            if self.data is not None:
-                data_ = {k: v for k, v in data.items() if k != "done"}
-                self_data_ = {k: v for k, v in self.data.items() if k != "done"}
-                unresponsiveness_start_time = time()
-                while util._dicts_equal(data_, self_data_):
-                    self.time_since_last_proc_response = time() - unresponsiveness_start_time
-                    data = util.load_tensorboard_logs(self.tensorboard_logdir)
-                    data_ = {k: v for k, v in data.items() if k != "done"}
-                    proc_status = self.proc.poll()
-                    if proc_status is not None:
-                        break
-                    if self.time_since_last_proc_response > PROCESS_RESPONSE_TIMEOUT:
-                        self.time_since_last_proc_response = 0.0
-                        logger.warning("Training workflow process is not responding, terminating...")
-                        self.proc.terminate()
-                        try:
-                            self.proc.wait(timeout=20)
-                        except subprocess.TimeoutExpired:
-                            print("[ERROR]: The process did not terminate within timeout duration.")
-                            self.proc.kill()
-                            self.proc.wait()
-                        self.data = data
-                        self.data["done"] = True
-                        return self.data
-                    sleep(2)  # Lazy report metrics to avoid performance overhead
-
-            self.data = data
-            self.data["done"] = False
+        self.cleanup()
+        final_data = util.load_tensorboard_logs(self.tensorboard_logdir)
+        self.data = {**(final_data or self.data or {}), "done": True}
         return self.data
 
     def default_resource_request(self):
@@ -214,26 +201,6 @@ class LogExtractionErrorStopper(tune.Stopper):
             return True
         else:
             return False
-
-
-class ProcessCleanupCallback(Callback):
-    """Callback to clean up processes when trials are stopped."""
-
-    def on_trial_error(self, iteration, trials, trial, error, **info):
-        """Called when a trial encounters an error."""
-        self._cleanup_trial(trial)
-
-    def on_trial_complete(self, iteration, trials, trial, **info):
-        """Called when a trial completes."""
-        self._cleanup_trial(trial)
-
-    def _cleanup_trial(self, trial):
-        """Clean up processes for a trial using SIGKILL."""
-        try:
-            subprocess.run(["pkill", "-9", "-f", f"rid {trial.config['runner_args']['-rid']}"], check=False)
-            sleep(5)
-        except Exception as e:
-            print(f"[ERROR]: Failed to cleanup trial {trial.trial_id}: {e}")
 
 
 def invoke_tuning_run(
@@ -300,7 +267,6 @@ def invoke_tuning_run(
         run_config = air.RunConfig(
             storage_path="/tmp/ray",
             name=f"IsaacRay-{args.cfg_class}-tune",
-            callbacks=[ProcessCleanupCallback()],
             verbose=1,
             checkpoint_config=air.CheckpointConfig(
                 checkpoint_frequency=0,  # Disable periodic checkpointing
@@ -321,15 +287,15 @@ def invoke_tuning_run(
         run_config = ray.train.RunConfig(
             name="mlflow",
             storage_path="/tmp/ray",
-            callbacks=[ProcessCleanupCallback(), mlflow_callback],
+            callbacks=[mlflow_callback],
             checkpoint_config=ray.train.CheckpointConfig(checkpoint_frequency=0, checkpoint_at_end=False),
             stop=stoppers,
             progress_reporter=progress_reporter,
         )
     else:
         raise ValueError("Unrecognized run mode.")
-    # RID isn't optimized as it is sampled from, but useful for cleanup later
-    cfg["runner_args"]["-rid"] = tune.sample_from(lambda _: str(random.randint(int(1e9), int(1e10) - 1)))
+    # Keep the ten-digit run identifier for training workflows.
+    cfg["runner_args"]["-rid"] = tune.sample_from(lambda _: str(1_000_000_000 + secrets.randbelow(9_000_000_000)))
     # Configure the tuning job
     tuner = tune.Tuner(
         IsaacLabTuneTrainable,

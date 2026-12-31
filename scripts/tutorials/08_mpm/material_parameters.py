@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -239,7 +238,6 @@ parser.add_argument(
     help="Compress sphere specimens with a descending kinematic plate after they settle.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 
 if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
@@ -551,10 +549,10 @@ def run_simulator(sim, scene) -> None:
     count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
         update_press(scene, count * sim_dt)
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 
@@ -563,7 +561,7 @@ def main() -> None:
     configure_console_logging(vars(args_cli))
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)

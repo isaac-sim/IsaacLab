@@ -17,5 +17,7 @@ gym.register(
         "env_cfg_entry_point": f"{__name__}.franka_env_cfg:FrankaLiftEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaLiftPPORunnerCfg",
         "default_agent": "rsl_rl",
+        # Isaac-Lift-Franka's checkpoints do not fit: this task observes a cube's pose, not a point cloud
+        "pretrained_checkpoint_task": "Isaac-Lift-Franka-MDP2",
     },
 )

@@ -29,13 +29,14 @@ parser.add_argument("--num_segments", type=int, default=20, help="Number of segm
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--physics", default="newton_vbd", choices=["newton_vbd"], help="Physics backend.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 if args_cli.num_cables < 1:
     parser.error("--num_cables must be at least 1.")
 if args_cli.num_segments < 2:
     parser.error("--num_segments must be at least 2.")
+
+from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, CableObjectCfg
@@ -118,20 +119,19 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, max
             reset_cables(scene.cable_objects)
             print("[INFO]: Resetting cable state...")
 
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 
 def main() -> None:
     """Launch and run the cable pile example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    physics = NewtonCfg(solver_cfg=VBDSolverCfg(iterations=20), num_substeps=8)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=physics)
     scene_cfg = CablesSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
-        physics_cfg.solver_cfg.iterations = 20
-        physics_cfg.num_substeps = 8
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(2.0, 2.0, 1.0), target=(0.0, 0.0, 0.25))
 

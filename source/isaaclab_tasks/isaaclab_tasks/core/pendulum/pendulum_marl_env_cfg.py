@@ -28,7 +28,6 @@ class PendulumPhysicsCfg(PresetCfg):
     """Physics presets for the multi-agent pendulum environment."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=5,

@@ -47,7 +47,6 @@ def test_ci_activation_and_runner_selection() -> None:
         "continue_on_error": activation.get("continue-on-error", False),
         "cases": cases,
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
-        "perf_route": jobs["performance-regression-route"]["if"],
         "curobo": jobs["build-curobo"]["if"],
         "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
@@ -83,14 +82,13 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     assert.deepEqual(
       [
         evaluate(input.runner),
-        evaluate(input.perf_route),
         evaluate(input.curobo),
         evaluate(input.stop.if),
         evaluate(input.cancel),
         evaluate(input.ovstage),
       ],
       [activated ? ['self-hosted', 'gpu'] : ['ubuntu-latest'],
-       eventName === 'pull_request' && activated, activated, !activated, expectedCancel, expectedOvstage],
+       activated, !activated, expectedCancel, expectedOvstage],
       name);
   }
 })();
@@ -99,37 +97,6 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     assert result.returncode == 0, result.stderr
     stopped = subprocess.run(["bash", "-e", "-c", data["stop"]["run"]], capture_output=True, text=True)
     assert stopped.returncode != 0, "Unactivated PR explanation step exited successfully"
-
-
-def test_parallel_baseline_route() -> None:
-    route = yaml.safe_load(_WORKFLOW.read_text())["jobs"]["performance-regression-route"]["steps"][0]
-    script = """
-const source = require('node:fs').readFileSync(0, 'utf8');
-const assert = require('node:assert/strict');
-const run = new (Object.getPrototypeOf(async function() {}).constructor)('github', 'context', source);
-const context = {repo: {owner: 'owner', repo: 'lab'}, payload: {pull_request: {number: 42, head: {ref: 'feature'}}}};
-process.env.BASE_COMMIT = 'base';
-(async () => {
-  for (const [label, runCount, artifacts, artifactCount, expected] of [
-    ['fresh', 1, [], 0, true], ['reusable on retry', 1, [{expired: false}], 1, false],
-    ['expired', 1, [{expired: true}], 1, true], ['partial run list', 2, [], 0, false],
-    ['partial artifact list', 1, [], 1, false],
-  ]) {
-    const actions = {
-      listWorkflowRuns: async ({branch}) => {
-        assert.equal(branch, 'feature');
-        return {data: {workflow_runs: [{run_attempt: 2}], total_count: runCount}};
-      },
-      listArtifactsForRepo: async ({name}) => {
-        assert.match(name, /^performance-pr-baseline-42-base-[12]$/);
-        return {data: name.endsWith('-2') ? {artifacts, total_count: artifactCount} : {artifacts: [], total_count: 0}};
-      },
-    };
-    assert.equal(await run({rest: {actions}}, context), expected, label);
-  }
-})();
-"""
-    subprocess.run(["node", "-e", script], input=route["with"]["script"], text=True, check=True)
 
 
 def test_run_docker_ci_command_options(tmp_path: Path) -> None:
@@ -323,8 +290,7 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         "CI_IMAGE_TAG": "fixture-image",
     }
     expected_mounts = {
-        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}"
-        for path, mode in (("source", "rw"), ("scripts", "ro"), ("apps", "ro"))
+        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}" for path, mode in (("source", "rw"), ("scripts", "ro"))
     }
     for path in ("source/isaaclab/isaaclab/benchmark", "source/isaaclab/isaaclab/utils/timer.py"):
         expected_mounts.add(f"{controller}/measurement/{path}:/workspace/isaaclab/{path}:ro")
@@ -349,11 +315,14 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
                 f"Missing or incorrect Docker source mounts: {sorted(expected_mounts - mounts)};"
                 f" observed: {sorted(mounts)}"
             )
+            cache = Path(next(mount.split(":")[0] for mount in mounts if mount.endswith(":/tmp/dependency-cache")))
+            assert cache.is_dir()
             process.send_signal(stop_signal)
             # GitHub escalates cancellation after 7.5 s + 2.5 s, then kills the process tree.
             stdout, stderr = process.communicate(timeout=10)
             assert process.returncode == 128 + stop_signal, (stop_signal.name, stdout + stderr)
             assert not (tmp_path / "running-container").exists(), stop_signal.name
+            assert not cache.exists()
             try:
                 os.kill(started["pid"], 0)
             except ProcessLookupError:

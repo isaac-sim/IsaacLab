@@ -65,7 +65,6 @@ def test_tiled_lidar_returns_are_local_to_each_environment(task):
     env = None
     try:
         env = gym.make(task, cfg=env_cfg)
-        env.unwrapped.sim._app_control_on_stop_handle = None
         env.reset()
         actions = torch.zeros(env.action_space.shape, device=env.unwrapped.device)
         with torch.inference_mode():

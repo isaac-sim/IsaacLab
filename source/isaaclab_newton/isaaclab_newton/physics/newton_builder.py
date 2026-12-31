@@ -19,7 +19,10 @@ from newton.usd import SchemaResolver, SchemaResolverMjc, SchemaResolverNewton, 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.utils import checked_apply
+from isaaclab.utils.mesh import read_triangle_mesh
 
+# Register the BAM USD schema even when Newton builds only the visual model for another physics backend.
+from ..actuators import bam  # noqa: F401
 from .newton_manager_cfg import NewtonCfg, NewtonShapeCfg, NewtonSolverCfg
 
 logger = logging.getLogger(__name__)
@@ -56,15 +59,13 @@ def inject_terrain_heightfields(
         )
         if mesh_prim is None:
             continue
-        mesh = UsdGeom.Mesh(mesh_prim)
-        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
-        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get(), dtype=np.int32)
+        points, faces = read_triangle_mesh(mesh_prim)
         # Transform vertices into world frame (USD uses row-vector convention).
         mat = np.array(xform_cache.GetLocalToWorldTransform(mesh_prim), dtype=np.float64).reshape(4, 4)
         world = (points @ mat[:3, :3] + mat[3, :3]).astype(np.float32)
         wp_mesh = wp.Mesh(
             points=wp.array(world, dtype=wp.vec3, device=device),
-            indices=wp.array(faces, dtype=wp.int32, device=device),
+            indices=wp.array(faces.ravel(), dtype=wp.int32, device=device),
         )
         heightfield, xform = Heightfield.create_from_mesh(wp_mesh, resolution)
         # The mesh path identifies the collider that the heightfield replaces.
@@ -72,7 +73,7 @@ def inject_terrain_heightfields(
         logger.info(
             "Converted terrain collider %s (%d faces) to a %dx%d heightfield.",
             prim.GetPath().pathString,
-            faces.shape[0] // 3,
+            len(faces),
             heightfield.nrow,
             heightfield.ncol,
         )

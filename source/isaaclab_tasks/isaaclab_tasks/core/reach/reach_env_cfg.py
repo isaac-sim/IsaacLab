@@ -40,7 +40,6 @@ class ReachPhysicsCfg(PresetCfg):
     """Physics backend presets for the reach environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-    physx: OvPhysxCfg = ovphysx
 
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(

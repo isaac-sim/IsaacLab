@@ -3,6 +3,91 @@ Changelog
 
 .. towncrier release notes start
 
+5.3.0 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`MDP2Env.recompose` to switch a running environment to another config, such as with an object and a
+  reward added, at a control step or a full reset. A worker builds it while the environment steps.
+
+Changed
+^^^^^^^
+
+* Batched cyclic garbage collection during MDP2 environment construction to reduce startup time.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_experimental.envs.MDP2Env` reading prims from the current stage instead of its own
+  simulation's stage when it builds or updates a task.
+
+
+5.2.4 (2026-12-30)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed floating-point rounding shifting aligned MDP2 and Warp environment episode limits by one step.
+
+
+5.2.3 (2026-12-29)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed cyclic configuration references causing unbounded recursion during Warp frontend term discovery.
+
+
+5.2.2 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed Kit reset rendering from the deprecated Warp environments. Camera sensors handle refresh after reset.
+
+
+5.2.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Replaced the ``isaaclab_experimental.mdp2.uses`` constructors with typed terms: terms defined with
+  :func:`~isaaclab_experimental.mdp2.typed_term`, such as ``mdp2.mdp.joint_pos_rel``, are called to construct their
+  uses, and ``mdp2.mdp.reset_joints`` takes the term's ``offset`` and ``scale`` ranges.
+
+
+5.2.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added config class roles and observation groups to :class:`~isaaclab_experimental.mdp2.TaskCfg`, converted by
+  :meth:`~isaaclab_experimental.mdp2.TaskCfg.to_task_cfg`, and use constructors in
+  :mod:`~isaaclab_experimental.mdp2.uses`.
+
+Fixed
+^^^^^
+
+* Fixed :data:`~isaaclab_experimental.mdp2.mdp.bad_orientation` missing upside-down roots on the Torch backend
+  when rounding pushed the projected gravity outside the domain of ``acos``.
+
+
+5.1.3 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated experimental environments to call ``SimulationContext.step_visualization()``.
+
+
 5.1.2 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

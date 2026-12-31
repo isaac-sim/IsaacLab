@@ -808,7 +808,7 @@ def test_volume_deformable_reads_writes_targets_materials_and_steps():
         # A forced re-warm replaces the attached stage, so the deformable bindings are rebuilt.
         original_view = deformable.root_view
         original_binding = original_view.binding_for(TT.DEFORMABLE_SIM_NODAL_POSITION)
-        sim.backend_manager._warmup_done = False
+        sim.backend_manager._request_stage_reload()
         sim.reset()
 
         assert deformable.is_initialized

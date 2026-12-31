@@ -7,6 +7,7 @@
 
 import gc
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -255,7 +256,7 @@ def test_close_surfaces_stored_stop_errors():
 
 @pytest.mark.parametrize("renderer_first", [False, True])
 @pytest.mark.parametrize("fail_cleanup", [False, True])
-def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, renderer_first, fail_cleanup):
+def test_close_releases_renderers_before_native_backends(monkeypatch, renderer_first, fail_cleanup):
     """Creation order and cleanup failures do not change ownership or teardown phases."""
     import isaaclab.sim.simulation_context as context_module
     from isaaclab.sim import BackendCfg, SimulationContext
@@ -305,14 +306,14 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
                 cfg_type(class_type=lambda cfg, *, sim=None, name=name, error=error: Resource(name, error))
             )
     context.get_or_create_backend(SimpleNamespace(class_type=lambda cfg: Resource("data")))
-    monkeypatch.setattr(SimulationContext, "_instance", context)
+    monkeypatch.setattr(SimulationContext, "_open", [context])
     monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: events.append("stage"))
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: events.append("cache"))
     monkeypatch.setattr(context_module.gc, "collect", lambda: events.append("gc"))
 
     if fail_cleanup:
         with pytest.raises(RuntimeError, match=r"5 error\(s\) occurred during teardown") as exc_info:
-            SimulationContext.clear_instance()
+            context.close()
         assert str(exc_info.value) == (
             "SimulationContext.close(): 5 error(s) occurred during teardown: "
             "RuntimeError: STOP failed; RuntimeError: physics close failed; OSError: renderer failed; "
@@ -320,9 +321,9 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
         )
         assert str(exc_info.value.__cause__) == "STOP failed"
     else:
-        SimulationContext.clear_instance()
+        context.close()
 
-    SimulationContext.clear_instance()
+    context.close()
     assert events == [
         "stop",
         *([] if fail_cleanup else ["visualizer_failed_stop", "visualizer_last_stop"]),
@@ -344,54 +345,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
     assert context._pending_visualizers == []
     assert context._backend_registry == []
     assert context.clone_contexts == {}
-    assert SimulationContext.instance() is None
-
-
-def test_clear_instance_drops_owned_context_references_before_garbage_collection(monkeypatch):
-    """The singleton and method-local context references are gone before garbage collection."""
-    import isaaclab.sim.simulation_context as context_module
-    from isaaclab.sim import SimulationContext
-
-    class Manager:
-        def close(self):
-            pass
-
-    class RenderContext:
-        def close(self):
-            pass
-
-    class Context(SimulationContext):
-        def __init__(self):
-            pass
-
-        def stop(self):
-            pass
-
-    context = Context()
-    context.backend_manager = Manager()
-    context.stage = None
-    context._render_context = RenderContext()
-    context._visualizers = []
-    context._pending_visualizers = []
-    context._backend_registry = []
-    context.clone_contexts = {}
-    context_ref = weakref.ref(context)
-    context_alive_during_gc = []
-
-    monkeypatch.setattr(SimulationContext, "_instance", context)
-    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: None)
-    monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: None)
-    monkeypatch.setattr(
-        context_module.gc,
-        "collect",
-        lambda: context_alive_during_gc.append(context_ref() is not None),
-    )
-    del context
-
-    SimulationContext.clear_instance()
-
-    assert context_alive_during_gc == [False]
-    assert context_ref() is None
+    assert SimulationContext.open_simulations() == ()
 
 
 def test_class_level_runtime_access_forwards_to_active_manager(monkeypatch):
@@ -405,7 +359,7 @@ def test_class_level_runtime_access_forwards_to_active_manager(monkeypatch):
     manager._device = "cuda:1"
     manager.views["/World/Robot"] = "view"
     sim = SimpleNamespace(backend_manager=manager)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
 
     with pytest.warns(DeprecationWarning, match="sim.backend_manager.get_device"):
         assert _TestManager.get_device() == "cuda:1"
@@ -417,7 +371,7 @@ def test_class_level_runtime_access_forwards_to_active_manager(monkeypatch):
     # A class that the active manager is not an instance of has nothing to forward to.
     with pytest.raises(TypeError, match="instance method"):
         _OtherManager.get_device()
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     with pytest.raises(TypeError, match="instance method"):
         _TestManager.get_device()
 
@@ -437,20 +391,53 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
     from isaaclab.sim import SimulationContext
 
     manager = _TestManager(None)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: SimpleNamespace(backend_manager=manager))
     with pytest.warns(DeprecationWarning, match="Data\\(\\) without backend_manager"):
         assert _TestManager._deprecated_active("Data()") is manager
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     with pytest.raises(RuntimeError, match="requires backend_manager"):
         _TestManager._deprecated_active("Data()")
 
 
+@pytest.mark.parametrize("body,cleanup", [(KeyboardInterrupt, RuntimeError), (ValueError, KeyboardInterrupt)])
+def test_launch_leaves_simulations_created_by_other_workers_open(monkeypatch, body, cleanup):
+    """An interrupted launch releases its own simulation and leaves the worker running."""
+    from isaaclab.app import launch_simulation
+    from isaaclab.sim import SimulationCfg, SimulationContext
+
+    with (
+        ThreadPoolExecutor(1) as worker,
+        pytest.raises(KeyboardInterrupt) as interrupted,
+        launch_simulation(SimulationCfg(device="cpu")) as cfg,
+    ):
+        local = SimulationContext(cfg)
+        other = worker.submit(SimulationContext, SimulationCfg(device="cpu")).result()
+        close = local.close
+
+        def fail_close():
+            close()
+            raise cleanup("close failed")
+
+        monkeypatch.setattr(local, "close", fail_close)
+        raise body("body failed")
+    try:
+        assert not local.stage
+        if body is KeyboardInterrupt:
+            assert any("close failed" in note for note in interrupted.value.__notes__)
+        assert SimulationContext.from_stage(other.stage) is other
+    finally:
+        other.close()
+
+
 def test_simulations_coexist_and_close_on_their_own():
-    """Each new simulation becomes the current one on a stage of its own, also when the current stage is another
-    simulation's, and one closes while another stays current."""
+    """Each simulation owns a stage, which finds it on any thread, and one closes while another stays open."""
     from pxr import UsdUtils
 
     import isaaclab.sim as sim_utils
+    from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+    from isaaclab.assets.asset import Asset
+    from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+    from isaaclab.sensors import MultiMeshRayCasterCfg, patterns
     from isaaclab.sim import SimulationContext
 
     sim_utils.create_new_stage()
@@ -458,50 +445,110 @@ def test_simulations_coexist_and_close_on_their_own():
     first, second = simulations
     cache = UsdUtils.StageCache.Get()
     try:
-        assert SimulationContext.instance() is second
-        assert first.stage != second.stage
+        assert SimulationContext.open_simulations() == (first, second)
+        assert SimulationContext.from_stage() is second
+        assert SimulationContext.from_stage(first.stage) is first
+        with sim_utils.use_stage(first.stage):
+            assert SimulationContext.from_stage() is first
+        with ThreadPoolExecutor(1) as worker:  # A new thread has no current stage
+            assert worker.submit(SimulationContext.from_stage).result() is None
+        # Standalone authoring and later edits are also bound to the owner, even at identical paths.
+        cfg = AssetBaseCfg(prim_path="/World/Probe", spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)))
+        probe = Asset(cfg, first)
+        sibling = Asset(cfg, second)
+        probe.set_visibility(False)
+        assert probe.prim.GetAttribute("visibility").Get() == "invisible"
+        assert sibling.prim.GetAttribute("visibility").Get() == "inherited"
+        first.clear_stage()
+        assert not probe.prim and sibling.prim
+        # Scenes build and resolve their prims on the stage of their own simulation, not on the current one.
+        ready_stages = []
+        for sim, num_envs in ((first, 2), (second, 3)):
+            cfg = InteractiveSceneCfg(num_envs=num_envs, env_spacing=1.0)
+            cfg.cube = RigidObjectCfg(
+                prim_path="{ENV_REGEX_NS}/Cube",
+                spawn=sim_utils.CuboidCfg(
+                    size=(0.1, 0.1, 0.1),
+                    rigid_props=sim_utils.RigidBodyPropertiesCfg(),
+                    collision_props=sim_utils.CollisionPropertiesCfg(),
+                ),
+            )
+            # Both scenes have a mesh at this path, with another height.
+            cfg.table = AssetBaseCfg(prim_path="/World/Table", spawn=sim_utils.MeshCuboidCfg(size=(9.0, 9.0, num_envs)))
+            cfg.scanner = MultiMeshRayCasterCfg(
+                prim_path="{ENV_REGEX_NS}/Cube",
+                offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 5.0)),
+                pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
+                mesh_prim_paths=["/World/Table"],
+            )
+            scene = InteractiveScene(cfg, sim)
+            sim.backend_manager.register_callback(
+                lambda _: ready_stages.append(sim_utils.get_current_stage()), PhysicsEvent.PHYSICS_READY
+            )
+            sim.reset()
+            assert scene["cube"].num_instances == num_envs
+            assert scene["scanner"].data.ray_hits_w.torch[..., 2].tolist() == [[num_envs / 2]] * num_envs
+        assert ready_stages == [first.stage, second.stage]
+        assert SimulationContext.from_stage() is second
+        del scene
         simulations.remove(first)
         first.close()
-        # Closing another simulation leaves the current one, and its stage, as they are.
-        assert SimulationContext.instance() is second
+        first.close()  # Does nothing
+        # Closing another simulation leaves the current stage as it is.
+        assert SimulationContext.from_stage() is second
         assert sim_utils.get_current_stage() is second.stage
         assert cache.Contains(second.stage) and not first.stage
     finally:
         for sim in simulations:
             sim.close()
     assert not second.stage
-    assert SimulationContext.instance() is None
+    assert SimulationContext.open_simulations() == ()
 
 
 def test_simulation_with_no_current_stage_makes_its_own():
-    """A simulation built with no current stage makes a new one, rather than take a stage that other code cached."""
+    """A cached standalone stage keeps its USD views when a new simulation becomes current."""
     from pxr import Usd, UsdUtils
 
     import isaaclab.sim as sim_utils
     from isaaclab.sim import SimulationContext
+    from isaaclab.sim.views import FrameView
 
     cached = Usd.Stage.CreateInMemory()
+    cached.DefinePrim("/World/Anchor", "Xform")
     cache = UsdUtils.StageCache.Get()
     cache.Insert(cached)
     sim_utils.close_stage()
     sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
     try:
         assert sim.stage != cached and sim_utils.get_current_stage() == sim.stage
+        assert FrameView("/World/Anchor", "cpu", False, cached).count == 1
     finally:
         sim.close()
         cache.Erase(cached)
 
 
-def test_clearing_a_simulation_closes_its_own_stage():
-    """A simulation closes the stage it was built on, also when another stage became the current one since."""
+def test_standalone_camera_and_teardown_use_the_simulation_stage():
+    """A standalone sensor belongs to the given simulation even when a scratch stage is current."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
+
     import isaaclab.sim as sim_utils
+    from isaaclab.sensors import Camera, CameraCfg
     from isaaclab.sim import SimulationContext
 
-    sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage()
     sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
-    stage = sim.stage
     later = sim_utils.create_new_stage()
-    SimulationContext.clear_instance()
-    assert not stage
-    assert later and sim_utils.get_current_stage() == later
-    sim_utils.close_stage()
+    path = "/World/Camera"
+    cfg = CameraCfg(
+        prim_path=path, width=64, height=64, spawn=sim_utils.PinholeCameraCfg(), renderer_cfg=NewtonWarpRendererCfg()
+    )
+    try:
+        camera = Camera(cfg, sim)
+        assert camera.stage == stage and stage.GetPrimAtPath(path) and not later.GetPrimAtPath(path)
+        assert sim_utils.get_current_stage() == later
+        sim.close()
+        assert not stage
+        assert later and sim_utils.get_current_stage() == later
+    finally:
+        sim.close()
+        sim_utils.close_stage(later)

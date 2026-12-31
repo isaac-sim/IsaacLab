@@ -44,7 +44,6 @@ This file has been modified from the original robomimic version to integrate wit
 """
 
 import argparse
-import contextlib
 import importlib
 import json
 import os
@@ -69,8 +68,6 @@ from robomimic.config import Config, config_factory
 from robomimic.utils.log_utils import DataLogger, PrintLogger
 from torch.utils.data import DataLoader
 
-from isaaclab.app import launch_simulation
-
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.locomanip_pick_place  # noqa: F401
 import isaaclab_tasks.contrib.pick_place  # noqa: F401
@@ -93,31 +90,23 @@ def normalize_hdf5_actions(config: Config, log_dir: str) -> str:
     print(f"Creating normalized dataset at {normalized_path}")
     shutil.copyfile(config.train.data, normalized_path)
 
-    # Open the new dataset and normalize the actions
     with h5py.File(normalized_path, "r+") as f:
-        dataset_paths = [f"/data/demo_{str(i)}/actions" for i in range(len(f["data"].keys()))]
+        demos = f["data"]
+        # Compute global bounds without concatenating all episodes in memory.
+        bounds = []
+        for demo in demos.values():
+            actions = demo["actions"][()]
+            if actions.size:
+                bounds.append((actions.min(), actions.max()))
+        low, high = np.min(bounds), np.max(bounds)
 
-        # Compute the min and max of the dataset
-        dataset = np.array(f[dataset_paths[0]]).flatten()
-        for i, path in enumerate(dataset_paths):
-            if i != 0:
-                data = np.array(f[path]).flatten()
-                dataset = np.append(dataset, data)
+        for demo in demos.values():
+            actions = demo["actions"][()]
+            del demo["actions"]
+            demo["actions"] = 2 * ((actions - low) / (high - low)) - 1
 
-        max = np.max(dataset)
-        min = np.min(dataset)
-
-        # Normalize the actions
-        for i, path in enumerate(dataset_paths):
-            data = np.array(f[path])
-            normalized_data = 2 * ((data - min) / (max - min)) - 1  # Scale to [-1, 1] range
-            del f[path]
-            f[path] = normalized_data
-
-        # Save the min and max values to log directory
-        with open(os.path.join(log_dir, "normalization_params.txt"), "w") as f:
-            f.write(f"min: {min}\n")
-            f.write(f"max: {max}\n")
+    with open(os.path.join(log_dir, "normalization_params.txt"), "w") as f:
+        f.write(f"min: {low}\nmax: {high}\n")
 
     return normalized_path
 
@@ -444,9 +433,4 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    # run training inside a headless Isaac Sim runtime, which validation rollouts in Isaac Lab environments need;
-    # without an Isaac Sim installation there is no runtime to launch, and training itself reads only the dataset
-    from isaaclab_isaacsim.app import KitLauncher
-
-    with launch_simulation(None) if KitLauncher.is_available() else contextlib.nullcontext():
-        main(args)
+    main(args)

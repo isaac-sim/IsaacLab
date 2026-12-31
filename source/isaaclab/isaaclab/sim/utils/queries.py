@@ -461,7 +461,8 @@ def resolve_matching_prims_from_source(
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
     stage = get_current_stage()
-    plan = SimulationContext.instance().get_clone_plan()
+    sim = SimulationContext.from_stage(stage)
+    plan = sim.get_clone_plan() if sim is not None else None
     matches = []
     # Only replicated memberships can remap a path. The first slice contains shared assets.
     if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
@@ -648,6 +649,27 @@ def _is_world_fixed_joint(prim: Usd.Prim) -> bool:
         return "world"
 
     return sorted((resolve(joint.GetBody0Rel()), resolve(joint.GetBody1Rel()))) == ["body", "world"]
+
+
+def get_body_colliders(body: Usd.Prim) -> list[Usd.Prim]:
+    """Get the colliders a rigid body owns, excluding those of the rigid bodies nested below it.
+
+    Args:
+        body: The rigid body prim.
+
+    Returns:
+        The prims with a collision API in the body's subtree, in traversal order.
+    """
+    from pxr import Usd, UsdPhysics  # noqa: PLC0415
+
+    colliders = []
+    prims = iter(Usd.PrimRange(body, Usd.TraverseInstanceProxies()))
+    for prim in prims:
+        if prim != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
+            prims.PruneChildren()
+        elif prim.HasAPI(UsdPhysics.CollisionAPI):
+            colliders.append(prim)
+    return colliders
 
 
 def has_deformable_body_api(prim: Usd.Prim) -> bool:

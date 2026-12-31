@@ -23,10 +23,8 @@ from .deformable_object_data import DeformableObjectData
 from .kernels import (
     enforce_kinematic_targets,
     gather_deformable_defaults,
-    scatter_particles_state_vec6f_index,
-    scatter_particles_state_vec6f_mask,
-    scatter_particles_vec3f_index,
-    scatter_particles_vec3f_mask,
+    scatter_particle_state,
+    scatter_particles,
     vec6f,
     write_nodal_kinematic_target_index,
     write_nodal_kinematic_target_mask,
@@ -169,7 +167,7 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_state_vec6f_index,
+                scatter_particle_state,
                 dim=(env_ids.shape[0], self._particles_per_body),
                 inputs=[nodal_state, env_ids, self._particle_offsets, full_data],
                 outputs=[state.particle_q, state.particle_qd],
@@ -209,7 +207,7 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_index,
+                scatter_particles,
                 dim=(env_ids.shape[0], self._particles_per_body),
                 inputs=[nodal_pos, env_ids, self._particle_offsets, full_data],
                 outputs=[state.particle_q],
@@ -248,7 +246,7 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_index,
+                scatter_particles,
                 dim=(env_ids.shape[0], self._particles_per_body),
                 inputs=[nodal_vel, env_ids, self._particle_offsets, full_data],
                 outputs=[state.particle_qd],
@@ -324,9 +322,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_state_vec6f_mask,
+                scatter_particle_state,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_state, env_mask, self._particle_offsets],
+                inputs=[nodal_state, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_q, state.particle_qd],
                 device=self.device,
             )
@@ -357,9 +355,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_mask,
+                scatter_particles,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_pos, env_mask, self._particle_offsets],
+                inputs=[nodal_pos, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_q],
                 device=self.device,
             )
@@ -389,9 +387,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_mask,
+                scatter_particles,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_vel, env_mask, self._particle_offsets],
+                inputs=[nodal_vel, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_qd],
                 device=self.device,
             )

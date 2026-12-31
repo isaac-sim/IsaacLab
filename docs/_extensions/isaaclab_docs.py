@@ -23,6 +23,8 @@ from docutils.statemachine import StringList
 from sphinx.application import Sphinx
 from sphinx.builders.html import StandaloneHTMLBuilder
 from sphinx.config import Config
+from sphinx.ext.autodoc import FunctionDocumenter, ModuleDocumenter
+from sphinx.ext.autodoc.mock import ismock
 from sphinx.util.docutils import SphinxDirective, SphinxRole
 from sphinx.util.nodes import split_explicit_title
 
@@ -30,7 +32,27 @@ _UPSTREAM_SOURCE_REF_PATTERN = re.compile(r"^(main|develop|release/.*|v[1-9]\d*\
 
 
 class IsaacLabHTMLBuilder(StandaloneHTMLBuilder):
-    """Reuse static images instead of shipping another copy under ``_images``."""
+    """Build page navigation and static assets without duplicating their contents."""
+
+    def prepare_writing(self, docnames):
+        # Sphinx resolves ambiguous short names in insertion order. Restore serial document order
+        # so parallel and serial builds choose the same target.
+        domain = self.env.get_domain("py")
+        domain.data["objects"] = dict(sorted(domain.objects.items(), key=lambda item: item[1].docname))
+        super().prepare_writing(docnames)
+
+    def _get_local_toctree(self, docname, **kwargs):
+        # Sphinx copies every API member of every page before discarding them for a titles-only sidebar.
+        # Limit leaf pages to their title here, leaving each page's own contents and nested menus intact.
+        metadata = self.env.metadata
+        if kwargs.get("titles_only"):
+            self.env.metadata = {
+                name: metadata[name] if name in self.env.toctree_includes else {"tocdepth": 1} for name in self.env.tocs
+            }
+        try:
+            return super()._get_local_toctree(docname, **kwargs)
+        finally:
+            self.env.metadata = metadata
 
     def post_process_images(self, doctree: nodes.Node) -> None:
         original_images = {}
@@ -81,6 +103,8 @@ def _configure_source_links(app: Sphinx, config: Config) -> None:
                 obj = obj.fget
             elif isinstance(obj, (classmethod, staticmethod)):
                 obj = obj.__func__
+            if ismock(obj):
+                return None
             obj = inspect.unwrap(obj)
             filename = inspect.getsourcefile(obj)
             if filename is None:
@@ -206,6 +230,19 @@ class IsaacLabCloneCommands(SphinxDirective):
          cd IsaacLab
 """
         return _parse_rst(self, content)
+
+
+class WrappedCallableDocumenter(FunctionDocumenter):
+    """Document a module's callable objects that wrap a function, such as MDP2 typed terms, as that function."""
+
+    objtype = "wrappedcallable"
+    directivetype = "function"
+    priority = FunctionDocumenter.priority + 1
+
+    @classmethod
+    def can_document_member(cls, member, membername, isattr, parent) -> bool:
+        wrapped = getattr(member, "__wrapped__", None)
+        return isinstance(parent, ModuleDocumenter) and not inspect.isroutine(member) and inspect.isfunction(wrapped)
 
 
 class IsaacLabSourceLink(SphinxRole):
@@ -374,6 +411,7 @@ def setup(app):
     app.add_config_value("torchvision_version", "", "env")
     app.add_config_value("ovrtx_spec", "", "env")
     app.add_role("isaaclab-source", IsaacLabSourceLink())
+    app.add_autodocumenter(WrappedCallableDocumenter)
     app.add_directive("isaaclab-benchmark-data", IsaacLabBenchmarkData)
     app.add_directive("isaaclab-demos", IsaacLabDemos)
     app.add_directive("isaaclab-clone-commands", IsaacLabCloneCommands)

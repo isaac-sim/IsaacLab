@@ -325,7 +325,3 @@ class FrankaCableCameraEnvCfg(FrankaCableEnvCfg):
 
     scene: FrankaCableCameraSceneCfg = FrankaCableCameraSceneCfg(num_envs=128, env_spacing=2.0)
     observations: FrankaCableCameraObservationsCfg = FrankaCableCameraObservationsCfg()
-
-    def __post_init__(self):
-        super().__post_init__()
-        self.num_rerenders_on_reset = 2

@@ -387,10 +387,6 @@ Below is an explanation of the different settings used for evaluation:
       - Light color is varied, all other aspects remain the same.
     * - ``Light Texture (Background)``
       - Light texture/background is varied, all other aspects remain the same.
-    * - ``Table Texture``
-      - Table's visual texture is varied, all other aspects remain the same.
-    * - ``Robot Arm Texture``
-      - Robot arm's visual texture is varied, all other aspects remain the same.
 
 .. rubric:: Required Arguments
 
@@ -427,8 +423,6 @@ Below is an explanation of the different settings used for evaluation:
       - Minimum value of the action space normalization factor.
     * - ``--norm_factor_max``
       - Maximum value of the action space normalization factor.
-    * - ``--disable_fabric``
-      - Whether to disable fabric and use USD I/O operations.
 
 .. note::
     The evaluation results will help you understand if the visual augmentation has improved the policy's performance and robustness. Compare these results with evaluations on the original dataset to measure the impact of augmentation.

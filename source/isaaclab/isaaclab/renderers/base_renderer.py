@@ -11,14 +11,13 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from .output_contract import RenderBufferKind, RenderBufferSpec
+from .output_contract import BUFFER_LAYOUTS, RenderBufferKind, RenderBufferSpec
 from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     import torch
-    import warp as wp
 
     from ..sensors.camera.camera_data import CameraData
     from ..sim import SimulationContext
@@ -68,16 +67,14 @@ class BaseRenderer(ABC):
         """
         return None
 
-    @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Per-output layout (channels + dtype) this renderer can produce.
-
-        Outputs absent from the mapping are not produced by this backend.
-
-        Returns:
-            Mapping from supported :class:`RenderBufferKind` to its :class:`RenderBufferSpec`.
-        """
-        pass
+        """Return buffer layouts for the outputs declared by this renderer."""
+        specs = {kind: BUFFER_LAYOUTS[kind] for kind in self.cfg.supported_outputs or ()}
+        if RenderBufferKind.SEMANTIC_SEGMENTATION in specs and self.cfg.colorize_semantic_segmentation:
+            specs[RenderBufferKind.SEMANTIC_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
+        if RenderBufferKind.INSTANCE_SEGMENTATION in specs and self.cfg.colorize_instance_segmentation:
+            specs[RenderBufferKind.INSTANCE_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
+        return specs
 
     @abstractmethod
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
@@ -122,9 +119,9 @@ class BaseRenderer(ABC):
         pass
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
-        """Snapshot metadata for the next capture when its image will be delivered asynchronously.
+        """Prepare the next capture after updating sensor poses and before calling :meth:`render`.
 
-        Synchronous renderers need no snapshot. Delayed captures publish their pose, calibration,
+        Backends may initialize capture state here. Delayed captures publish their pose, calibration,
         and frame indices through ``camera_data.info[output_name]["capture"]`` without changing
         the live camera fields.
 
@@ -152,36 +149,30 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def update_camera(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
     ) -> None:
-        """Update camera poses and supply initial calibration for the next render.
-
-        Backends may use ``intrinsics`` to initialize projection state. Runtime calibration changes
-        are submitted separately through :meth:`update_camera_intrinsics`.
+        """Update sensor poses for the next render.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
-            positions: Camera positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
+            positions: Sensor positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
                 Use ``.torch`` for a ``(N, 3)`` tensor view.
-            orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
+            orientations: Sensor orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
                 dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
-            intrinsics: Camera intrinsic matrices. Shape ``(N,)``, dtype ``wp.mat33f``.
-                Use ``.torch`` for a ``(N, 3, 3)`` tensor view.
         """
         pass
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
-        """Apply a proposed runtime calibration without accessing the authored USD stage.
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
+        """Apply sensor calibration from device buffers.
 
-        Called only for calibration changes, independently of pose updates. The camera commits its
-        public buffers after this succeeds. Backends validate restrictions before modifying runtime
-        state, and consume the arrays before returning or order their reads on the producing Warp
-        stream; the camera reuses their storage on the next call.
+        The camera commits its public buffers after this succeeds. Backends validate restrictions before
+        modifying runtime state. They consume the arrays before returning or order their reads on the
+        producing Warp stream so the camera can reuse their storage on the next call.
+        Both calibration buffers are ``ProxyArray`` instances with ``.warp`` and ``.torch`` views.
 
         Args:
             render_data: The capture data path.
@@ -246,7 +237,7 @@ class BaseRenderer(ABC):
         A renderer is shared by every camera whose configuration resolves to it (see
         :meth:`~isaaclab.sim.SimulationContext.get_or_create_backend`), so state it owns
         outlives any single camera and cannot be released from :meth:`cleanup`.
-        :meth:`~isaaclab.sim.SimulationContext.clear_instance` calls this once at
+        :meth:`~isaaclab.sim.SimulationContext.close` calls this once at
         simulation teardown, while the stage and the underlying renderer backend are still alive.
 
         The default implementation is a no-op, for backends whose state lives entirely on the

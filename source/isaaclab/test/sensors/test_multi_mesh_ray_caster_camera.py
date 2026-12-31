@@ -100,7 +100,7 @@ def setup_simulation():
     # stop simulation
     sim.stop()
     # clear the stage
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci
@@ -323,7 +323,7 @@ def test_depth_output_equal_to_usd_camera_heterogeneous_scene(setup_simulation):
     camera_usd.set_world_poses_from_view(eyes=eyes.cpu().numpy(), targets=targets.cpu().numpy())
 
     for _ in range(5):
-        sim.render()
+        sim.step_visualization()
 
     camera_usd.update(dt)
     camera_warp.update(dt)

@@ -107,7 +107,7 @@ exit 1
 
 
 def test_public_nvcr_drops_only_that_registry(tmp_path: Path) -> None:
-    result = _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.2.0", _DENY_UNLESS_ANONYMOUS)
+    result = _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.3.0", _DENY_UNLESS_ANONYMOUS)
     assert _auths(tmp_path / "cfg" / "config.json") == {_ECR, _HUB}
     assert not json.loads((tmp_path / "cfg" / "config.json").read_text()).get("credHelpers")
     assert "::warning::" not in result.stdout
@@ -125,7 +125,7 @@ def test_readable_image_keeps_credentials(tmp_path: Path) -> None:
 
 def test_transient_failure_keeps_credentials(tmp_path: Path) -> None:
     stub = 'echo "error: received unexpected HTTP status: 503" >&2\nexit 1'
-    result = _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.2.0", stub)
+    result = _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.3.0", stub)
     assert _auths(tmp_path / "cfg" / "config.json") == {"nvcr.io", _ECR, _HUB}
     assert "::warning::" in result.stdout
 
@@ -149,7 +149,7 @@ exit 1
 """
     _run_setup(
         tmp_path,
-        "nvcr.io/nvidia/isaac-sim:6.2.0",
+        "nvcr.io/nvidia/isaac-sim:6.3.0",
         stub,
         extra_env={"ANON_ATTEMPTS": str(tmp_path / "anonymous-attempts")},
     )
@@ -157,12 +157,12 @@ exit 1
 
 
 def test_unowned_config_is_never_modified(tmp_path: Path) -> None:
-    _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.2.0", _DENY_UNLESS_ANONYMOUS, owned=False)
+    _run_setup(tmp_path, "nvcr.io/nvidia/isaac-sim:6.3.0", _DENY_UNLESS_ANONYMOUS, owned=False)
     assert _auths(tmp_path / "cfg" / "config.json") == {"nvcr.io", _ECR, _HUB}
 
 
 def test_already_checked_reference_is_not_probed_again(tmp_path: Path) -> None:
-    ref = "nvcr.io/nvidia/isaac-sim:6.2.0"
+    ref = "nvcr.io/nvidia/isaac-sim:6.3.0"
     stub = 'echo "the probe must not run again" >&2\nexit 1'
     _run_setup(
         tmp_path,
@@ -179,7 +179,7 @@ def test_recreated_config_rechecks_previously_checked_image(tmp_path: Path) -> N
     runner_config.parent.mkdir(parents=True)
     _write_config(runner_config, ["nvcr.io", _ECR, _HUB])
     removed_config = tmp_path / "removed-config"
-    ref = "nvcr.io/nvidia/isaac-sim:6.2.0"
+    ref = "nvcr.io/nvidia/isaac-sim:6.3.0"
     _run_setup(
         tmp_path,
         ref,
@@ -199,8 +199,8 @@ def test_recreated_config_rechecks_previously_checked_image(tmp_path: Path) -> N
 
 def test_registry_host_canonicalization() -> None:
     helper = _load_helper()
-    assert helper.registry_host("NVCR.IO/nvidia/isaac-sim:6.2.0") == "nvcr.io"
-    assert helper.registry_host("nvcr.io:443/nvidia/isaac-sim:6.2.0") == "nvcr.io"
+    assert helper.registry_host("NVCR.IO/nvidia/isaac-sim:6.3.0") == "nvcr.io"
+    assert helper.registry_host("nvcr.io:443/nvidia/isaac-sim:6.3.0") == "nvcr.io"
     assert helper.registry_host("ubuntu:24.04") == "index.docker.io"
     assert helper.registry_host("docker.io/library/ubuntu:24.04") == "index.docker.io"
     assert helper.registry_host("nvcr.io.example.com/team/image:1") == "nvcr.io.example.com"
@@ -209,7 +209,7 @@ def test_registry_host_canonicalization() -> None:
 def test_helper_reports_when_nothing_matched(tmp_path: Path) -> None:
     config = _write_config(tmp_path / "config.json", [_ECR])
     result = subprocess.run(
-        ["python3", str(_STRIP_HELPER), str(config), "nvcr.io/nvidia/isaac-sim:6.2.0"],
+        ["python3", str(_STRIP_HELPER), str(config), "nvcr.io/nvidia/isaac-sim:6.3.0"],
         capture_output=True,
         text=True,
         check=False,
@@ -219,7 +219,7 @@ def test_helper_reports_when_nothing_matched(tmp_path: Path) -> None:
 
 
 def _run_hash(
-    tmp_path: Path, image: str, version: str, stub: str
+    tmp_path: Path, image: str, version: str, stub: str, *, manifests: dict[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
     bin_dir = tmp_path / "bin"
     _write_stub_docker(bin_dir, stub)
@@ -229,6 +229,10 @@ def _run_hash(
         subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True)
         (checkout / "Dockerfile").write_text("FROM scratch\n")
         subprocess.run(["git", "add", "Dockerfile"], cwd=checkout, check=True, capture_output=True)
+    for name, content in (manifests or {}).items():
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", name], cwd=checkout, check=True)
     script = tmp_path / "hash.sh"
     script.write_text(_step_body(_HASH_ACTION), encoding="utf-8")
     output = tmp_path / "github-output"
@@ -264,7 +268,7 @@ def test_malformed_digest_pin_fails(tmp_path: Path) -> None:
 
 def test_authorization_refusal_fails_without_retrying(tmp_path: Path) -> None:
     stub = 'echo "denied: Access Denied" >&2\nexit 1'
-    result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", stub)
+    result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-3", stub)
     assert result.returncode == 1
     assert "cannot be read with the credentials available" in result.stdout
     calls = (tmp_path / "docker-calls.log").read_text().splitlines()
@@ -275,7 +279,7 @@ def test_authorization_refusal_fails_without_retrying(tmp_path: Path) -> None:
 
 def test_invalid_resolved_digests_are_rejected(tmp_path: Path) -> None:
     for digest in ("sha256:abc123", f"{_DIGEST} unexpected"):
-        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", f"echo '\"{digest}\"'")
+        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-3", f"echo '\"{digest}\"'")
         assert result.returncode == 1, digest
         assert output == {}, digest
 
@@ -288,7 +292,7 @@ def test_successful_read_ignores_stderr_noise(tmp_path: Path) -> None:
         ("sha256:" + "b" * 64, 'echo "buildx warning" >&2\n'),
     ):
         stub = warning + f"echo '\"{digest}\"'"
-        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-2", stub)
+        result, output = _run_hash(tmp_path, "nvcr.io/example/isaac-sim", "latest-release-6-3", stub)
         assert result.returncode == 0, result.stderr
         hashes.append(output["hash"])
     assert hashes[0] == hashes[1]
@@ -338,7 +342,7 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
                     for line in path.read_text().splitlines():
                         key, value = line.split("=", 1)
                         destination[prefix + key] = value
-            push = steps["Push deps tag"]
+            push = steps["Publish commit and dependency tags"]
             context = {**values, **{f"env.{key}": value for key, value in env.items()}}
             condition = re.sub(
                 r"\b(?:env|steps)\.[\w.-]+",
@@ -352,10 +356,28 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
             commands = trace.read_text().splitlines() if trace.exists() else []
             publications = [line for line in commands if line.startswith(("tag ", "push "))]
             assert publications == (
-                ["tag local:PR registry.example/lab:deps-PR", "push registry.example/lab:deps-PR"]
+                [
+                    "tag local:PR registry.example/lab:PR",
+                    "push registry.example/lab:PR",
+                    "tag local:PR registry.example/lab:deps-PR",
+                    "push registry.example/lab:deps-PR",
+                ]
                 if cache == "miss"
                 else []
             )
+
+
+def test_cleanup_only_removes_owned_docker_config(tmp_path: Path) -> None:
+    action = yaml.safe_load((_LIB_DIR.parent / "ecr-build-push-pull/action.yml").read_text())
+    cleanup = next(step["run"] for step in action["runs"]["steps"] if step["name"] == "Cleanup docker config")
+    config = tmp_path / "config"
+    config.mkdir()
+    env = {"DOCKER_CONFIG": str(config)}
+    subprocess.run(["bash", "-e", "-c", cleanup], env=env, check=True)
+    assert config.is_dir()
+    env["SETUP_DOCKER_CONFIG_OWNED"] = str(config)
+    subprocess.run(["bash", "-e", "-c", cleanup], env=env, check=True)
+    assert not config.exists()
 
 
 _PYPROJECT = '[project]\nname = "isaaclab"\nversion = "1.0.0"\ndependencies = ["torch==2.10.0"]\n'
@@ -366,21 +388,10 @@ _LOCK = (
 
 
 def _manifest_hash(tmp_path: Path, pyproject: str, lock: str) -> str:
-    """Hash a one-package repository with the action's file-hash block."""
-    repo = tmp_path / "repo"
-    (repo / "source" / "isaaclab").mkdir(parents=True, exist_ok=True)
-    (repo / "source" / "isaaclab" / "pyproject.toml").write_text(pyproject, encoding="utf-8")
-    (repo / "uv.lock").write_text(lock, encoding="utf-8")
-    (repo / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    lines = _step_body(_HASH_ACTION).splitlines()
-    pattern = next(line for line in lines if line.startswith("deps_manifest_pattern="))
-    start = next(index for index, line in enumerate(lines) if line.startswith("mapfile -t manifest_files"))
-    end = next(index for index, line in enumerate(lines) if line.startswith("deps_hash="))
-    script = "\n".join(["deps_files=(Dockerfile)", pattern, *lines[start:end], 'echo "${file_hash}"'])
-    result = subprocess.run(["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=True)
-    return result.stdout.strip()
+    manifests = {"source/isaaclab/pyproject.toml": pyproject, "uv.lock": lock}
+    result, output = _run_hash(tmp_path, "base", f"latest@{_DIGEST}", "exit 1", manifests=manifests)
+    assert result.returncode == 0, result.stderr
+    return output["hash"]
 
 
 def test_deps_hash_ignores_first_party_version_bumps(tmp_path: Path) -> None:

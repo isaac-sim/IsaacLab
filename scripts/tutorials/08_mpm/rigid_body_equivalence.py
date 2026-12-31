@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -114,7 +113,6 @@ parser.add_argument("--mpm_substeps", type=int, default=8, help="Implicit MPM su
 parser.add_argument("--rigid_substeps", type=int, default=4, help="MJWarp substeps per simulation step.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable Newton CUDA graphs for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 
 if not np.isfinite(args_cli.voxel_size) or args_cli.voxel_size <= 0.0:
@@ -421,10 +419,10 @@ def run_simulator(sim, scene) -> None:
     sim_dt = sim.get_physics_dt()
     step_count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         step_count += 1
 
 
@@ -433,7 +431,7 @@ def main() -> None:
     configure_console_logging(vars(args_cli))
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)

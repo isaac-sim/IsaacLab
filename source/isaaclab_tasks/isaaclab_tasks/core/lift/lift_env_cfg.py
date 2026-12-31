@@ -556,7 +556,6 @@ class PhysicsCfg(PresetCfg):
         default_shape_cfg=NewtonShapeCfg(),
         num_substeps=2,
     )
-    physx = ovphysx
     default = newton_mjwarp
 
 

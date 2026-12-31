@@ -19,7 +19,6 @@ mass matricescomputed by PhysX.
 """Parse the command-line arguments first."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_ov.physics import OvPhysxCfg
@@ -31,7 +30,6 @@ parser = argparse.ArgumentParser(description="Tutorial on using the operational 
 parser.add_argument("--num_envs", type=int, default=128, help="Number of environments to spawn.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -42,6 +40,7 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, AssetBaseCfg
 from isaaclab.controllers import OperationalSpaceController, OperationalSpaceControllerCfg
+from isaaclab.envs.mdp.actions.task_space_actions import ee_velocity
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.markers.config import FRAME_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -272,7 +271,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=True)
+        sim.step(visualize=True)
         # update robot buffers
         robot.update(sim_dt)
         # update buffers
@@ -337,24 +336,12 @@ def update_states(
     ee_pose_w = torch.cat([ee_pos_w, ee_quat_w], dim=-1)
     ee_pose_b = torch.cat([ee_pos_b, ee_quat_b], dim=-1)
 
-    # Compute the current velocity of the end-effector
-    ee_vel_w = robot.data.body_vel_w.torch[:, ee_frame_idx, :]  # Extract end-effector velocity in the world frame
-    root_vel_w = robot.data.root_vel_w.torch  # Extract root velocity in the world frame
-    relative_vel_w = ee_vel_w - root_vel_w  # Compute the relative velocity in the world frame
-    ee_lin_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 0:3])  # From world to root frame
-    ee_ang_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 3:6])
-    ee_vel_b = torch.cat([ee_lin_vel_b, ee_ang_vel_b], dim=-1)
+    ee_vel_b = ee_velocity(robot, ee_frame_idx)
 
-    # Calculate the contact force
-    ee_force_w = torch.zeros(scene.num_envs, 3, device=sim.device)
-    sim_dt = sim.get_physics_dt()
-    contact_forces.update(sim_dt)  # update contact sensor
-    # Calculate the contact force by averaging over last four time steps (i.e., to smoothen) and
-    # taking the max of three surfaces as only one should be the contact of interest
-    ee_force_w, _ = torch.max(torch.mean(contact_forces.data.net_normal_forces_w_history, dim=1), dim=1)
-
-    # This is a simplification, only for the sake of testing.
-    ee_force_b = ee_force_w
+    # The wall sensor already measures the force exerted by the end-effector.
+    contact_forces.update(sim.get_physics_dt())
+    ee_force_w = contact_forces.data.net_normal_forces_w_history.torch[:, :, 0].mean(dim=1)
+    ee_force_b = quat_apply_inverse(root_quat_w, ee_force_w)
 
     # Get joint positions and velocities
     joint_pos = robot.data.joint_pos.torch[:, arm_joint_ids]
@@ -473,7 +460,7 @@ def main():
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = SceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera

@@ -197,7 +197,6 @@ class SO101CubeStackEnvCfg(stack_joint_pos_env_cfg.SO101CubeStackEnvCfg):
         )
         self.sim.physics = preset(
             default=self.sim.physics.default,
-            physx=ovphysx,
             newton_mjwarp=self.sim.physics.newton_mjwarp,
             ovphysx=ovphysx,
         )
@@ -221,7 +220,7 @@ class SO101CubeStackEnvCfg(stack_joint_pos_env_cfg.SO101CubeStackEnvCfg):
                 variants={
                     "Robot": "robot",
                     "Sensor": "sensors",
-                    "Physics": preset(default="physx", physx="physx", ovphysx="physx", newton_mjwarp="physics"),
+                    "Physics": preset(default="physx", ovphysx="physx", newton_mjwarp="physics"),
                 },
             ),
             actuators={

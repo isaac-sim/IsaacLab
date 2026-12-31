@@ -10,7 +10,6 @@ from dataclasses import MISSING
 
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import (
-    KaminoSCCCfg,
     KaminoSCCSolverCfg,
     MJWarpSolverCfg,
     NewtonCfg,
@@ -54,7 +53,6 @@ class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,
@@ -87,7 +85,6 @@ class RoughPhysicsCfg(PresetCfg):
             max_contacts_per_world=64,
             sparse_jacobian=True,
             sparse_dynamics=True,
-            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         )
     )
     default = newton_mjwarp

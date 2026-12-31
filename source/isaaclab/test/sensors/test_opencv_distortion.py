@@ -48,7 +48,7 @@ if not _MISSING_MODULES:
     import isaaclab.sim as sim_utils
     from isaaclab.sensors.camera.camera import Camera, _camera_select_intrinsics_kernel, _camera_set_intrinsics_kernel
     from isaaclab.sensors.camera.camera_data import CameraData
-    from isaaclab.sensors.camera.utils import create_pointcloud_from_rgbd
+    from isaaclab.sensors.camera.utils import create_pointcloud_from_depth, create_pointcloud_from_rgbd
     from isaaclab.sim.spawners.sensors.sensors import spawn_camera
     from isaaclab.sim.spawners.sensors.sensors_cfg import (
         FisheyeCameraCfg,
@@ -195,7 +195,9 @@ def _camera_for_prims(prims, width=640, height=480, device="cpu"):
     # attributes read by ``Camera.__del__`` when the fake object is garbage collected
     fake._render_data = SimpleNamespace(parameters=None)
     fake._renderer = SimpleNamespace(
-        update_camera_intrinsics=lambda data, _matrices, parameters: setattr(data, "parameters", wp.clone(parameters)),
+        update_sensor_intrinsics=lambda data, _matrices, parameters: setattr(
+            data, "parameters", wp.clone(parameters.warp)
+        ),
         cleanup=lambda _data: None,
     )
     with (
@@ -281,15 +283,26 @@ def test_readback_distinct_image_size_mismatches_each_warn():
     assert any("(1280, 720)" in message for message in mismatch_warnings)
 
 
-def test_pointcloud_from_rgbd_uniform_color():
-    """A color tuple, or no color, gives every point the same color."""
-    depth = torch.ones(4, 5)
-    intrinsics = torch.tensor([[20.0, 0.0, 2.5], [0.0, 20.0, 2.0], [0.0, 0.0, 1.0]])
+def test_pointcloud_from_rgbd_colors():
+    """Depth and RGB-D keep the same pixels and preserve the supplied color precision."""
+    depth = torch.tensor([[1.0, 0.0, 3.0], [2.0, torch.nan, 4.0]])
+    intrinsics = torch.eye(3)
+    for rgb, dtype in [
+        ((255, 0, 128), torch.uint8),
+        ((255.0, 0.0, 128.0), torch.float32),
+        ([0.25, 0.5, 1], torch.float32),
+        (None, torch.uint8),
+    ]:
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
+        torch.testing.assert_close(colors, torch.tensor(rgb or (0, 0, 0), dtype=dtype).expand(4, 3))
 
-    for rgb, color in [((255, 0, 128), (255, 0, 128)), (None, (0, 0, 0))]:
-        points_xyz, points_rgb = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
-        expected = torch.tensor(color, dtype=torch.uint8).expand(points_xyz.shape[0], 3)
-        torch.testing.assert_close(points_rgb, expected)
+    with pytest.raises(ValueError):
+        create_pointcloud_from_rgbd(intrinsics, depth, rgb=(-1, 0, 0))
+
+    image = depth[..., None].expand(-1, -1, 3)
+    points, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=image)
+    torch.testing.assert_close(points, create_pointcloud_from_depth(intrinsics, depth))
+    torch.testing.assert_close(colors, points[:, 2:].expand(-1, 3))
 
 
 @pytest.mark.parametrize("device", _CUDA_DEVICES)
@@ -358,7 +371,7 @@ def test_intrinsic_batch_rejection_is_atomic(intrinsic_camera, env_ids, batch_de
     data_before = camera._data.intrinsic_matrices.warp.numpy().copy()
     parameters_before = camera._intrinsic_parameters.numpy().copy()
     if batch_delta == 0:
-        camera._renderer.update_camera_intrinsics = Mock(side_effect=ValueError("Backend calibration constraint"))
+        camera._renderer.update_sensor_intrinsics = Mock(side_effect=ValueError("Backend calibration constraint"))
 
     with pytest.raises(ValueError, match="Backend calibration constraint|number of intrinsic matrices"):
         camera.set_intrinsic_matrices(matrices, env_ids=env_ids)

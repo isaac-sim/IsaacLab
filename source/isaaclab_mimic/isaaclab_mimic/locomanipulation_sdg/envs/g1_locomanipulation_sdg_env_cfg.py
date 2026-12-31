@@ -3,17 +3,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.locomanip_pick_place import mdp as locomanip_mdp
@@ -29,28 +30,30 @@ from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, Locomanipul
 
 @configclass
 class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
-    packing_table_2 = AssetBaseCfg(
-        prim_path="{ENV_REGEX_NS}/PackingTable2",
-        init_state=AssetBaseCfg.InitialStateCfg(
-            pos=[-2, -3.55, -0.3],
-            rot=[0, 0, -0.3826834, 0.9238795],
-        ),
+    packing_table = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/PackingTable",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[0.0, 0.55, -0.3]),
         spawn=UsdFileCfg(
             usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd",
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            func="isaaclab_mimic.locomanipulation_sdg.envs.g1_locomanipulation_sdg_env:_spawn_table",
         ),
     )
+    packing_table_2 = packing_table.replace(
+        prim_path="{ENV_REGEX_NS}/PackingTable2",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[-2, -3.55, -0.3], rot=[0, 0, -0.3826834, 0.9238795]),
+    )
 
-    def add_robot_pov_cam(self, height, width):
-        self.robot_pov_cam = CameraCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
-            update_period=0.0,
-            height=height,
-            width=width,
-            data_types=["rgb"],
-            spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
-            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
-        )
+    robot_pov_cam = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
+        update_period=0.0,
+        update_latest_camera_pose=True,
+        height=160,
+        width=256,
+        renderer_cfg=OVRTXRendererCfg(),
+        data_types=["rgb"],
+        spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
+        offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
+    )
 
     def add_background_asset(self, background_usd_path: str):
         self.background = AssetBaseCfg(
@@ -109,9 +112,8 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
     """Configuration for the G1 29DoF environment."""
 
     class_type: type | str = "{DIR}.g1_locomanipulation_sdg_env:G1LocomanipulationSDGEnv"
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=PhysxCfg())
-    """Isaac Sim PhysX only: the SDG environment does not run the teleoperation task's standalone
-    backend preparation, so the inherited ``ovphysx``/``newton_mjwarp`` selectors are not offered."""
+    # SDG uses OVPhysX for movable table collisions and replay of recorded contacts.
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(reload_stage_on_reset=True))
 
     # Scene settings
     scene: G1LocomanipulationSDGSceneCfg = G1LocomanipulationSDGSceneCfg(num_envs=1, env_spacing=2.5)
@@ -135,12 +137,6 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 6
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.0, 3.0, 1.25), lookat=(0.0, 0.0, 0.5))
-
-        # The IK controller retrieves the URDF when it initializes.
-        self.actions.upper_body_ik.controller.urdf_path = (
-            f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/"
-            "g1_29dof_with_hand_only_kinematics.urdf"
-        )
 
         # Override success condition: check placement relative to the drop-off table (packing_table_2),
         # since this env has two tables: packing_table (pick-up) and packing_table_2 (drop-off).

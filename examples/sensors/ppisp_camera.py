@@ -60,7 +60,6 @@ parser.add_argument(
     default=None,
     help="Output image height. Defaults to preserving the selected USD RenderProduct aspect ratio.",
 )
-parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabric API and use USD instead.")
 parser.add_argument(
     "--renderer",
     type=str,
@@ -126,7 +125,6 @@ from isaaclab.utils import configclass, instantiate
 if TYPE_CHECKING:
     from pxr import Usd
 
-    from isaaclab.scene import InteractiveScene
     from isaaclab.sensors import Camera
 
 
@@ -166,7 +164,6 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
         dt=0.005,
         # The cameras are created after the scene is cloned, so request the visual-only shapes (the Gaussians).
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
-        use_fabric=not args_cli.disable_fabric,
     )
 
 
@@ -334,15 +331,6 @@ def make_ppisp_cfg(camera_prim: Usd.Prim, num_ppisp_bindings: int) -> PpispCfg:
             flush=True,
         )
     return ppisp_cfg
-
-
-def create_duplicated_env_scene(sim: sim_utils.SimulationContext) -> InteractiveScene:
-    """Create a production-style duplicated-env scene for tiled camera rendering."""
-    scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
-    scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
-    scene = instantiate(scene_cfg, sim)
-    print(f"[INFO] Referenced input scene into {args_cli.num_envs} env(s).", flush=True)
-    return scene
 
 
 def make_camera(
@@ -513,7 +501,9 @@ def run_simulator(sim: sim_utils.SimulationContext, baseline_camera: Camera, ppi
 def main() -> None:
     """Main function."""
     sim_cfg = make_sim_cfg()
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
+    scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         from isaaclab_ppisp._demo_utils import find_ppisp_camera_bindings
 
         from pxr import Usd
@@ -531,7 +521,8 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
 
-        scene = create_duplicated_env_scene(sim)
+        scene = instantiate(scene_cfg, sim)
+        print(f"[INFO] Referenced input scene into {args_cli.num_envs} env(s).", flush=True)
         bake_source_camera_pose_to_envs(source_stage, source_camera_prim_path)
         baseline_camera = make_camera(sim, camera_prim_path, ppisp_cfg=None, width=width, height=height)
         ppisp_camera = make_camera(sim, camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)

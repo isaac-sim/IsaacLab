@@ -25,11 +25,6 @@ The schemas are defined in the following links:
 * `UsdPhysics schema <https://openusd.org/dev/api/usd_physics_page_front.html>`_
 * `PhysxSchema schema <https://docs.omniverse.nvidia.com/kit/docs/omni_usd_schema_physics/104.2/index.html>`_
 
-Locally, the schemas are defined in the following files:
-
-* ``_isaac_sim/extsPhysics/omni.usd.schema.physics/plugins/UsdPhysics/resources/UsdPhysics/schema.usda``
-* ``_isaac_sim/extsPhysics/omni.usd.schema.physx/plugins/PhysxSchema/resources/generatedSchema.usda``
-
 """
 
 from ...utils.module import lazy_export

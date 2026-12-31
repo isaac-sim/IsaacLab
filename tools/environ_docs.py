@@ -14,33 +14,29 @@ the environment browser in sync with the codebase.
 from __future__ import annotations
 
 import collections
-import contextlib
 import itertools
 import json
-import multiprocessing
-import os
 import re
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
+import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
 from isaaclab.app import validate_launch
-from isaaclab.utils import validate
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
 
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
     PresetTarget,
-    enumerate_task_presets,
-    resolve_task_config,
-    task_run_overrides,
+    load_task_presets,
 )
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -123,8 +119,6 @@ _SELECTOR_LABELS = {
 _NEWTON_MJWARP_EXCLUSIONS = frozenset(
     {
         "IsaacContrib-NIST-Franka",
-        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow",
-        "IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow",
         "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic",
         "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel",
@@ -136,12 +130,9 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
@@ -162,6 +153,12 @@ class EnvironmentDocRow:
     # Each launchable selector combination carries the extras required by its resolved config.
     run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
     training_checkpoint_libraries: tuple[str, ...] = ()
+    # The task whose published checkpoints this one plays, when not its own.
+    pretrained_checkpoint_task: str = ""
+    # Viewer choices of each launchable run and the extras each one requires.
+    visualizer_runs: dict[tuple[str | None, str | None, str | None], dict[str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
 
 
 def is_training_task(task_id: str) -> bool:
@@ -251,41 +248,6 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
     return ", ".join(parts)
 
 
-def _infer_implicit_physics_names(task_name: str) -> set[str]:
-    """Return physics preset names implied by ``PresetCfg.default`` fields.
-
-    Many env cfgs set ``default = PhysxCfg(...)`` without an explicit ``physx``
-    alias. The preset CLI excludes ``default`` from help listings, but users
-    still select PhysX via ``physics=physx`` (or by falling back to default).
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    from isaaclab.physics import PhysicsCfg
-
-    from isaaclab_tasks.utils.hydra import collect_presets
-
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-    names: set[str] = set()
-    for fields in collect_presets(env_cfg).values():
-        default = fields.get("default")
-        if default is None or not isinstance(default, PhysxCfg):
-            continue
-        has_physics_variant = any(name != "default" and isinstance(value, PhysicsCfg) for name, value in fields.items())
-        if has_physics_variant:
-            names.add("physx")
-    return names
-
-
-def _physics_names_for_docs(task_name: str, preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
-    """Return sorted physics preset names for documentation, with implicit PhysX."""
-    if preset_map is None:
-        return []
-    names = set(preset_map.get(PresetTarget.PHYSICS, []))
-    with contextlib.suppress(Exception):
-        names |= _infer_implicit_physics_names(task_name)
-    return sorted(names)
-
-
 def _apply_preset_exclusions(
     task_name: str, preset_map: dict[PresetTarget, list[str]] | None
 ) -> dict[PresetTarget, list[str]] | None:
@@ -318,14 +280,11 @@ def _domain_presets_for_docs(preset_map: dict[PresetTarget, list[str]]) -> list[
     return domain_names
 
 
-def _default_domain_presets(task_name: str) -> tuple[str, ...]:
+def _default_domain_presets(groups) -> tuple[str, ...]:
     """Return domain preset aliases that resolve to the task's default config."""
-    from isaaclab_tasks.utils.hydra import collect_presets
-
-    fields_by_path = collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
     typed_targets = tuple(target for target in PresetTarget if target.base_classes)
     aliases: dict[str, bool] = {}
-    for fields in fields_by_path.values():
+    for fields in groups:
         default = fields.get("default")
         for name, value in fields.items():
             if name == "default" or any(target.matches(value) for target in typed_targets):
@@ -350,14 +309,6 @@ def _selector_names_for_docs(
         PresetTarget.RENDERER: _filter_selector_names(PresetTarget.RENDERER, preset_map.get(PresetTarget.RENDERER, [])),
         PresetTarget.DOMAIN: _filter_selector_names(PresetTarget.DOMAIN, _domain_presets_for_docs(preset_map)),
     }
-
-
-def _import_task_packages() -> None:
-    """Register the Isaac Lab tasks in a launch-check worker process."""
-    import isaaclab_tasks  # noqa: F401
-
-    with contextlib.suppress(ImportError):
-        import isaaclab_tasks_experimental  # noqa: F401
 
 
 def format_presets_rst(preset_map: dict[PresetTarget, list[str]] | None) -> str:
@@ -595,25 +546,18 @@ def _task_sort_key(row) -> tuple:
     return (base, is_vision, not is_direct)
 
 
-def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | None]) -> tuple[str, ...] | None:
-    """Return installation extras for a resolved run, or ``None`` for an invalid combination."""
-    try:
-        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
-        validate(cfg)
-        configs, kit_sources = validate_launch(cfg)
-    except ValueError:
-        return None
+def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
+    """Collect installation extras from active backends."""
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
-    if kit_sources:
-        extras.add("isaacsim")
     for node in configs:
-        for config_type, extra in (
-            (OvPhysxCfg, "ovphysx"),
-            (OVRTXRendererCfg, "ovrtx"),
-            (NewtonOptixRendererCfg, "optix"),
-        ):
-            if isinstance(node, config_type):
-                extras.add(extra)
+        if isinstance(node, OvPhysxCfg):
+            extras.add("ovphysx")
+        if isinstance(node, NewtonOptixRendererCfg):
+            extras.add("optix")
+        if isinstance(node, OVRTXBaseRendererCfg):
+            extras.add("ovrtx")
+        if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
+            extras.add(visualizer_type)
     return tuple(sorted(extras))
 
 
@@ -631,31 +575,41 @@ def collect_environment_doc_rows(
     if specs is None:
         specs = list(gym.registry.values())
 
-    rows: list[EnvironmentDocRow] = []
-    # Each launch check resolves a full env config; workers spread them out. Each worker imports Isaac Lab,
-    # so their number is capped, and they are spawned because forking this multi-threaded process can deadlock.
-    pool = ProcessPoolExecutor(
-        max_workers=min(os.cpu_count() or 1, 8),
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=_import_task_packages,
-    )
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as pyproject_file:
+        optional_extras = frozenset(tomllib.load(pyproject_file)["project"]["optional-dependencies"])
 
+    rows: list[EnvironmentDocRow] = []
     for spec in specs:
         if not is_training_task(spec.id) or spec.kwargs.get("deprecated"):
             continue
 
-        preset_map = enumerate_task_presets(spec.id)
+        presets = load_task_presets(spec.id)
+        preset_map = None
         run_extras = {}
-        if preset_map is not None:
-            preset_map = dict(preset_map)
-            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(spec.id, preset_map)
-            preset_map = _apply_preset_exclusions(spec.id, preset_map)
+        visualizer_runs = {}
+        if presets is not None:
+            preset_map = _apply_preset_exclusions(spec.id, presets.names)
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            combinations = list(itertools.product(*([None, *names] for names in options)))
-            extras = pool.map(partial(_task_run_extras, spec.id), combinations)
-            run_extras = {run: required for run, required in zip(combinations, extras) if required is not None}
+            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
+
+            def launch_extras(cfg, launch):
+                extras = _launch_extras(spec.id, launch, optional_extras)
+                visualizers = {}
+                for name in visualizer_names:
+                    try:
+                        active = validate_launch(cfg, {"visualizer": name})
+                    except ValueError:
+                        continue
+                    visualizers[name] = _launch_extras(spec.id, active, optional_extras)
+                return extras, visualizers
+
+            combinations = itertools.product(*([None, *names] for names in options))
+            for run, (extras, visualizers) in presets.map_launches(combinations, launch_extras):
+                run_extras[run] = extras
+                visualizer_runs[run] = visualizers
             if not run_extras:
                 raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
             # A displayed name no launchable combination uses can never produce a working command.
@@ -670,11 +624,9 @@ def collect_environment_doc_rows(
                 training_checkpoint_libraries = ("rsl_rl",)
         visible_domain_presets = set(_selector_names_for_docs(preset_map)[PresetTarget.DOMAIN])
         default_checkpoint_presets = ()
-        if spec.id.startswith("Isaac-"):
-            with contextlib.suppress(Exception):
-                default_checkpoint_presets = tuple(
-                    name for name in _default_domain_presets(spec.id) if name in visible_domain_presets
-                )
+        if presets is not None and visible_domain_presets and spec.id.startswith("Isaac-"):
+            defaults = _default_domain_presets(presets.graph.branches.values())
+            default_checkpoint_presets = tuple(name for name in defaults if name in visible_domain_presets)
         checkpoint_preset_compatibility = {
             library: tuple(preset for preset in presets if preset in visible_domain_presets)
             for library, presets in spec.kwargs.get("pretrained_checkpoint_preset_compatibility", {}).items()
@@ -682,6 +634,7 @@ def collect_environment_doc_rows(
         }
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
+        checkpoint_task = get_pretrained_checkpoint_task(spec.id)
 
         rows.append(
             EnvironmentDocRow(
@@ -691,10 +644,11 @@ def collect_environment_doc_rows(
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
                 run_extras=run_extras,
                 training_checkpoint_libraries=training_checkpoint_libraries,
+                pretrained_checkpoint_task=checkpoint_task if checkpoint_task != spec.id else "",
+                visualizer_runs=visualizer_runs,
             )
         )
 
-    pool.shutdown()
     rows.sort(key=_task_sort_key)
     return rows
 
@@ -745,14 +699,20 @@ def render_environment_browser_task_rows(
             if aliases:
                 preview_image = max(aliases, key=lambda item: len(item[0]))[1]
         default_algorithms = {"skrl": "MAPPO"} if "MAPPO" in row.rl_libraries.get("skrl", []) else {}
+        visualizer_groups: dict[tuple[tuple[str, tuple[str, ...]], ...], list[str]] = {}
+        for run, choices in row.visualizer_runs.items():
+            choice_key = tuple(sorted(choices.items()))
+            visualizer_groups.setdefault(choice_key, []).append("|".join(name or "" for name in run))
         optional_values = [
             preview_image,
             row.pretrained_checkpoint_preset_compatibility,
             default_algorithms,
             {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
             row.training_checkpoint_libraries,
+            row.pretrained_checkpoint_task,
+            [[runs, dict(choices)] for choices, runs in visualizer_groups.items()],
         ]
-        optional_defaults = ["", {}, {}, {}, ()]
+        optional_defaults = ["", {}, {}, {}, (), "", []]
         last_value = next(
             (
                 index

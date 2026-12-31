@@ -51,7 +51,6 @@ class DigitPhysicsCfg(PresetCfg):
         gpu_found_lost_pairs_capacity=2**23,
         gpu_total_aggregate_pairs_capacity=2**23,
     )
-    physx = ovphysx
     newton_mjwarp = replace(
         _ROUGH_NEWTON_MJWARP,
         solver_cfg=replace(_ROUGH_NEWTON_MJWARP.solver_cfg, njmax=5000, nconmax=2000),
@@ -170,7 +169,8 @@ class DigitRewards:
         func=mdp.undesired_contacts,
         weight=-0.1,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=[".*_rod", ".*_tarsus"]),
+            # (the rods have no colliders)
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=[".*_tarsus"]),
             "threshold": 1.0,
         },
     )
@@ -271,6 +271,10 @@ class DigitRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             body_ordering=preset(default=DIGIT_V4_ISAACSIM_BODY_ORDER, newton_mjwarp=None),
         )
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/torso_base"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = (
+            "{ENV_REGEX_NS}/Robot/(torso_base|.*_leg_hip_pitch|.*_leg_knee|.*_leg_tarsus|.*_leg_toe_roll)"
+        )
         self.scene.contact_forces.history_length = self.decimation
         self.scene.contact_forces.update_period = self.sim.dt
         self.scene.height_scanner.update_period = self.decimation * self.sim.dt

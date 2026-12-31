@@ -57,6 +57,7 @@ Guidelines for modifications:
 * Alex Omar
 * Alexander Millane
 * Alexander Temirov
+* Alexandru Negrescu
 * Alice Zhou
 * alltheseas
 * Amr Mousa
@@ -67,10 +68,12 @@ Guidelines for modifications:
 * Anthony Clark
 * Anton Bjørndahl Mortensen
 * Antonin Raffin
+* ApacheWang
 * Arjun Bhardwaj
 * Asier Arranz
 * Ashwin Varghese Kuruttukulam
 * Asier Arranz
+* BasuHela
 * Bikram Pandit
 * Bingjie Tang
 * Bocheng Zou
@@ -109,8 +112,10 @@ Guidelines for modifications:
 * Fanxing Li
 * Fatima Anes
 * Felipe Mohr
+* Felix Wang
 * Felix Yu
 * Frank Lai
+* fshamsfakhr
 * Gary Lvov
 * Giulio Romualdi
 * Grzegorz Malczyk
@@ -137,6 +142,7 @@ Guidelines for modifications:
 * Jiakai Zhang
 * Jichuan Hu
 * jih0
+* Jiming Yang
 * Jinghuan Shang
 * Jingzhou Liu
 * Jinqi Wei
@@ -148,6 +154,7 @@ Guidelines for modifications:
 * Kaimeng Jiang
 * Kaixi Bao
 * Katy Gu
+* Keivalya Pandya
 * Kourosh Darvish
 * Kousheek Chakraborty
 * Kris Wilson
@@ -177,6 +184,7 @@ Guidelines for modifications:
 * Mihir Kulkarni
 * Mingxue Gu
 * Mingyu Lee
+* minijinx
 * Muhong Guo
 * Narendra Dahile
 * Neel Anand Jawale
@@ -187,6 +195,7 @@ Guidelines for modifications:
 * Norbert Cygiert
 * Nuoyan Chen (Alvin)
 * Nuralem Abizov
+* Oke Iyanuoluwa E.
 * Ori Gadot
 * Oyindamola Omotuyi
 * Özhan Özen
@@ -221,6 +230,7 @@ Guidelines for modifications:
 * Ryley McCarroll
 * Sahara Yuta
 * saime428
+* Sammy Christen
 * Sanghyun Yun
 * Sergey Grizan
 * Shafeef Omar
@@ -234,6 +244,7 @@ Guidelines for modifications:
 * Song Yi
 * Stefan Van de Mosselaer
 * Stephan Pleines
+* Sudarshan Sridhar
 * Sujal
 * Sylvester Kaczmarek
 * Tianqi Tang
@@ -244,6 +255,7 @@ Guidelines for modifications:
 * Victor Khaustov
 * Vidur Vij
 * Virgilio Gómez Lambo
+* Vivaan Lakhani
 * Vladimir Fokow
 * Wang Ke
 * Wei Yang

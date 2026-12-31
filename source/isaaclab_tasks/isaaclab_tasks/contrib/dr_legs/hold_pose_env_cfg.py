@@ -8,7 +8,7 @@
 The robot must keep its pelvis upright at a target height.
 """
 
-from isaaclab_newton.physics import KaminoSCCCfg, KaminoSCCSolverCfg, NewtonCfg, NewtonShapeCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, NewtonCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -55,7 +55,6 @@ def _kamino_newton_cfg() -> NewtonCfg:
             max_contacts_per_world=32,
             sparse_jacobian=True,
             sparse_dynamics=True,
-            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),
         use_cuda_graph=True,
         default_shape_cfg=NewtonShapeCfg(margin=0.0, gap=0.001),
@@ -68,7 +67,7 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    physx: OvPhysxCfg = OvPhysxCfg()
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
@@ -125,7 +124,7 @@ class DrLegsActionsCfg(PresetCfg):
 
     default: ActionsCfg = ActionsCfg()
     newton_kamino: ActionsCfg = ActionsCfg()
-    physx: ActionsCfg = _physx_actions_cfg()
+    ovphysx: ActionsCfg = _physx_actions_cfg()
 
 
 @configclass
@@ -247,7 +246,7 @@ class DrLegsEventCfg(PresetCfg):
 
     default: EventCfg = _newton_event_cfg()
     newton_kamino: EventCfg = _newton_event_cfg()
-    physx: EventCfg = EventCfg()
+    ovphysx: EventCfg = EventCfg()
 
 
 @configclass

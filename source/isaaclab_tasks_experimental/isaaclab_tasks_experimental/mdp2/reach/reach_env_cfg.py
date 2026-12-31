@@ -61,93 +61,109 @@ class ReachPhysicsCfg(PresetCfg):
 POSITION_TOLERANCE = 0.05  # [m]
 ORIENTATION_TOLERANCE = 0.2  # [rad]
 
-REACH_TASK = mdp2.TaskCfg(
-    actions={"arm_action": MISSING},
-    commands={"ee_pose": MISSING},
-    quantities={
-        "position_error": MISSING,
-        "orientation_error": MISSING,
-        # The weights of the action-rate and joint-velocity penalties, which the curriculum raises
-        "action_rate_weight": mdp2.Quantity(
-            mdp.interpolate,
-            inputs={"fraction": schedule},
-            params={"initial": -0.0001, "final": -0.005},
-            record="Curriculum/action_rate",
-        ),
-        "joint_vel_weight": mdp2.Quantity(
-            mdp.interpolate,
-            inputs={"fraction": schedule},
-            params={"initial": -0.0001, "final": -0.001},
-            record="Curriculum/joint_vel",
-        ),
-        "success_rate": mdp2.Quantity(
-            mdp.reached,
-            inputs={"first": mdp2.quantities.position_error, "second": mdp2.quantities.orientation_error},
-            params={"first_max": POSITION_TOLERANCE, "second_max": ORIENTATION_TOLERANCE},
-            record=True,
-        ),
-    },
-    observations={
-        "policy": {
-            "joint_pos": mdp2.Observation(
-                mdp.joint_pos_rel,
-                inputs={
-                    "joint_pos": robot.joint_pos,
-                    "default_joint_pos": robot.default_joint_pos,
-                    "joint_ids": joints,
-                },
-                noise=mdp2.UniformNoise(-0.01, 0.01),
-            ),
-            "joint_vel": mdp2.Observation(
-                mdp.joint_vel_rel,
-                inputs={
-                    "joint_vel": robot.joint_vel,
-                    "default_joint_vel": robot.default_joint_vel,
-                    "joint_ids": joints,
-                },
-                noise=mdp2.UniformNoise(-0.01, 0.01),
-            ),
-            "pose_command": mdp2.Observation(mdp.generated_commands, inputs={"command": mdp2.commands.ee_pose}),
-            "actions": mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}),
-        }
-    },
-    rewards={
-        "end_effector_position_tracking": mdp2.Reward(
-            mdp.value, inputs={"value": mdp2.quantities.position_error}, weight=-0.2
-        ),
-        "end_effector_orientation_tracking": mdp2.Reward(
-            mdp.value, inputs={"value": mdp2.quantities.orientation_error}, weight=-0.1
-        ),
-        "success": mdp2.Reward(
-            mdp.is_terminated_before_time_out,
-            inputs={"terminated": mdp2.terminated, "time_out": mdp2.time_out},
-            weight=10.0,
-        ),
-        "action_rate": mdp2.Reward(
-            mdp.action_rate_l2,
-            inputs={"actions": mdp2.last_action},
-            weight=1.0,
-            scale=mdp2.quantities.action_rate_weight,
-        ),
-        "action_magnitude": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005),
-        "joint_vel": MISSING,
-    },
-    terminations={
-        "success": mdp2.Termination(
-            mdp.pose_command_success,
-            inputs={
-                "position_error": mdp2.quantities.position_error,
-                "orientation_error": mdp2.quantities.orientation_error,
-            },
-            params={"position_threshold": POSITION_TOLERANCE, "orientation_threshold": ORIENTATION_TOLERANCE},
-        ),
-        "time_out": mdp2.TimeLimit(episode_length_s=12.0),
-    },
-    events={
-        "reset_robot_joints": MISSING,
-        "reward_schedule": mdp2.Event(mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 4500}),
-    },
-)
+
+@configclass
+class ActionsCfg:
+    arm_action: mdp2.Action | mdp2.DirectAction = MISSING
+
+
+@configclass
+class CommandsCfg:
+    ee_pose: mdp2.Command = MISSING
+
+
+@configclass
+class QuantitiesCfg:
+    position_error: mdp2.Quantity = MISSING
+    orientation_error: mdp2.Quantity = MISSING
+    # The weights of the action-rate and joint-velocity penalties, which the curriculum raises
+    action_rate_weight = mdp2.Quantity(
+        mdp.interpolate,
+        inputs={"fraction": schedule},
+        params={"initial": -0.0001, "final": -0.005},
+        record="Curriculum/action_rate",
+    )
+    joint_vel_weight = mdp2.Quantity(
+        mdp.interpolate,
+        inputs={"fraction": schedule},
+        params={"initial": -0.0001, "final": -0.001},
+        record="Curriculum/joint_vel",
+    )
+    success_rate = mdp2.Quantity(
+        mdp.reached,
+        inputs={"first": mdp2.quantities.position_error, "second": mdp2.quantities.orientation_error},
+        params={"first_max": POSITION_TOLERANCE, "second_max": ORIENTATION_TOLERANCE},
+        record=True,
+    )
+
+
+@configclass
+class PolicyCfg:
+    joint_pos = mdp.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    joint_vel = mdp.joint_vel_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    pose_command = mdp2.Observation(mdp.generated_commands, inputs={"command": mdp2.commands.ee_pose})
+    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RewardsCfg:
+    end_effector_position_tracking = mdp2.Reward(
+        mdp.value, inputs={"value": mdp2.quantities.position_error}, weight=-0.2
+    )
+    end_effector_orientation_tracking = mdp2.Reward(
+        mdp.value, inputs={"value": mdp2.quantities.orientation_error}, weight=-0.1
+    )
+    success = mdp2.Reward(
+        mdp.is_terminated_before_time_out,
+        inputs={"terminated": mdp2.terminated, "time_out": mdp2.time_out},
+        weight=10.0,
+    )
+    action_rate = mdp2.Reward(
+        mdp.action_rate_l2,
+        inputs={"actions": mdp2.last_action},
+        weight=1.0,
+        scale=mdp2.quantities.action_rate_weight,
+    )
+    action_magnitude = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005)
+    joint_vel: mdp2.Reward = MISSING
+
+
+@configclass
+class TerminationsCfg:
+    success = mdp2.Termination(
+        mdp.pose_command_success,
+        inputs={
+            "position_error": mdp2.quantities.position_error,
+            "orientation_error": mdp2.quantities.orientation_error,
+        },
+        params={"position_threshold": POSITION_TOLERANCE, "orientation_threshold": ORIENTATION_TOLERANCE},
+    )
+    time_out = mdp2.TimeLimit(episode_length_s=12.0)
+
+
+@configclass
+class EventsCfg:
+    reset_robot_joints: mdp2.Event = MISSING
+    reward_schedule = mdp2.Event(mdp.step_threshold, inputs={"steps": mdp2.steps}, params={"num_steps": 4500})
+
+
+@configclass
+class ReachTaskCfg(mdp2.TaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+
+
+REACH_TASK = ReachTaskCfg()
 
 
 @configclass

@@ -141,10 +141,6 @@ def create_new_stage(set_current: bool = True) -> Usd.Stage:
     centimeters, so :func:`~isaaclab.sim.utils.prims.add_usd_reference` refuses to reference a metre asset into a
     stage from ``Usd.Stage.CreateInMemory()``; a stage from this function holds metres.
 
-    If Kit is running and Kit extensions need to discover this stage (e.g.
-    PhysX, ``isaacsim.core.experimental.prims.Articulation``), call
-    :func:`attach_stage_to_usd_context` after scene setup.
-
     Args:
         set_current: Whether to make the stage the current stage and add it to the USD stage cache, as the
             simulation's stage needs. Defaults to True. Pass False for a stage a component builds for itself (such
@@ -176,9 +172,7 @@ def create_new_stage(set_current: bool = True) -> Usd.Stage:
 def open_stage(usd_path: str) -> Usd.Stage:
     """Open the given USD file.
 
-    Opens a USD file using pure USD (``Usd.Stage.Open()``). If Kit is available and
-    context attachment is needed for viewport/UI display, use
-    :func:`attach_stage_to_usd_context` after opening the stage.
+    Opens a USD file using pure USD (``Usd.Stage.Open()``).
 
     Args:
         usd_path: The path to the USD file to open.
@@ -291,7 +285,7 @@ def close_stage(stage: Usd.Stage | None = None) -> bool:
     """Closes a USD stage, the current one by default.
 
     Removes it from the stage cache; other open stages, such as those of other simulations, stay open. Backends that
-    attached the stage (e.g. Kit's USD context) release it when the simulation is cleared, before this runs.
+    reference the stage release it when the simulation is cleared, before this runs.
 
     Args:
         stage: The stage to close. Defaults to None, which closes the current stage.
@@ -347,7 +341,7 @@ def _is_prim_deletable(prim: Usd.Prim) -> bool:
     )
 
 
-def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
+def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None, stage: Usd.Stage | None = None) -> None:
     """Deletes all prims in the stage without populating the undo command buffer.
 
     The function will delete all prims in the stage that satisfy the predicate. If the predicate
@@ -359,6 +353,7 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
         predicate: A user defined function that takes the USD prim as an argument and
             returns a boolean indicating if the prim should be deleted. If the predicate is None,
             a default predicate will be used that deletes all prims.
+        stage: Stage to clear. Defaults to the current stage.
 
     Example:
         >>> import isaaclab.sim as sim_utils
@@ -379,8 +374,8 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
         # a custom predicate must also pass the deletable check
         return (predicate is None or predicate(prim)) and _is_prim_deletable(prim)
 
-    prims = get_all_matching_child_prims("/", _predicate_from_path)
-    delete_prim([prim.GetPath().pathString for prim in prims])
+    prims = get_all_matching_child_prims("/", _predicate_from_path, stage=stage)
+    delete_prim([prim.GetPath().pathString for prim in prims], stage=stage)
 
 
 def get_current_stage(fabric: bool = False) -> Usd.Stage:

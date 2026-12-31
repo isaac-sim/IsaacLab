@@ -200,7 +200,6 @@ def export_task(env_cfg, task: str, path: str, read_live: Callable[[Any], Any]) 
     import gymnasium as gym
 
     import isaaclab.sim as sim_utils
-    from isaaclab.sim import SimulationContext
     from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter
 
     env_cfg.scene.num_envs = 1
@@ -211,8 +210,8 @@ def export_task(env_cfg, task: str, path: str, read_live: Callable[[Any], Any]) 
         terrain.terrain_generator.num_rows = terrain.terrain_generator.num_cols = 2
     export, live = BaseUsdExporter.export, []
 
-    def export_and_read_live(exporter, destination):
-        written = export(exporter, destination)
+    def export_and_read_live(exporter, *args):
+        written = export(exporter, *args)
         live.append(read_live(exporter.scene))
         return written
 
@@ -225,7 +224,6 @@ def export_task(env_cfg, task: str, path: str, read_live: Callable[[Any], Any]) 
         BaseUsdExporter.export = export
         if env is not None:
             env.close()
-        SimulationContext.clear_instance()
     assert live, f"{task} did not export at initialization."
     return live[0]
 

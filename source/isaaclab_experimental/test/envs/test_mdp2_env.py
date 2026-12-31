@@ -5,10 +5,12 @@
 
 """Tests for MDP2RLEnv on a headless Newton Cartpole, built from a local USD file."""
 
+import copy
 import importlib.util
 import math
 import sys
 import threading
+import time
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -43,11 +45,12 @@ from isaaclab.actuators import (
     RemotizedPDActuatorCfg,
 )
 from isaaclab.actuators.newton import read_group_parameter
-from isaaclab.assets import ArticulationCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
@@ -58,22 +61,6 @@ NUM_ENVS = 16
 
 robot = mdp2.Entity("robot")
 cart, pole, joints = robot.joints("slider_to_cart"), robot.joints("cart_to_pole"), robot.joints(".*")
-
-
-def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_range: tuple) -> mdp2.Event:
-    """Return an event that offsets the subset's joint state from its default by uniform samples."""
-    return mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": subset,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": (position_range, velocity_range)},
-    )
 
 
 def host_joint_vel_l1(joint_vel, joint_ids):
@@ -103,59 +90,27 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
         },
     )
 
-    terminated = {"terminated": mdp2.terminated}
+    cart_vel = mdp.joint_vel_l1(cart, weight=-0.01)
+    if host:
+        cart_vel = replace(cart_vel, term=mdp2.Term(torch=host_joint_vel_l1, capturable=False))
     task = mdp2.TaskCfg(
         actions={"joint_effort": mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)},
-        observations={
-            "policy": {
-                "joint_pos_rel": mdp2.Observation(
-                    mdp.joint_pos_rel,
-                    inputs={
-                        "joint_pos": robot.joint_pos,
-                        "default_joint_pos": robot.default_joint_pos,
-                        "joint_ids": joints,
-                    },
-                ),
-                "joint_vel_rel": mdp2.Observation(
-                    mdp.joint_vel_rel,
-                    inputs={
-                        "joint_vel": robot.joint_vel,
-                        "default_joint_vel": robot.default_joint_vel,
-                        "joint_ids": joints,
-                    },
-                ),
-            }
-        },
+        observations={"policy": {"joint_pos_rel": mdp.joint_pos_rel(robot), "joint_vel_rel": mdp.joint_vel_rel(robot)}},
         rewards={
-            "alive": mdp2.Reward(mdp.is_alive, inputs=terminated),
-            "terminating": mdp2.Reward(mdp.is_terminated, inputs=terminated, weight=-2.0),
-            "pole_pos": mdp2.Reward(
-                mdp.joint_pos_target_l2,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": pole},
-                params={"target": 0.0},
-                weight=-1.0,
-            ),
-            "cart_vel": mdp2.Reward(
-                mdp2.Term(torch=host_joint_vel_l1, capturable=False) if host else mdp.joint_vel_l1,
-                inputs={"joint_vel": robot.joint_vel, "joint_ids": cart},
-                weight=-0.01,
-            ),
-            "pole_vel": mdp2.Reward(
-                mdp.joint_vel_l1, inputs={"joint_vel": robot.joint_vel, "joint_ids": pole}, weight=-0.005
-            ),
+            "alive": mdp.is_alive(),
+            "terminating": mdp.is_terminated(weight=-2.0),
+            "pole_pos": mdp.joint_pos_target_l2(pole, 0.0, weight=-1.0),
+            "cart_vel": cart_vel,
+            "pole_vel": mdp.joint_vel_l1(pole, weight=-0.005),
         },
         terminations={
             "time_out": mdp2.TimeLimit(episode_length_s=1.0),
-            "cart_out_of_bounds": mdp2.Termination(
-                mdp.joint_pos_out_of_bounds,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": cart},
-                params={"bounds": (-1.5, 1.5)},
-            ),
+            "cart_out_of_bounds": mdp.joint_pos_out_of_bounds(cart, (-1.5, 1.5)),
         },
         events={
-            "reset_cart_position": reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5)),
-            "reset_pole_position": reset_joints(
-                pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)
+            "reset_cart_position": mdp.reset_joints(cart, offset=((-1.0, 1.0), (-0.5, 0.5))),
+            "reset_pole_position": mdp.reset_joints(
+                pole, offset=((-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
             ),
         },
     )
@@ -244,8 +199,8 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
             env.step(torch.ones(1, 1, device=env.device))
 
         renders = []
-        monkeypatch.setattr(SimulationContext, "is_rendering", property(lambda sim: True))
-        monkeypatch.setattr(env.sim, "render", lambda: renders.append(env.common_step_counter))
+        monkeypatch.setattr(SimulationContext, "needs_visualization_step", property(lambda sim: True))
+        monkeypatch.setattr(env.sim, "step_visualization", lambda: renders.append(env.common_step_counter))
         ended = torch.zeros(NUM_ENVS, dtype=torch.bool, device=env.device)
         for _ in range(env.max_episode_length):
             observations, rewards, terminated, truncated, extras = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
@@ -350,7 +305,7 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
     written ones on through the asset, so the solver starts the episode where the reset event put the cart."""
     cfg = cartpole_cfg()
     ball_joint_tip(cfg, tmp_path)
-    cfg.task.events["reset_cart_position"] = reset_joints(cart, (0.7, 0.7), (0.0, 0.0))
+    cfg.task.events["reset_cart_position"] = mdp.reset_joints(cart, offset=((0.7, 0.7), (0.0, 0.0)))
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
@@ -545,7 +500,7 @@ def test_startup_and_interval_events_reach_the_solver():
         outputs={"gravity_w": mdp2.Entity("scene").gravity_w},
         mode=mdp2.EventMode.STARTUP,
     )
-    hold = reset_joints(joints, (0.1, 0.1), (0.0, 0.0))
+    hold = mdp.reset_joints(joints, offset=((0.1, 0.1), (0.0, 0.0)))
     cfg.task.events["hold"] = replace(hold, mode=mdp2.EventMode.INTERVAL, interval_range_s=(0.01, 0.01))
     # The joint speed after the physics of a step, before the interval event.
     cfg.task.quantities["speed"] = mdp2.Quantity(
@@ -1117,15 +1072,29 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
 
 
 def test_play_mode_removes_observation_noise_and_keeps_each_group():
-    """Play mode drops observation noise, in concatenated groups and in groups of a tensor per term alike."""
+    """Play mode drops observation noise, in concatenated groups and in groups of a tensor per term alike, including
+    noise that a config class group sets after initialization."""
     cfg = cartpole_cfg()
-    noisy = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=mdp2.UniformNoise(-0.1, 0.1))
+    noise = mdp2.UniformNoise(-0.1, 0.1)
+    noisy = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=noise)
     cfg.task.observations["separate"] = mdp2.ObservationGroup(terms={"joint_pos": noisy}, concatenate=False)
+
+    @configclass
+    class Declared(mdp2.ObservationGroup):
+        joint_pos = mdp.joint_pos_rel(robot)
+
+        def __post_init__(self):
+            self.joint_pos.noise = noise
+
+    cfg.task.observations["declared"] = Declared()
+    assert cfg.task.observations["declared"].joint_pos.noise is not None
     cfg.play_mode()
-    for group, concatenate in (("policy", True), ("separate", False)):
-        terms, concatenated = group_terms(cfg.task.observations[group])
+    assert isinstance(cfg.task.observations["declared"], Declared)
+    observations = cfg.task.to_task_cfg().observations
+    for group, concatenate in (("policy", True), ("separate", False), ("declared", True)):
+        terms, concatenated = group_terms(observations[group])
         assert concatenated is concatenate
-        assert all(use.noise is None for use in terms.values() if use is not None)
+        assert terms and all(use.noise is None for use in terms.values() if use is not None)
 
 
 def _select_second_variant(mask, mesh_variant_ids):
@@ -1618,5 +1587,124 @@ def test_external_action_waits_before_the_captured_physics():
         assert (env.state.actions.torch == 0.5).all()  # The last action is the device's, as a policy's would be
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
+    finally:
+        env.close()
+
+
+def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch):
+    """A config built on a worker takes over mid-episode, also after a switch that failed; one queued for a reset
+    waits for the full reset."""
+    cfg = cartpole_cfg()
+    cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
+    # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
+    cfg.scene.scanner = RayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/cart",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.5, size=(0.5, 0.5)),
+        mesh_prim_paths=["/World/ground"],
+    )
+
+    def joint_state(env):
+        return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
+
+    started = []  # The environment and joint state that each step of the new config starts from
+    edited = copy.copy(cfg)
+    edited.step = [Stage(lambda stepped: started.append((stepped, joint_state(stepped))), capturable=False), *cfg.step]
+    edited.scene = copy.copy(cfg.scene)
+    edited.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 3.0)),
+    )
+    height = mdp2.Reward(
+        mdp.base_height_l2,
+        inputs={"root_link_pose_w": mdp2.Entity("cube").root_link_pose_w},
+        params={"target_height": 0.0},
+    )
+    edited.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
+
+    step_work = MDP2RLEnv._step_work
+
+    def fail_to_bind(self):
+        if self is env:
+            raise RuntimeError("binding failed")
+        return step_work(self)
+
+    env = MDP2RLEnv(cfg)
+    try:
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.reset(seed=7)
+        deadline = time.monotonic() + 60.0
+        with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="binding failed"):
+            patch.setattr(MDP2RLEnv, "_step_work", fail_to_bind)
+            env.recompose(edited, at="step")
+            while time.monotonic() < deadline:
+                env.step(actions)
+        assert SimulationContext.open_simulations() == (env.sim,)
+
+        env.recompose(edited, at="step")
+        while env.cfg is not edited:
+            assert time.monotonic() < deadline
+            expected, length = joint_state(env), env.episode_length_buf.clone()
+            _, _, terminated, truncated, _ = env.step(actions)
+        assert SimulationContext.from_stage() is env.sim
+        assert started[0][0] is env and torch.equal(started[0][1], expected)
+        assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
+        assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
+
+        env.recompose(cfg, at="reset")
+        for _ in range(3):
+            env.step(actions)
+        assert env.cfg is edited
+        env.reset()
+        assert env.cfg is cfg and "cube" not in env.scene.rigid_objects
+        for _ in range(3):
+            env.step(actions)
+        assert env.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_recompose_keeps_what_the_new_config_starts_differently():
+    """A moved object and its new mass take effect, while an unchanged object and the gravity reached go on."""
+    cfg = cartpole_cfg()
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 50.0)),
+    )
+    cfg.scene.falling = cfg.scene.cube.replace(prim_path="{ENV_REGEX_NS}/Falling")
+    cube = mdp2.Entity("cube")
+    cfg.task.events["double_mass"] = mdp2.Event(
+        mdp.randomize_rigid_body_mass,
+        inputs={"asset": cube, "body_ids": cube.bodies(".*")},
+        params={"mass_distribution_params": (2.0, 2.0), "operation": "scale"},
+    )
+    edited = copy.deepcopy(cfg)
+    edited.scene.cube.init_state.pos = (0.0, 0.0, 20.0)
+    edited.scene.cube.spawn.mass_props.mass = 5.0
+
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        env.scene_data.data("scene", "gravity_w").torch[:, 2] = -1.0  # As a curriculum does
+        env.scene_data.commit(env._all_envs.warp, [mdp2.FieldSelector("scene", "gravity_w")])
+        for _ in range(5):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        falling = env.scene["falling"].data.root_link_pose_w.torch.clone()
+
+        env.recompose(edited, at="reset")
+        env.reset()
+        assert (env.scene["cube"].data.root_link_pose_w.torch[:, 2] == 20.0).all()
+        assert (env.scene["cube"].data.body_mass.torch == 10.0).all()
+        torch.testing.assert_close(env.scene["falling"].data.root_link_pose_w.torch, falling)
+        assert (env.scene["cube"].data.GRAVITY_VEC_W.torch[:, 2] == -1.0).all()
     finally:
         env.close()

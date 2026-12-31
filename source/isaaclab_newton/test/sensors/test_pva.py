@@ -211,7 +211,7 @@ def test_no_stale_data_after_scene_reset(sim):
     # Let the cube fall so the PVA sensor has a non-zero velocity to read.
     for _ in range(30):
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(dt=sim.get_physics_dt())
 
     pre_reset_vel = pva.data.lin_vel_b.torch.clone()

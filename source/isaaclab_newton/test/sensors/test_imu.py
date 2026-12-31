@@ -128,7 +128,7 @@ def test_no_stale_data_after_scene_reset(sim):
     # The cube falls from z=1.0 (bottom at z=0.9) and lands in ~86 steps at 200 Hz; 200 steps let it settle.
     for _ in range(200):
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(dt=sim.get_physics_dt())
 
     pre_reset_lin_acc = imu.data.lin_acc_b.torch.clone()

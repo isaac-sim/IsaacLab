@@ -12,6 +12,8 @@ import io
 import logging
 import math
 import os
+import socket
+import time
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,13 +21,16 @@ from typing import TYPE_CHECKING, Any
 import newton
 import numpy as np
 from isaaclab_newton.physics import NewtonBackendCfg
+from newton._src.viewer.utils import to_numpy
 from newton.viewer import ViewerViser
 
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.images import resolve_display_channels
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
-from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
+from isaaclab.visualizers.image_view import ImageView
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg, PerspectiveCameraCfg
 
 from isaaclab_visualizers.lidar_points import sync_lidar_hits
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
@@ -69,10 +74,12 @@ def _scalar_base_name(name: str) -> str:
 
 
 _BACKEND_DISPLAY_NAMES = {
-    "physx": "PhysX",
     "ovphysx": "OVPhysX",
     "newton": "Newton MJWarp",
 }
+
+_CAMERA_PANEL_PERIOD = 0.1
+"""Minimum wall-clock time between camera panel updates [s]."""
 
 
 class NewtonViewerViser(ViewerViser):
@@ -81,7 +88,7 @@ class NewtonViewerViser(ViewerViser):
     def __init__(
         self,
         port: int = 8080,
-        bind_address: str = "0.0.0.0",
+        bind_address: str = "127.0.0.1",
         label: str | None = None,
         verbose: bool = True,
         share: bool = False,
@@ -107,20 +114,18 @@ class NewtonViewerViser(ViewerViser):
         # Use the bundled frontend without rebuilding it at viewer startup.
         if (Path(viser.__file__).resolve().parent / "client" / "build" / "index.html").exists():
             client_autobuild.ensure_client_is_built = lambda: None
-        original_viser_server = viser.ViserServer
-
-        def _viser_server_with_bind_address(*args, **kwargs):
-            kwargs["host"] = bind_address
-            kwargs["verbose"] = verbose
-            return original_viser_server(*args, **kwargs)
+        # Viser reports the requested port even when the OS assigns one for port zero.
+        if port == 0:
+            with socket.socket() as sock:
+                sock.bind((bind_address, 0))
+                port = sock.getsockname()[1]
 
         with contextlib.ExitStack() as stack:
-            viser.ViserServer = _viser_server_with_bind_address
-            stack.callback(setattr, viser, "ViserServer", original_viser_server)
             if not verbose:
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             super().__init__(
+                host=bind_address,
                 port=port,
                 label=label,
                 verbose=verbose,
@@ -158,12 +163,12 @@ class NewtonViewerViser(ViewerViser):
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        xforms_np = self._to_numpy(xforms)
+        xforms_np = to_numpy(xforms)
         if xforms_np is None or len(xforms_np) == 0:
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        scales_np = self._to_numpy(scales) if scales is not None else None
+        scales_np = to_numpy(scales) if scales is not None else None
         signature = (
             float(plane_info["width"]),
             float(plane_info["length"]),
@@ -290,6 +295,8 @@ class ViserVisualizer(BaseVisualizer):
         self._pending_camera_pose: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
         self._warned_marker_render_failure = False
         self._logged_lidar_names: list[str] = []
+        self._camera_views: dict[str, ImageView] = {}
+        self._camera_panel_time = -math.inf
         self._paused_rendering = False
         self._paused_simulation = False
 
@@ -304,6 +311,11 @@ class ViserVisualizer(BaseVisualizer):
             logger.debug("[ViserVisualizer] initialize() called while already initialized.")
             return
 
+        if self.cfg.backend.bind_address not in ("localhost", "127.0.0.1") or self.cfg.backend.display_address not in (
+            "localhost",
+            "127.0.0.1",
+        ):
+            raise ValueError("Viser requires loopback. Forward the viewer port for remote access.")
         super().initialize(sim, cameras=cameras)
         scene_data_provider = self._sim.get_scene_data_provider()
         num_envs = scene_data_provider.num_envs
@@ -320,7 +332,14 @@ class ViserVisualizer(BaseVisualizer):
             record_to_viser=self.cfg.backend.record_to_viser,
         )
         self._viewer._server.gui.add_markdown(f"Physics: {_BACKEND_DISPLAY_NAMES[self.physics_backend]}")
-        viewer_url = self._viewer._share_url or f"http://{self.cfg.backend.display_address}:{self.cfg.backend.port}"
+        viewer_url = self._viewer._share_url
+        if not viewer_url:
+            port = self.cfg.backend.port or self._viewer._server.get_port()
+            viewer_url = (
+                f"http://localhost:{port}"
+                if self.cfg.backend.display_address == "localhost"
+                else f"http://127.0.0.1:{port}"
+            )
         if self.cfg.backend.verbose:
             print()
             self._log_viewer_url("ViserVisualizer", viewer_url)
@@ -330,6 +349,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer.show_lidar_hits = self.cfg.backend.show_lidar_hits
         # set_model() clears model-dependent GUI elements; build the sidebar afterwards.
         self._setup_isaaclab_sidebar(self._viewer._server)
+        self._setup_camera_panel()
         self._viewer.set_visible_worlds(self._env_ids)
         # Preserve simulation world positions rather than adding viewer-side offsets.
         self._viewer.set_world_offsets((0.0, 0.0, 0.0))
@@ -399,6 +419,7 @@ class ViserVisualizer(BaseVisualizer):
                 if self.cfg.enable_markers:
                     self._render_markers(self.backend.model.num_envs)
                 self._log_lidar_hits()
+                self._update_camera_panel()
             self._render_live_plots()
             self._push_streaming_frame()
         finally:
@@ -416,6 +437,55 @@ class ViserVisualizer(BaseVisualizer):
         # Letterbox to 16:9 so the composite isn't stretched when Viser fills
         # the browser canvas.  Black bars are added on whichever axis needs it.
         self._viewer._server.scene.set_background_image(_letterbox_16_9(composite), format="jpeg")
+
+    # ------------------------------------------------------------------
+    # Camera panel
+    # ------------------------------------------------------------------
+
+    def _setup_camera_panel(self) -> None:
+        """List the scene cameras in Newton's image panel, with a slider for the environment."""
+        self._camera_views.clear()
+        if self.cfg.streaming_view:  # the camera already replaces the 3D scene
+            return
+        first_env = self._env_ids[0] if self._env_ids else 0  # start on an environment the 3D scene shows
+        for name, camera in self._sim.get_scene_data_provider().get_camera_sensors().items():
+            channels = resolve_display_channels(self.cfg.streaming_gt_types, camera.cfg.data_types)
+            if channels:
+                depth_range = (self.cfg.streaming_depth_min, self.cfg.streaming_depth_max)
+                envs = (min(first_env, camera.num_instances - 1),)
+                view_cfg = ImageViewCfg(
+                    source=camera.cfg.prim_path, envs=envs, channels=channels, depth_range=depth_range
+                )
+                self._camera_views[name] = ImageView(view_cfg, camera=camera)
+                self._viewer._register_image_name(name)
+        if not self._camera_views:
+            return
+        folder = self._viewer._image_folder
+        folder.order = 0.0  # above the display options, so the image is visible without scrolling
+        last_env = max(view.camera.num_instances for view in self._camera_views.values()) - 1
+        if last_env > 0:
+            with folder:
+                slider = self._viewer._server.gui.add_slider(
+                    "Environment", 0, last_env, step=1, initial_value=min(first_env, last_env)
+                )
+
+            @slider.on_update
+            def _(_):
+                for view in self._camera_views.values():
+                    view.cfg.envs = (min(slider.value, view.camera.num_instances - 1),)
+
+    def _update_camera_panel(self) -> None:
+        """Push the selected camera's image to the sidebar; the other cameras are not read."""
+        if not self._camera_views:
+            return
+        now = time.monotonic()
+        if now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
+            return
+        self._camera_panel_time = now
+        name = self._viewer._selected_image_name
+        view = self._camera_views[name]
+        view.invalidate()  # a reset or a render can change the image without a physics step
+        self._viewer.log_image(name, view.read_rgb(self._sim.get_physics_step_count()))
 
     def _log_lidar_hits(self) -> None:
         """Log lidar hits into the Viser scene when the overlay is enabled."""
@@ -449,6 +519,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer.set_model(backend.model)
         self._geometry_change_version = backend.geometry_change_version
         self._setup_isaaclab_sidebar(self._viewer._server)
+        self._setup_camera_panel()
         self._viewer.set_visible_worlds(self._env_ids)
         self._viewer.set_world_offsets((0.0, 0.0, 0.0))
 
@@ -472,6 +543,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer = None
         self._is_initialized = False
         self.backend = self._transform_mapping = None
+        self._camera_views.clear()
         super().close()
         self._pending_camera_pose = None
 

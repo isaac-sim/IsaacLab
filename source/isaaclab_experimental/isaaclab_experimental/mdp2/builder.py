@@ -225,6 +225,7 @@ class MDPBuilder:
         The uses of a subtask get its dotted path as a prefix, as in ``rewards.grasp.lift``. A task that splits the
         worlds between subtasks replicates a builder with the rest of the task for each of them.
         """
+        task = task.to_task_cfg()
         missing = list(_missing_uses(task))
         if missing:
             raise ValueError(f"The task leaves {missing} MISSING: set them, or set them to None to leave them out.")
@@ -589,6 +590,10 @@ class MDPBuilder:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
         time_limit = time_limits.pop()
+        max_episode_length = None
+        if time_limit is not None:
+            steps = time_limit / self.schema.step_dt
+            max_episode_length = math.ceil(steps - 2 * math.ulp(steps))
         return MDP(
             schema=self.schema,
             device=device,
@@ -598,7 +603,7 @@ class MDPBuilder:
             action_dim=action_dim,
             observation_dims=MappingProxyType(observation_dims),
             observation_layouts=MappingProxyType(observation_layouts),
-            max_episode_length=None if time_limit is None else math.ceil(time_limit / self.schema.step_dt),
+            max_episode_length=max_episode_length,
             streams=tuple(streams),
             subsets=MappingProxyType(subsets),
             diagnostics=diagnostics,

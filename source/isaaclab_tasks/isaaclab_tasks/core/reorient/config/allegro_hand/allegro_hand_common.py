@@ -103,5 +103,4 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
     )
     ovphysx = OvPhysxCfg()
-    physx = ovphysx
     default = newton_mjwarp

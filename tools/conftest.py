@@ -17,7 +17,9 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+import psutil
 import pytest
 import tomllib
 from junitparser import Error, Failure, JUnitXml, Skipped, TestCase, TestSuite
@@ -44,7 +46,7 @@ def pytest_ignore_collect(collection_path, config):
 COLD_CACHE_BUFFER = 700
 """Extra seconds granted to the first camera-enabled test for cold shader compilation.
 
-Only the first test using ``enable_cameras=True`` gets the extension; by the time
+Only the first renderer test gets the extension; by the time
 it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
@@ -85,9 +87,6 @@ Under ``tests/`` alongside the JUnit reports and the renderer logs, because that
 job artifact. The reports carry the dump too, but ``_get_diagnostics`` truncates them to 10 000 characters
 and a multi-threaded simulation process can exceed that; this is the whole dump.
 """
-
-TIMEOUT_RETRIES = 0
-"""Number of times to retry a test that reaches its hard timeout before giving up."""
 
 OUTPUT_BUDGET_BYTES = 5 * 1024 * 1024
 """Output above which a passing test file fails.
@@ -342,21 +341,40 @@ def _print_captured_output(label, options, stdout_data, stderr_data):
         sys.stdout.flush()
 
 
-def _child_pids(pid: int) -> list[int]:
-    """Return the direct children of ``pid``, or an empty list where ``/proc`` is unavailable."""
-    children = []
-    for entry in os.listdir("/proc") if os.path.isdir("/proc") else []:
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat") as handle:
-                # The command name is parenthesized and may contain spaces; the parent PID follows it.
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            continue
-        if parent == pid:
-            children.append(int(entry))
-    return sorted(children)
+def _test_process_running(process: subprocess.Popen) -> bool:
+    """Keep the POSIX session leader unreaped until its group has been cleaned up.
+
+    Popen.poll() reaps the child on exit. That would let the OS reuse its ID for
+    an unrelated process group before we finish collecting output.
+    """
+    if os.name == "nt":
+        return process.poll() is None
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return psutil.Process(process.pid).status() != psutil.STATUS_ZOMBIE
+
+
+def _request_stack_dump(target: psutil.Process, leader: psutil.Process) -> bool:
+    """Only signal the original test process and its direct workers in the test group."""
+    descriptor = None
+    try:
+        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            # Pin the target before checking its identity so an exit cannot redirect the signal.
+            descriptor = os.pidfd_open(target.pid)
+        if target is not leader and (target.ppid() != leader.pid or os.getpgid(target.pid) != leader.pid):
+            return False
+        if descriptor is None:
+            target.send_signal(hang_dump.DUMP_SIGNAL)
+        elif target.is_running():
+            signal.pidfd_send_signal(descriptor, hang_dump.DUMP_SIGNAL)
+        else:
+            return False
+        return True
+    except (psutil.Error, OSError):
+        return False
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
@@ -393,17 +411,18 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
     if hang_dump.DUMP_SIGNAL is None or not dump_file:
         return "", stdout_data, stderr_data
 
-    targets = [process.pid]
+    # Keep the original process identities across passes. psutil checks PID reuse before signaling.
+    leader = psutil.Process(process.pid)
+    targets = [leader]
     if options.workers > 1:
-        targets += _child_pids(process.pid)
+        with contextlib.suppress(psutil.Error):
+            targets.extend(leader.children())
 
     for _ in range(HANG_DUMP_PASSES):
-        for pid in targets:
+        for target in targets:
             # Only this request's share of the file is the dump it asked for.
             start = hang_dump.size(dump_file)
-            try:
-                os.kill(pid, hang_dump.DUMP_SIGNAL)
-            except OSError:
+            if not _request_stack_dump(target, leader):
                 continue
 
             # Keep draining while the handler runs, so a full pipe cannot be what stops it answering.
@@ -414,9 +433,9 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
                 stderr_data += stderr_chunk
 
             if dumped := hang_dump.read_since(dump_file, start):
-                dumps.append(dumped if len(targets) == 1 else f"(pid {pid})\n{dumped}")
+                dumps.append(dumped if len(targets) == 1 else f"(pid {target.pid})\n{dumped}")
         # exit early if the process died
-        if process.poll() is not None:
+        if not _test_process_running(process):
             break
 
     if not dumps:
@@ -483,7 +502,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         started = False
         shutdown_deadline = 0.0
 
-        while process.poll() is None:
+        while _test_process_running(process):
             elapsed = time.time() - start_time
             # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
             echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
@@ -539,6 +558,11 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stdout_data += stdout_chunk
             stderr_data += stderr_chunk
 
+        # The leader has exited but still reserves its group ID. Stop any remaining
+        # workers before communicate() reaps it, including those holding our pipes open.
+        if pgid is not None:
+            _kill_process_tree(process, pgid)
+
         # Drain any output the process wrote before or just after exiting.
         try:
             remaining_stdout, remaining_stderr = process.communicate(timeout=10)
@@ -546,15 +570,6 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stderr_data += remaining_stderr
         except Exception:
             pass
-
-        # Kill any orphaned child processes left by the test. On Windows the
-        # tree is unreachable once its root has exited.
-        if pgid is not None:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-                time.sleep(1)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
 
         wall_time = time.time() - start_time
         return process.returncode, bytes(stdout_data), bytes(stderr_data), "", wall_time, ""
@@ -586,131 +601,86 @@ def _signal_description(sig):
     return f"{base} ({desc})" if desc else base
 
 
-def _create_error_report(prefix, file_name, message, details):
-    """Create a JUnit XML error report for a test that failed to produce its own.
+@dataclass
+class _FileResult:
+    """Outcome of one test file."""
 
-    Returns a :class:`JUnitXml` object ready to be written to disk.
-    """
-    suite_name = os.path.splitext(file_name)[0]
-    suite = TestSuite(name=f"{prefix}_{suite_name}")
-    case = TestCase(name="test_execution", classname=suite_name)
+    report: JUnitXml
+    verdict: str
+    wall_time: float
+
+    def summary(self) -> dict:
+        """Use the same counts for the console and the uploaded report."""
+        return {
+            "errors": self.report.errors or 0,
+            "failures": self.report.failures or 0,
+            "skipped": self.report.skipped or 0,
+            "tests": self.report.tests or 0,
+            "time_elapsed": self.report.time or 0.0,
+            "result": self.verdict,
+            "wall_time": self.wall_time,
+            "cases": _collect_case_results(self.report),
+        }
+
+
+def _error_details(message, stdout, stderr, diagnostics=""):
+    """Quote a bounded tail of each process stream in JUnit errors."""
+    details = message + "\n\n" + diagnostics
+    for stream, data in (("STDOUT", stdout), ("STDERR", stderr)):
+        if data:
+            details += f"=== {stream} (last 5000 chars) ===\n{data.decode('utf-8', errors='replace')[-5000:]}\n"
+    return details
+
+
+def _execution_error(prefix, file_name, message, details):
+    """Represent an orchestrator failure as one JUnit test case."""
+    name = os.path.splitext(file_name)[0]
+    suite = TestSuite(name=f"{prefix}_{name}")
+    case = TestCase(name="test_execution", classname=name)
     error = Error(message=message)
     error.text = details
-    case.result = error
+    case.result = [error]
     suite.add_testcase(case)
-    report = JUnitXml()
-    report.add_testsuite(suite)
-    return report
+    return suite
 
 
-def _make_crash_pass_result(
-    journal_file,
-    prefix,
-    pass_file_label,
-    message,
-    details,
-    report_file,
-    result,
-    wall_time,
-    fallback_time_elapsed=0.0,
-):
-    """Persist and return the pass result for a run that produced no JUnit report.
-
-    Prefers a report rebuilt from the crash journal so the real per-test verdicts survive, and
-    falls back to the single-entry :func:`_create_error_report` only when the run died before
-    journaling anything (a true startup hang, or an old image without the journaling conftest).
-    """
-    rebuilt = create_crash_report(journal_file, os.path.splitext(pass_file_label)[0], message, details)
-    if rebuilt is None:
-        report = _create_error_report(prefix, pass_file_label, message, details)
-        counters = {"errors": 1, "failures": 0, "skipped": 0, "tests": 1, "time_elapsed": fallback_time_elapsed}
-        culprit = None
-        logger.warning(f"🔎 {pass_file_label}: no crash journal, reporting a single {prefix} entry")
-    else:
-        report, counters, culprit = rebuilt
-        logger.info(
-            f"🔎 {pass_file_label}: recovered {counters['tests']} test result(s) from the crash journal"
-            f" ({counters['failures']} failed, {counters['skipped']} not run);"
-            f" blamed {culprit or 'session shutdown (all tests completed teardown)'}"
-        )
-
-    # The blamed test died before the fixture that saves its renderer output could run, leaving the one
-    # test in the run whose output is worth reading as the one missing from the artifact. Named after the
-    # test alone, as the fixture names its own, so the two sit together. Saved whole because the per-test
-    # offsets went with the process, and suppressed because a report matters more than an artifact.
-    blamed = culprit.rpartition("::")[2] if culprit else pass_file_label
-    with contextlib.suppress(OSError):
-        ovrtx_log.save_output(os.path.abspath(OVRTX_LOG_DIR), blamed)
-
-    report.write(report_file)
-    return (
-        report,
-        {
-            "errors": counters["errors"],
-            "failures": counters["failures"],
-            "skipped": counters["skipped"],
-            "tests": counters["tests"],
-            "result": result,
-            "time_elapsed": counters["time_elapsed"],
-            "wall_time": wall_time,
-        },
-        True,
-    )
-
-
-def _make_missing_report_result(
-    *,
-    journal_file,
-    prefix,
-    pass_file_label,
-    log_label,
-    report_file,
-    returncode,
-    kill_reason,
-    stdout_data,
-    stderr_data,
-    wall_time,
-    pre_kill_diag="",
-):
-    """Build the ``CRASHED`` pass result for a run that exited without writing a JUnit report.
-
-    Shared by the initial invocation and the fresh-process retries: a retry that dies before
-    ``pytest_sessionfinish`` has no report of its own, and reusing the previous attempt's results
-    would report the run as merely failed and lose the test that took the process down.
-
-    ``pre_kill_diag`` carries the hang stack dump when the process was killed rather than crashed,
-    which is the case for a fresh-process retry that hung instead of dying.
-    """
-    if kill_reason:
-        reason = f"Process killed ({kill_reason}) before it produced a report"
+def _recover_crash(file_name, journal_file, log_paths, output, timeout, startup_deadline):
+    """Reconstruct the report from the journal, or report a single error before collection."""
+    returncode, stdout, stderr, kill_reason, wall_time, pre_kill_diag = output
+    reason, result = "crash", "CRASHED"
+    if kill_reason == "startup_hang":
+        reason, result = "startup_hang", "STARTUP_HANG"
+        message = f"Startup hang after {startup_deadline}s (retried {STARTUP_HANG_RETRIES} time(s))"
+    elif kill_reason == "timeout":
+        reason, result = "timeout", "TIMEOUT"
+        message = f"Timeout after {wall_time:.1f} seconds (file budget {timeout}s)"
+    elif kill_reason:
+        message = f"Process killed ({kill_reason}) before it produced a report"
     elif returncode < 0:
-        reason = _signal_description(-returncode)
+        message = _signal_description(-returncode)
     else:
-        reason = f"Process exited with code {returncode} but produced no report"
-    diag = _get_diagnostics(pre_kill_diag)
-    logger.warning(f"⚠️  {log_label}: {reason}")
-    logger.info(diag)
+        message = f"Process exited with code {returncode} but produced no report"
 
-    details = f"{reason}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-    if stdout_data:
-        details += "=== STDOUT (last 2000 chars) ===\n"
-        details += stdout_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-    if stderr_data:
-        details += "=== STDERR (last 2000 chars) ===\n"
-        details += stderr_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-    # The process died before it could replay anything, so this tail is the only renderer output.
-    details += ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
-
-    return _make_crash_pass_result(
-        journal_file,
-        prefix,
-        pass_file_label,
-        reason,
-        details,
-        report_file,
-        "CRASHED",
-        wall_time,
-    )
+    diagnostics = _get_diagnostics(pre_kill_diag)
+    logger.warning(f"{file_name}: {message}")
+    logger.info(diagnostics)
+    details = f"=== SYSTEM DIAGNOSTICS ===\n{diagnostics}\n\n"
+    for label, path in log_paths.items():
+        details += ovrtx_log.format_log_section(path, label, limit=ovrtx_log.LOG_LIMIT_BYTES // len(log_paths))
+    details = _error_details(message, stdout, stderr, details)
+    rebuilt = create_crash_report(journal_file, os.path.splitext(file_name)[0], message, details)
+    if rebuilt:
+        report, culprit = rebuilt
+        logger.info(f"{file_name}: recovered {report.tests} tests, blamed {culprit or 'session shutdown'}")
+    else:
+        report, culprit = JUnitXml(), None
+        report.add_testsuite(_execution_error(reason, file_name, message, details))
+        report.update_statistics()
+    blamed = culprit.rpartition("::")[2] if culprit else file_name
+    for label, path in log_paths.items():
+        with contextlib.suppress(OSError):
+            ovrtx_log.save_output(path, os.path.abspath(OVRTX_LOG_DIR), blamed if len(log_paths) == 1 else label)
+    return report, result
 
 
 def _get_diagnostics(pre_kill_diag=""):
@@ -782,109 +752,15 @@ def _capture_system_diagnostics():
     return "\n\n".join(sections)
 
 
-def _slugify_test_path(test_path):
-    """Encode a test path as a flat queue entry name.
-
-    The queue uses one file per pending test. Slashes are not legal inside a
-    filename, so we encode the relative path by replacing ``/`` with ``__``.
-    The decoder is :func:`_unslugify_queue_entry`.
-    """
-    return test_path.replace("/", "__")
-
-
-def _unslugify_queue_entry(entry_name):
-    """Reverse of :func:`_slugify_test_path`."""
-    return entry_name.replace("__", "/")
-
-
-def _queue_shard():
-    """Name of this shard's ``inflight/`` and ``done/`` subdirs in the work queue.
-
-    ``ISAACLAB_TEST_QUEUE_SHARD`` when set, so two shards testing the same device index on
-    different physical GPUs report separately; otherwise the shard's device, e.g. ``cuda-1``.
-    """
-    return os.environ.get("ISAACLAB_TEST_QUEUE_SHARD") or resolve_test_sim_device().replace(":", "-")
-
-
-def _claim_queued_file(queue_dir):
-    """Atomically claim one pending test from the work-queue directory.
-
-    The queue is a directory of files (one per pending test); the shard claims
-    one by renaming it from ``queue/`` into its private ``inflight/cuda-N/``.
-    POSIX rename is atomic on the same filesystem, so two shards racing on the
-    same source file are serialized by the kernel: exactly one rename succeeds,
-    the other gets ``FileNotFoundError`` and tries the next entry.
-
-    On success, the test's queue entry is now sitting in ``inflight/cuda-N/``;
-    the caller is expected to move it to ``done/cuda-N/`` after the per-test
-    pytest invocation exits with a clean result, leaving anything still in
-    ``inflight/`` at job-end as recoverable evidence of a crashed test.
-
-    Args:
-        queue_dir: Path to the shared work-queue root. Must contain a
-            ``queue/`` subdir (pending entries) and an ``inflight/<shard>/``
-            subdir for this shard (claim destination).
-
-    Returns:
-        The decoded test path for the claimed file, or ``None`` when the
-        queue is empty.
-    """
-    shard = _queue_shard()
-    pending_dir = os.path.join(queue_dir, "queue")
-    inflight_dir = os.path.join(queue_dir, "inflight", shard)
-    os.makedirs(inflight_dir, exist_ok=True)
-
-    # Listdir is intentionally not cached: another shard may have just removed
-    # an entry we'd otherwise try. We pay one listdir per claim attempt; with
-    # N≤20 entries this is microseconds.
-    try:
-        entries = sorted(os.listdir(pending_dir))
-    except FileNotFoundError:
-        return None
-
-    for entry in entries:
-        src = os.path.join(pending_dir, entry)
-        dst = os.path.join(inflight_dir, entry)
+def _claim_files(paths, pending: Path, inflight: Path):
+    """Claim from the host's fixed batch only as each worker becomes available."""
+    for path in paths:
+        entry = path.replace("/", "__")
         try:
-            os.rename(src, dst)
+            (pending / entry).rename(inflight / entry)
         except FileNotFoundError:
-            # Lost the race for this entry; another shard claimed it first.
-            # Continue to the next entry in our (potentially stale) listing.
-            continue
-        except OSError:
-            # Any other rename failure (e.g. permission) is a hard error.
-            raise
-        return _unslugify_queue_entry(entry)
-
-    return None
-
-
-def _mark_queued_file_done(queue_dir, test_path):
-    """Move a successfully-completed claim from ``inflight/cuda-N/`` to ``done/cuda-N/``.
-
-    Called by the test runner after a per-file pytest invocation exits cleanly.
-    The inflight residual is what the post-run reconciler uses to detect
-    crashed shards: anything still in ``inflight/`` at job-end is an orphan.
-    """
-    shard = _queue_shard()
-    entry = _slugify_test_path(test_path)
-    src = os.path.join(queue_dir, "inflight", shard, entry)
-    dst_dir = os.path.join(queue_dir, "done", shard)
-    os.makedirs(dst_dir, exist_ok=True)
-    dst = os.path.join(dst_dir, entry)
-    # Suppress: already moved (idempotent) or the runner crashed before we
-    # could mark done — the reconciler catches the second case.
-    with contextlib.suppress(FileNotFoundError):
-        os.rename(src, dst)
-
-
-def _queued_files(queue_dir):
-    """Yield files claimed from the shared work queue until it is empty."""
-    while True:
-        claimed = _claim_queued_file(queue_dir)
-        if claimed is None:
-            return
-        yield claimed
+            continue  # Another shard won the atomic rename.
+        yield path
 
 
 def _case_result_status(case):
@@ -915,190 +791,126 @@ def _collect_case_results(report):
     ]
 
 
-def _read_test_report(report_file, file_name):
-    """Read a pytest JUnit report and return its summary fields."""
-    report = JUnitXml.fromfile(report_file)
-    for suite in report:
-        if suite.name == "pytest":
-            suite.name = os.path.splitext(file_name)[0]
-    report.write(report_file)
+def _test_file_job(test_file: str, max_slots: int, shared_cache: bool) -> TestFileJob:
+    """Reserve the shared shader cache for RTX tests. Newton Warp scenes can run alongside them."""
+    renders = False
+    if shared_cache:
+        with open(test_file, encoding="utf-8") as source:
+            renders = any(
+                "pytest.mark.rendering" in line or "ovrtx" in line.lower()
+                for line in source
+                if not line.lstrip().startswith("#")
+            )
+    file_name = os.path.basename(test_file)
+    # Multiple renderers can only run independently with private, preseeded shader caches.
+    workers = 1 if renders else min(max_slots, test_settings.PYTEST_WORKERS.get(file_name, 1))
+    slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else workers
+    return TestFileJob(path=test_file, slots=slots, renders=renders, workers=workers)
 
-    errors = int(report.errors) if report.errors is not None else 0
-    failures = int(report.failures) if report.failures is not None else 0
-    skipped = int(report.skipped) if report.skipped is not None else 0
-    tests = int(report.tests) if report.tests is not None else 0
-    time_elapsed = float(report.time) if report.time is not None else 0.0
-    return report, errors, failures, skipped, tests, time_elapsed
 
+def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by_file=None, queue_dir=None):
+    """Run each test file in its own pytest process, up to :data:`TEST_JOBS_ENV_VAR` slots at a time.
 
-@dataclass
-class _PassContext:
-    """Inputs shared across all pytest invocations for a single test file.
-
-    Attributes:
-        test_file: Absolute path to the test file being driven.
-        file_name: Basename of ``test_file`` (used for JUnit naming).
-        workspace_root: Repository root; passed to pytest's ``--config-file``.
-        ci_marker: Optional pytest marker expression. When set, adds the
-            ``-m <ci_marker>`` selector (e.g. ``isaacsim_ci``, ``windows_ci``,
-            ``arm_ci``); when falsy, no marker filter is applied.
-        timeout: Per-pass hard timeout in seconds.
-        startup_deadline: Per-pass startup-hang deadline in seconds.
-        env: Environment passed to the pytest subprocess.
-        inject_shard_select: Whether to load the multi-GPU ``mgpu_shard_select``
-            plugin in the pytest subprocess; true only on a non-default-GPU shard.
-        pytest_targets: Test file or node IDs passed to the pytest subprocess.
-        capture: How each pytest subprocess is watched, including its ``pytest-xdist`` worker count.
+    Shards claim files from a shared directory. An unfinished claim remains visible to the host.
     """
+    test_node_ids_by_file = test_node_ids_by_file or {}
+    global_k_expr = os.environ.get("TEST_K_EXPR", "").strip() or None
+    if global_k_expr is not None:
+        logger.info(f"Applying global pytest -k expression to every test file: '{global_k_expr}'")
 
-    test_file: str
-    file_name: str
-    workspace_root: str
-    ci_marker: str | None
-    timeout: int
-    startup_deadline: int
-    env: dict
-    inject_shard_select: bool
-    pytest_targets: list[str]
-    capture: _CaptureOptions
+    max_slots = _test_jobs()
+    shared_cache = bool(os.getenv("OVRTX_SHADER_CACHE_PATH")) or not os.getenv("OVRTX_SHADER_CACHE_SEED")
+    if queue_dir:
+        shard = os.environ["ISAACLAB_TEST_QUEUE_SHARD"]
+        inflight = queue_dir / "inflight" / shard
+        done = queue_dir / "done" / shard
+        inflight.mkdir(parents=True, exist_ok=True)
+        done.mkdir(parents=True, exist_ok=True)
+        test_files = _claim_files(test_files, queue_dir / "queue", inflight)
+
+    jobs = (_test_file_job(path, max_slots, shared_cache=shared_cache) for path in test_files)
+    if not queue_dir:
+        # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
+        jobs = sorted(jobs, key=lambda job: (-job.slots, not job.renders))
+    if max_slots > 1:
+        logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
+
+    def run(job: TestFileJob, context: JobContext) -> _FileResult:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            result = _run_test_file(
+                job,
+                context,
+                temp_dir=temp_dir,
+                workspace_root=workspace_root,
+                ci_marker=ci_marker,
+                pytest_targets=test_node_ids_by_file.get(os.path.normpath(job.path), [str(job.path)]),
+                global_k_expr=global_k_expr,
+                echo=max_slots == 1,
+            )
+        if queue_dir:
+            entry = job.path.replace("/", "__")
+            (inflight / entry).rename(done / entry)
+        return result
+
+    results = run_test_files(jobs, run, max_slots=max_slots)
+
+    logger.info("~~~~~~~~~~~~ Finished running all tests")
+
+    test_status = {test_file: result.summary() for test_file, result in results.items()}
+    failed_tests = [path for path, result in results.items() if not result.verdict.startswith("passed")]
+    xml_reports = [result.report for result in results.values()]
+    return failed_tests, test_status, xml_reports
 
 
-_RESULT_PRIORITY = {
-    "STARTUP_HANG": 5,
-    "CRASHED": 4,
-    "TIMEOUT": 3,
-    "FAILED": 2,
-    "passed (shutdown hanged)": 1,
-    "passed (module skipped)": 0,
-    "passed (no tests selected)": 0,
-    "passed": 0,
-}
+def _run_test_file(
+    job: TestFileJob,
+    context: JobContext,
+    *,
+    temp_dir: str,
+    workspace_root: str,
+    ci_marker: str | None,
+    pytest_targets: list[str],
+    global_k_expr: str | None,
+    echo: bool,
+) -> _FileResult:
+    """Run one test file in its own process with private diagnostics."""
+    test_file = job.path
+    logger.info(f"\n\n🚀 Running {test_file} independently...\n")
+    file_name = os.path.basename(test_file)
+    timeout = test_settings.PER_TEST_TIMEOUTS.get(file_name, test_settings.DEFAULT_TIMEOUT)
 
+    # The first renderer in a fresh container compiles shaders (~600 s).
+    # Give it extra time so that doesn't look like a test timeout.
+    if context.renderer_cold:
+        timeout += COLD_CACHE_BUFFER
+        logger.info(f"⏱️  Adding {COLD_CACHE_BUFFER}s cold-cache buffer (timeout now {timeout}s)")
 
-def _merge_pass_status(prev: dict | None, new: dict) -> dict:
-    """Merge per-pass status dicts into a single per-file entry.
+    startup_deadline = _resolve_startup_deadline(file_name, timeout, context.renderer_cold)
 
-    Counters (``errors``, ``failures``, ``skipped``, ``tests``,
-    ``time_elapsed``, ``wall_time``) are summed. ``result`` becomes the more
-    severe of the two via :data:`_RESULT_PRIORITY`.
-    """
-    if prev is None:
-        return new
-    return {
-        "errors": prev["errors"] + new["errors"],
-        "failures": prev["failures"] + new["failures"],
-        "skipped": prev["skipped"] + new["skipped"],
-        "tests": prev["tests"] + new["tests"],
-        "time_elapsed": prev["time_elapsed"] + new["time_elapsed"],
-        "wall_time": prev["wall_time"] + new["wall_time"],
-        "cases": prev.get("cases", []) + new.get("cases", []),
-        "result": prev["result"]
-        if _RESULT_PRIORITY.get(prev["result"], 0) >= _RESULT_PRIORITY.get(new["result"], 0)
-        else new["result"],
-    }
-
-
-def _make_failed_pass_result(
-    prefix: str,
-    pass_file_label: str,
-    message: str,
-    report_file: str,
-    stdout_data: bytes,
-    stderr_data: bytes,
-    time_elapsed: float,
-    wall_time: float,
-    report: JUnitXml | None = None,
-    tests: int = 0,
-    skipped: int = 0,
-) -> tuple[JUnitXml, dict, bool]:
-    """Append and persist a synthetic failure without discarding existing results."""
-    details = message + "\n\n"
-    if stdout_data:
-        details += "=== STDOUT (last 5000 chars) ===\n"
-        details += stdout_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-    if stderr_data:
-        details += "=== STDERR (last 5000 chars) ===\n"
-        details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-    if report is None:
-        report = JUnitXml()
-    report += _create_error_report(prefix, pass_file_label, message, details)
-    report.write(report_file)
-    return (
-        report,
-        {
-            "errors": 1,
-            "failures": 0,
-            "skipped": skipped,
-            "tests": tests + 1,
-            "result": "FAILED",
-            "time_elapsed": time_elapsed,
-            "wall_time": wall_time,
-        },
-        True,
+    capture = _CaptureOptions(
+        echo=echo,
+        workers=job.workers,
+        on_started=context.mark_started,
+        progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
     )
-
-
-def _run_one_pass(
-    ctx: _PassContext,
-    k_expr: str | None,
-    suffix: str,
-) -> tuple[JUnitXml | None, dict, bool]:
-    """Drive one pytest subprocess for ``ctx.test_file`` and return its results.
-
-    Args:
-        ctx: Static per-file context (paths, timeouts, env).
-        k_expr: Optional ``-k`` selector. ``None`` means no selector (default
-            single-pass invocation).
-        suffix: Suffix appended to the JUnit report filename, e.g. ``"-cpu"``
-            or ``""`` for the unsplit default.
-
-    Returns:
-        A 3-tuple ``(xml_report, status_dict, was_failure)``:
-            * ``xml_report``: parsed JUnit XML, or ``None`` if the pass produced
-              no report (e.g. startup hang).
-            * ``status_dict``: per-pass counters compatible with the entries
-              currently appended to ``test_status``.
-            * ``was_failure``: whether the pass should add ``ctx.test_file`` to
-              the ``failed_tests`` list.
-    """
-    pass_file_label = f"{ctx.file_name}{suffix}"
-    # Slug the full test path (not just the basename) into the report filename so
-    # two concurrent shards running same-basename files (e.g.
-    # ``isaaclab_newton/.../test_articulation.py`` vs
-    # ``isaaclab_ov/.../test_articulation.py``) don't write to the same path
-    # inside the shared ``/workspace/isaaclab`` mount and trigger false
-    # shutdown_hang detections in sibling shards via the report-file existence check.
-    # A Windows drive colon would name an alternate data stream instead of a file.
-    report_slug = str(ctx.test_file).replace("/", "__").replace("\\", "__").replace(":", "")
-    report_file = f"tests/test-reports-{report_slug}{suffix}.xml"
-    # Crash-durable progress log. pytest writes its JUnit XML only at session end, so this is
-    # the only record of what passed, failed, and was in flight when a run dies before that.
-    #
-    # Absolute, because the repo-root conftest reopens this path from inside the test process on
-    # every journal write. A test that changes directory (``monkeypatch.chdir``, or any fixture
-    # that does the same) would otherwise send its verdicts to a journal under the temporary cwd
-    # and, once teardown restored the cwd, resume writing to this one — so the rebuilt report
-    # would show a test that ran and passed as never having been reached.
-    journal_file = os.path.abspath(f"tests/test-journal-{report_slug}{suffix}.jsonl")
-    # pytest creates the report directory in ``pytest_sessionfinish``, which a crashed run never
-    # reaches; without this the journal's first write fails and ``_journal_write`` swallows it.
-    os.makedirs(os.path.dirname(journal_file), exist_ok=True)
-    # Absolute for the same reason, and a file rather than the process's stderr because pytest captures
-    # at the fd level: a dump written to fd 2 is discarded with the rest of the captured output when the
-    # process is killed, which is the only case it is ever written in.
-    hang_dump_file = os.path.abspath(os.path.join(HANG_DUMP_DIR, f"test-hangdump-{report_slug}{suffix}.log"))
-    # The child opens this path directly, so the directory has to exist before it starts.
-    os.makedirs(os.path.dirname(hang_dump_file), exist_ok=True)
-    # Outside tests/, which CI uploads: it holds every passing test's output, and is removed once read.
-    captured_output_file = os.path.join(tempfile.gettempdir(), f"isaaclab-captured-output-{report_slug}{suffix}.log")
-    pass_env = {
-        **ctx.env,
+    # Keep the asset mirror shared. Only renderer logs and crash dumps need private directories.
+    log_path = os.path.join(temp_dir, ovrtx_log.LOG_NAME)
+    log_paths = {file_name: log_path}
+    # Use the full path because GPU shards share the reports directory and may run same-named files.
+    # The subprocess can change directory, so every artifact it reopens needs an absolute path.
+    report_slug = str(test_file).replace("/", "__").replace("\\", "__").replace(":", "")
+    os.makedirs(HANG_DUMP_DIR, exist_ok=True)
+    report_file = f"tests/test-reports-{report_slug}.xml"
+    journal_file = os.path.abspath(f"tests/test-journal-{report_slug}.jsonl")
+    hang_dump_file = os.path.abspath(os.path.join(HANG_DUMP_DIR, f"test-hangdump-{report_slug}.log"))
+    captured_output_file = os.path.join(temp_dir, "captured-output.log")
+    env = {
+        **os.environ,
+        "PYTHONFAULTHANDLER": "1",
+        ovrtx_log.LOG_FILE_ENV_VAR: log_path,
         JOURNAL_ENV_VAR: journal_file,
         hang_dump.DUMP_PATH_ENV_VAR: hang_dump_file,
         CAPTURED_OUTPUT_ENV_VAR: captured_output_file,
-        # Absolute for the same reason as the journal: the test process saves its renderer log from
-        # inside a fixture, so a test that changed directory would leave the artifact under the
-        # temporary cwd.
         ovrtx_log.LOG_DIR_ENV_VAR: os.path.abspath(OVRTX_LOG_DIR),
     }
 
@@ -1110,457 +922,105 @@ def _run_one_pass(
         "-v",  # per-test names in the log: if a file hangs, the last name pinpoints the culprit
         "--no-header",
         "--show-capture=all",
-        f"--config-file={ctx.workspace_root}/pyproject.toml",
+        f"--config-file={workspace_root}/pyproject.toml",
         f"--junitxml={report_file}",
         "--tb=short",
     ]
-    if ctx.inject_shard_select:
-        # multi-GPU lane test-selection plugin (importable via the PYTHONPATH set in
-        # run_individual_tests); deselects out-of-scope device variants on a shard.
+    # Shards exclude both CPU and cuda:0. Load the device selector only on those workers.
+    if env.get("ISAACLAB_TEST_DEVICES", "").startswith("00"):
+        plugin_dir = os.path.join(workspace_root, ".github", "actions", "multi-gpu")
+        env["PYTHONPATH"] = plugin_dir + os.pathsep + env.get("PYTHONPATH", "")
         cmd += ["-p", "mgpu_shard_select"]
-    if ctx.ci_marker:
-        cmd += ["-m", ctx.ci_marker]
-    if ctx.capture.workers > 1:
-        cmd += ["-n", str(ctx.capture.workers)]
-    if k_expr is not None:
-        cmd += ["-k", k_expr]
-    cmd += ctx.pytest_targets
+    if ci_marker:
+        cmd += ["-m", ci_marker]
+    if job.workers > 1:
+        # Each worker owns its renderer log from the first import, including during collection.
+        cmd += ["--dist", "load", "--maxschedchunk=1"]
+        log_paths = {}
+        for i in range(job.workers):
+            path = os.path.join(tempfile.mkdtemp(dir=temp_dir), ovrtx_log.LOG_NAME)
+            log_paths[f"{file_name}-gw{i}"] = path
+            cmd += ["--tx", f"popen//env:{ovrtx_log.LOG_FILE_ENV_VAR}={path}"]
+    if global_k_expr is not None:
+        cmd += ["-k", global_k_expr]
+    cmd += pytest_targets
 
-    # -- Run with retry on startup hang or hard timeout -----------------
-    returncode, stdout_data, stderr_data, kill_reason = -1, b"", b"", ""
-    wall_time, pre_kill_diag = 0.0, ""
+    # Only startup hangs are safe to retry. A hard timeout is a test failure.
     total_wall_time = 0.0
-    startup_hang_attempts = 0
-    timeout_attempts = 0
-    while True:
+    for attempt in range(STARTUP_HANG_RETRIES + 1):
         # Clear the renderer log too: read after the subprocess dies, it is the only renderer output a
         # crash, hang, or timeout reports, and a leftover would be attributed to the wrong run.
-        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, ovrtx_log.LOG_PATH):
+        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, *log_paths.values()):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(stale_file)
 
-        returncode, stdout_data, stderr_data, kill_reason, wall_time, pre_kill_diag = capture_test_output_with_timeout(
+        output = capture_test_output_with_timeout(
             cmd,
-            ctx.timeout,
-            pass_env,
-            startup_deadline=ctx.startup_deadline,
+            timeout,
+            env,
+            startup_deadline=startup_deadline,
             report_file=report_file,
-            options=ctx.capture,
+            options=capture,
         )
-        _print_captured_output(pass_file_label, ctx.capture, stdout_data, stderr_data)
+        returncode, stdout_data, stderr_data, kill_reason, wall_time, pre_kill_diag = output
+        _print_captured_output(file_name, capture, stdout_data, stderr_data)
         total_wall_time += wall_time
-        # Output of passing tests, which pytest captured and never printed to the streams above.
-        captured_data = b""
-        with contextlib.suppress(FileNotFoundError):
-            with open(captured_output_file, "rb") as file:
-                captured_data = file.read()
-            os.remove(captured_output_file)
-
-        has_report = os.path.exists(report_file)
-
-        if kill_reason == "startup_hang" and startup_hang_attempts < STARTUP_HANG_RETRIES:
-            startup_hang_attempts += 1
-            logger.warning(
-                f"⚠️  {ctx.test_file}{suffix}: startup hang detected after {ctx.startup_deadline}s"
-                f" (attempt {startup_hang_attempts}/{STARTUP_HANG_RETRIES + 1}), retrying..."
-            )
-            if stderr_data:
-                logger.info(
-                    f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            diag = pre_kill_diag or _capture_system_diagnostics()
-            if len(diag) > 10000:
-                diag = diag[:10000] + "\n... (truncated)"
-            logger.info(diag)
-            continue
-
-        if kill_reason == "timeout" and not has_report and timeout_attempts < TIMEOUT_RETRIES:
-            timeout_attempts += 1
-            logger.warning(
-                f"⚠️  {ctx.test_file}{suffix}: timeout detected after {ctx.timeout}s"
-                f" (attempt {timeout_attempts}/{TIMEOUT_RETRIES + 1}), retrying..."
-            )
-            if stdout_data:
-                logger.info(
-                    f"=== STDOUT (last 5000 chars) ===\n{stdout_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            if stderr_data:
-                logger.info(
-                    f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            diag = pre_kill_diag or _capture_system_diagnostics()
-            if len(diag) > 10000:
-                diag = diag[:10000] + "\n... (truncated)"
-            logger.info(diag)
-            continue
-        break
-
-    wall_time = total_wall_time
-
-    # -- Resolve result from kill_reason and report file ----------------
-    has_report = os.path.exists(report_file)
-
-    if kill_reason == "startup_hang":
-        diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"⚠️  {ctx.test_file}{suffix}: startup hang after {STARTUP_HANG_RETRIES + 1} attempt(s)")
-        logger.info(diag)
-        ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
-
-        msg = f"Startup hang after {ctx.startup_deadline}s (retried {STARTUP_HANG_RETRIES} time(s))"
-        details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-        if stderr_data:
-            details += "=== STDERR (last 5000 chars) ===\n"
-            details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        if stdout_data:
-            details += "=== STDOUT (last 2000 chars) ===\n"
-            details += stdout_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-        details += ovrtx_log_section
-
-        return _make_crash_pass_result(
-            journal_file,
-            "startup_hang",
-            pass_file_label,
-            msg,
-            details,
-            report_file,
-            "STARTUP_HANG",
-            wall_time,
-        )
-
-    if kill_reason == "timeout" and not has_report:
-        diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {wall_time:.1f} seconds...")
-        logger.info(diag)
-        ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
-
-        msg = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s; retried {timeout_attempts} time(s))"
-        details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-        if stdout_data:
-            details += "=== STDOUT (last 5000 chars) ===\n"
-            details += stdout_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        if stderr_data:
-            details += "=== STDERR (last 5000 chars) ===\n"
-            details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        details += ovrtx_log_section
-
-        return _make_crash_pass_result(
-            journal_file,
-            "timeout",
-            pass_file_label,
-            msg,
-            details,
-            report_file,
-            "TIMEOUT",
-            wall_time,
-            fallback_time_elapsed=ctx.timeout,
-        )
-
-    if not has_report:
-        return _make_missing_report_result(
-            journal_file=journal_file,
-            prefix="crash",
-            pass_file_label=pass_file_label,
-            log_label=f"{ctx.test_file}{suffix}",
-            report_file=report_file,
-            returncode=returncode,
-            kill_reason=kill_reason,
-            stdout_data=stdout_data,
-            stderr_data=stderr_data,
-            wall_time=wall_time,
-            pre_kill_diag=pre_kill_diag,
-        )
-
-    # -- Report file exists: parse actual test results -----------------
-    if kill_reason in ("shutdown_hang", "timeout"):
+        if kill_reason != "startup_hang" or attempt == STARTUP_HANG_RETRIES:
+            break
         logger.warning(
-            f"⚠️  {ctx.test_file}{suffix}: shutdown hanged (killed after {wall_time:.0f}s, test had completed)"
+            f"⚠️  {test_file}: startup hang detected after {startup_deadline}s"
+            f" (attempt {attempt + 1}/{STARTUP_HANG_RETRIES + 1}), retrying..."
         )
+        if stderr_data:
+            logger.info(f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}")
+        logger.info(_get_diagnostics(pre_kill_diag))
 
+    if kill_reason == "startup_hang" or not os.path.exists(report_file):
+        report, verdict = _recover_crash(file_name, journal_file, log_paths, output, timeout, startup_deadline)
+        report.write(report_file)
+        return _FileResult(report, verdict, total_wall_time)
+
+    streams = (stdout_data, stderr_data)
+    if os.path.exists(captured_output_file):
+        with open(captured_output_file, "rb") as file:
+            streams += (file.read(),)
+    reason = message = ""
+    verdict = "passed"
     try:
-        report, errors, failures, skipped, tests, time_elapsed = _read_test_report(report_file, pass_file_label)
-    except Exception as e:
-        logger.error(f"Error reading test report {report_file}: {e}")
-        return (
-            None,
-            {
-                "errors": 1,
-                "failures": 0,
-                "skipped": 0,
-                "tests": 0,
-                "result": "FAILED",
-                "time_elapsed": 0.0,
-                "wall_time": wall_time,
-            },
-            True,
-        )
-
-    exact_node_selection = any("::" in target for target in ctx.pytest_targets)
-    if exact_node_selection and tests == 0:
-        msg = f"Configured test node IDs selected zero tests: {', '.join(ctx.pytest_targets)}"
-        logger.error(msg)
-        return _make_failed_pass_result(
-            "selection",
-            pass_file_label,
-            msg,
-            report_file,
-            stdout_data,
-            stderr_data,
-            time_elapsed,
-            wall_time,
-            report=report,
-            tests=tests,
-            skipped=skipped,
-        )
-
-    has_test_failures = errors > 0 or failures > 0
-
-    output_size = len(stdout_data) + len(stderr_data) + len(captured_data)
-    if output_size > OUTPUT_BUDGET_BYTES:
-        msg = _describe_output_flood(output_size, (stdout_data, stderr_data, captured_data))
-        logger.error(f"{ctx.test_file}{suffix}: {msg}")
-        if not has_test_failures:
-            return _make_failed_pass_result(
-                "output_budget",
-                pass_file_label,
-                msg,
-                report_file,
-                stdout_data,
-                stderr_data,
-                time_elapsed,
-                wall_time,
-                report=report,
-                tests=tests,
-                skipped=skipped,
-            )
-
-    shutdown_hanged = kill_reason in ("shutdown_hang", "timeout") and not has_test_failures
-    no_tests_collected = returncode == pytest.ExitCode.NO_TESTS_COLLECTED
-    expected_empty_selection = k_expr is not None or ctx.ci_marker or skipped > 0
-    if no_tests_collected and expected_empty_selection:
-        result = "passed (module skipped)" if skipped else "passed (no tests selected)"
-        logger.warning(f"⚠️  {ctx.test_file}{suffix}: no tests collected — {result}")
-        return (
-            report,
-            {
-                "errors": errors,
-                "failures": failures,
-                "skipped": skipped,
-                "tests": tests,
-                "result": result,
-                "time_elapsed": time_elapsed,
-                "wall_time": wall_time,
-            },
-            False,
-        )
-
-    if returncode != 0 and not shutdown_hanged and not has_test_failures:
-        msg = f"pytest exited with code {returncode} without reporting a test failure"
-        logger.error(f"{ctx.test_file}{suffix}: {msg}")
-        return _make_failed_pass_result(
-            "pytest_exit",
-            pass_file_label,
-            msg,
-            report_file,
-            stdout_data,
-            stderr_data,
-            time_elapsed,
-            wall_time,
-            report=report,
-            tests=tests,
-            skipped=skipped,
-        )
-
-    was_failure = has_test_failures or (returncode != 0 and not shutdown_hanged)
-
-    if shutdown_hanged:
-        result = "passed (shutdown hanged)"
-    elif has_test_failures:
-        result = "FAILED"
+        report = JUnitXml.fromfile(report_file)
+    except Exception as exc:
+        report = JUnitXml()
+        reason, message = "report", f"Error reading test report {report_file}: {exc}"
     else:
-        result = "passed"
+        for suite in report:
+            if suite.name == "pytest":
+                suite.name = os.path.splitext(file_name)[0]
+        output_size = sum(map(len, streams))
+        if not report.tests and any("::" in target for target in pytest_targets):
+            reason, message = "selection", f"Configured test node IDs selected zero tests: {', '.join(pytest_targets)}"
+        elif report.errors or report.failures:
+            verdict = "FAILED"
+            if output_size > OUTPUT_BUDGET_BYTES:
+                logger.error(_describe_output_flood(output_size, streams))
+        elif output_size > OUTPUT_BUDGET_BYTES:
+            reason, message = "output_budget", _describe_output_flood(output_size, streams)
+        elif returncode == pytest.ExitCode.NO_TESTS_COLLECTED and (global_k_expr or ci_marker or report.skipped):
+            verdict = "passed (module skipped)" if report.skipped else "passed (no tests selected)"
+        elif kill_reason in ("shutdown_hang", "timeout"):
+            verdict = "passed (shutdown hanged)"
+            logger.warning(f"{test_file}: killed after {wall_time:.0f}s with a completed report")
+        elif returncode:
+            reason, message = "pytest_exit", f"pytest exited with code {returncode} without reporting a test failure"
 
-    return (
-        report,
-        {
-            "errors": errors,
-            "failures": failures,
-            "skipped": skipped,
-            "tests": tests,
-            "result": result,
-            "time_elapsed": time_elapsed,
-            "wall_time": wall_time,
-            "cases": _collect_case_results(report),
-        },
-        was_failure,
-    )
-
-
-def _starts_renderer(test_content: str) -> bool:
-    """Return whether a test file's source starts a camera or RTX renderer.
-
-    The direct scene runner selects a renderer from its case matrix.
-    """
-    return (
-        "enable_cameras=True" in test_content
-        or "ovrtx" in test_content.lower()
-        or "from rendering_runner import" in test_content
-    )
-
-
-def _test_file_job(test_file: str, max_slots: int) -> TestFileJob:
-    """Describe a test file to the scheduler: how many slots it holds and whether it starts a renderer."""
-    try:
-        with open(test_file) as fh:
-            test_content = fh.read()
-    except OSError:
-        test_content = ""
-    file_name = os.path.basename(test_file)
-    slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else _pytest_workers(file_name)
-    return TestFileJob(path=test_file, slots=slots, renders=_starts_renderer(test_content))
-
-
-def _pytest_workers(file_name: str) -> int:
-    """Return how many ``pytest-xdist`` workers a test file is split across, 1 when it is not split."""
-    return test_settings.PYTEST_WORKERS.get(file_name, 1)
-
-
-@dataclass
-class _FileResult:
-    """Outcome of every pass of one test file."""
-
-    reports: list[JUnitXml]
-    status: dict
-    failed: bool
-
-
-def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by_file=None):
-    """Run each test file in its own pytest process, up to :data:`TEST_JOBS_ENV_VAR` slots at a time.
-
-    When ``ISAACLAB_TEST_QUEUE`` names a shared work-queue file, files are claimed
-    from it (work-stealing across sibling shard containers) instead of iterating
-    ``test_files``; each file still runs once, on this container's pinned GPU.
-    """
-    test_node_ids_by_file = test_node_ids_by_file or {}
-    global_k_expr = os.environ.get("TEST_K_EXPR", "").strip() or None
-    if global_k_expr is not None:
-        logger.info(f"Applying global pytest -k expression to every test file: '{global_k_expr}'")
-
-    max_slots = _test_jobs()
-    queue_path = os.environ.get("ISAACLAB_TEST_QUEUE", "")
-    if queue_path:
-        jobs = (_test_file_job(test_file, max_slots) for test_file in _queued_files(queue_path))
-    else:
-        # Wide files first: split ones are the long poles, and wide ones can only start once enough slots are free.
-        jobs = sorted((_test_file_job(test_file, max_slots) for test_file in test_files), key=lambda job: -job.slots)
-    if max_slots > 1:
-        logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
-
-    def run(job: TestFileJob, context: JobContext) -> _FileResult:
-        result = _run_test_file(
-            job,
-            context,
-            workspace_root=workspace_root,
-            ci_marker=ci_marker,
-            pytest_targets=test_node_ids_by_file.get(os.path.normpath(job.path), [str(job.path)]),
-            global_k_expr=global_k_expr,
-            workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
-            echo=max_slots == 1,
+    if reason:
+        logger.error(f"{test_file}: {message}")
+        report.add_testsuite(
+            _execution_error(reason, file_name, message, _error_details(message, stdout_data, stderr_data))
         )
-        # When running under the directory-based work queue (option 2), move the
-        # claim entry from inflight/<shard>/ to done/<shard>/ so the post-run
-        # reconciler can distinguish "ran to completion" from "claimed but
-        # crashed mid-test". A claim that stays in inflight at job-end is a
-        # silent drop signal.
-        if queue_path:
-            _mark_queued_file_done(queue_path, job.path)
-        return result
-
-    results = run_test_files(jobs, run, max_slots=max_slots)
-
-    logger.info("~~~~~~~~~~~~ Finished running all tests")
-
-    failed_tests = [test_file for test_file, result in results.items() if result.failed]
-    test_status = {test_file: result.status for test_file, result in results.items()}
-    xml_reports = [report for result in results.values() for report in result.reports]
-    return failed_tests, test_status, xml_reports
-
-
-def _run_test_file(
-    job: TestFileJob,
-    context: JobContext,
-    *,
-    workspace_root: str,
-    ci_marker: str | None,
-    pytest_targets: list[str],
-    global_k_expr: str | None,
-    workers: int,
-    echo: bool,
-) -> _FileResult:
-    """Run every pass of one test file and merge their results."""
-    test_file = job.path
-    logger.info(f"\n\n🚀 Running {test_file} independently...\n")
-    file_name = os.path.basename(test_file)
-    env = os.environ.copy()
-    env["PYTHONFAULTHANDLER"] = "1"
-
-    # Multi-GPU lane only: make the device-selection plugin importable in this
-    # per-file subprocess (injected via ``-p`` in _run_one_pass, not as a
-    # repo-root conftest). Detect a shard by the runtime device mask excluding cpu
-    # (position 0) and cuda:0 (position 1) -- the same ISAACLAB_TEST_DEVICES the
-    # plugin and test_devices() read. The plugin re-checks this; the cheap
-    # prefix test here leaves single-GPU CI's command (mask unset or "11...")
-    # unchanged.
-    _mask = os.environ.get("ISAACLAB_TEST_DEVICES", "")
-    _inject_shard_select = _mask[:2] == "00"
-    if _inject_shard_select:
-        _plugin_dir = os.path.join(workspace_root, ".github", "actions", "multi-gpu")
-        env["PYTHONPATH"] = _plugin_dir + os.pathsep + env.get("PYTHONPATH", "")
-
-    timeout = test_settings.PER_TEST_TIMEOUTS.get(file_name, test_settings.DEFAULT_TIMEOUT)
-
-    # The first renderer in a fresh container compiles shaders (~600 s).
-    # Give it extra time so that doesn't look like a test timeout.
-    is_cold_cache_test = context.renderer_cold
-    if is_cold_cache_test:
-        timeout += COLD_CACHE_BUFFER
-        logger.info(f"⏱️  Adding {COLD_CACHE_BUFFER}s cold-cache buffer (timeout now {timeout}s)")
-
-    startup_deadline = _resolve_startup_deadline(file_name, timeout, is_cold_cache_test)
-
-    ctx = _PassContext(
-        test_file=test_file,
-        file_name=file_name,
-        workspace_root=workspace_root,
-        ci_marker=ci_marker,
-        timeout=timeout,
-        startup_deadline=startup_deadline,
-        env=env,
-        inject_shard_select=_inject_shard_select,
-        pytest_targets=pytest_targets,
-        capture=_CaptureOptions(
-            echo=echo,
-            workers=workers,
-            on_started=context.mark_started,
-            progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
-        ),
-    )
-
-    passes = [("", None)]
-
-    reports = []
-    failed = False
-    merged_status: dict | None = None
-    for suffix, k_expr in passes:
-        if global_k_expr is not None:
-            k_expr = f"({k_expr}) and ({global_k_expr})" if k_expr else global_k_expr
-        report, status, was_failure = _run_one_pass(ctx, k_expr=k_expr, suffix=suffix)
-        if report is not None:
-            reports.append(report)
-        failed = failed or was_failure
-        merged_status = _merge_pass_status(merged_status, status)
-
-    assert merged_status is not None  # the pass list is never empty
-    return _FileResult(reports=reports, status=merged_status, failed=failed)
+        report.update_statistics()
+        verdict = "FAILED"
+    report.write(report_file)
+    return _FileResult(report, verdict, total_wall_time)
 
 
 def _resolve_startup_deadline(file_name: str, timeout: int, is_cold_cache_test: bool) -> int:
@@ -1575,8 +1035,6 @@ def _collect_test_files(
     filter_pattern,
     exclude_pattern,
     include_files,
-    quarantined_only,
-    curobo_only,
 ):
     """Collect test files from source directories, applying all active filters."""
     include_patterns = [pattern.strip() for pattern in filter_pattern.split(",") if pattern.strip()]
@@ -1597,20 +1055,12 @@ def _collect_test_files(
                 if not (file.startswith("test_") and file.endswith(".py")):
                     continue
 
-                # Mode-exclusive filters (each bypasses TESTS_TO_SKIP)
-                if quarantined_only:
-                    if file not in test_settings.QUARANTINED_TESTS:
-                        continue
-                elif curobo_only:
-                    if file not in test_settings.CUROBO_TESTS:
-                        continue
-                else:
-                    # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
-                    # dedicated jobs (e.g. test-environments-training) to run tests that
-                    # are otherwise excluded from general CI runs.
-                    if file in test_settings.TESTS_TO_SKIP and file not in include_files:
-                        logger.debug(f"Skipping {file} as it's in the skip list")
-                        continue
+                # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
+                # dedicated jobs (e.g. test-environments-training) to run tests that
+                # are otherwise excluded from general CI runs.
+                if file in test_settings.TESTS_TO_SKIP and file not in include_files:
+                    logger.debug(f"Skipping {file} as it's in the skip list")
+                    continue
 
                 full_path = os.path.join(root, file)
 
@@ -1697,16 +1147,19 @@ def _collect_test_node_ids_by_file(workspace_root: str) -> dict[str, list[str]]:
     return grouped
 
 
-def _write_empty_report():
-    """Write an empty JUnit XML report so downstream CI steps find a valid file."""
-    os.makedirs("tests", exist_ok=True)
-    result_file = os.environ.get("TEST_RESULT_FILE", "full_report.xml")
+def _write_report(reports):
+    """Keep each file's suite intact, including files with identical basenames on different shards."""
     report = JUnitXml()
-    report.write(f"tests/{result_file}")
-    logger.info(f"Wrote empty report to tests/{result_file}")
+    for file_report in reports:
+        for suite in file_report:
+            report.append(suite)
+    os.makedirs("tests", exist_ok=True)
+    path = "tests/" + os.environ.get("TEST_RESULT_FILE", "full_report.xml")
+    report.write(path)
+    logger.info(f"Wrote test report to {path}")
 
 
-def _format_test_file_results(test_files: list[str], test_status: dict[str, dict], run_device: str) -> str:
+def _format_test_file_results(test_status: dict[str, dict], run_device: str) -> str:
     """Format all per-file test results as a table."""
     summary = "\n\n=====================\n"
     summary += "All Test File Results\n"
@@ -1716,7 +1169,7 @@ def _format_test_file_results(test_files: list[str], test_status: dict[str, dict
     table.align["Test Path"] = "l"
     table.align["Test (s)"] = "r"
     table.align["Wall (s)"] = "r"
-    sorted_test_files = sorted(test_files, key=lambda path: test_status[path]["wall_time"], reverse=True)
+    sorted_test_files = sorted(test_status, key=lambda path: test_status[path]["wall_time"], reverse=True)
     for test_path in sorted_test_files:
         status = test_status[test_path]
         num_tests_passed = status["tests"] - status["failures"] - status["errors"] - status["skipped"]
@@ -1739,99 +1192,40 @@ def _format_test_file_results(test_files: list[str], test_status: dict[str, dict
 
 def pytest_sessionstart(session):
     """Intercept pytest startup to execute tests in the correct order."""
-    # Get the workspace root directory (one level up from tools)
-    workspace_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    source_dirs = [
-        os.path.join(workspace_root, "scripts"),
-        os.path.join(workspace_root, "source"),
-    ]
-
-    # Get filter pattern from environment variable or command line
-    filter_pattern = os.environ.get("TEST_FILTER_PATTERN", "")
-    exclude_pattern = os.environ.get("TEST_EXCLUDE_PATTERN", "")
-    include_files_str = os.environ.get("TEST_INCLUDE_FILES", "")
-    quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
-    curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
-
-    isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
-
-    # CI_MARKER env var is a separate, parallel mechanism for cross-platform
-    # jobs (arm-ci, windows-ci, ...) to reuse this orchestrator with their own
-    # markers. Deliberately NOT aliased to ISAACSIM_CI_SHORT: the isaacsim_ci
-    # filter is owned by Isaac Sim's external CI pipeline; the CI_MARKER path
-    # leaves that contract untouched.
-    ci_marker = os.environ.get("CI_MARKER", "")
+    workspace_root = test_settings.ISAACLAB_PATH
+    ci_marker = os.getenv("CI_MARKER", "")
+    isaacsim_ci = os.getenv("ISAACSIM_CI_SHORT") == "true"
     test_node_ids_by_file = _collect_test_node_ids_by_file(workspace_root)
+    queue = os.getenv("ISAACLAB_TEST_QUEUE")
+    queue_dir = Path(queue) if queue else None
 
-    # Parse include files list (comma-separated paths)
-    include_files = set()
-    if include_files_str:
-        for f in include_files_str.split(","):
-            f = f.strip()
-            if f:
-                include_files.add(os.path.basename(f))
-    include_files.update(os.path.basename(path) for path in test_node_ids_by_file)
+    if queue_dir:
+        # The host discovered exact paths before launching any shard.
+        test_files = sorted(name.replace("__", "/") for name in os.listdir(queue_dir / "queue"))
+    else:
+        options = getattr(session.config, "option", None)
+        filter_pattern = os.getenv("TEST_FILTER_PATTERN") or getattr(options, "filter_pattern", "")
+        exclude_pattern = os.getenv("TEST_EXCLUDE_PATTERN") or getattr(options, "exclude_pattern", "")
+        include_files = {
+            os.path.basename(f.strip()) for f in os.getenv("TEST_INCLUDE_FILES", "").split(",") if f.strip()
+        }
+        include_files.update(os.path.basename(path) for path in test_node_ids_by_file)
+        source_dirs = [os.path.join(workspace_root, name) for name in ("scripts", "source")]
+        test_files = _collect_test_files(source_dirs, filter_pattern, exclude_pattern, include_files)
 
-    # Also try to get from pytest config
-    if hasattr(session.config, "option") and hasattr(session.config.option, "filter_pattern"):
-        filter_pattern = filter_pattern or getattr(session.config.option, "filter_pattern", "")
-    if hasattr(session.config, "option") and hasattr(session.config.option, "exclude_pattern"):
-        exclude_pattern = exclude_pattern or getattr(session.config.option, "exclude_pattern", "")
-
-    logger.debug("=" * 50)
-    logger.debug("CONFTEST.PY DEBUG INFO")
-    logger.debug("=" * 50)
-    logger.debug(f"Filter pattern: '{filter_pattern}'")
-    logger.debug(f"Exclude pattern: '{exclude_pattern}'")
-    logger.debug(f"Include files: {include_files if include_files else 'none'}")
-    logger.debug(f"Test node IDs: {sum(len(node_ids) for node_ids in test_node_ids_by_file.values())}")
-    logger.debug(f"Quarantined-only mode: {quarantined_only}")
-    logger.debug(f"Curobo-only mode: {curobo_only}")
-    logger.debug(f"TEST_FILTER_PATTERN env var: '{os.environ.get('TEST_FILTER_PATTERN', 'NOT_SET')}'")
-    logger.debug(f"TEST_EXCLUDE_PATTERN env var: '{os.environ.get('TEST_EXCLUDE_PATTERN', 'NOT_SET')}'")
-    logger.debug(f"TEST_INCLUDE_FILES env var: '{os.environ.get('TEST_INCLUDE_FILES', 'NOT_SET')}'")
-    logger.debug(f"TEST_NODE_IDS env var: '{'SET' if os.environ.get('TEST_NODE_IDS') else 'NOT_SET'}'")
-    logger.debug(f"TEST_NODE_IDS_FILE env var: '{os.environ.get('TEST_NODE_IDS_FILE', 'NOT_SET')}'")
-    logger.debug(f"TEST_NODE_IDS_KEY env var: '{os.environ.get('TEST_NODE_IDS_KEY', 'NOT_SET')}'")
-    logger.debug(f"TEST_QUARANTINED_ONLY env var: '{os.environ.get('TEST_QUARANTINED_ONLY', 'NOT_SET')}'")
-    logger.debug(f"TEST_CUROBO_ONLY env var: '{os.environ.get('TEST_CUROBO_ONLY', 'NOT_SET')}'")
-    logger.debug("=" * 50)
-
-    # Get all test files in the source directories
-    test_files = _collect_test_files(
-        source_dirs,
-        filter_pattern,
-        exclude_pattern,
-        include_files,
-        quarantined_only,
-        curobo_only,
-    )
-
-    if isaacsim_ci:
-        new_test_files = []
-        for test_file in test_files:
-            with open(test_file) as f:
-                if "@pytest.mark.isaacsim_ci" in f.read():
-                    new_test_files.append(test_file)
-        test_files = new_test_files
-
-    if ci_marker:
-        # Match both `@pytest.mark.<marker>` (per-function) and
-        # `pytestmark = pytest.mark.<marker>` / `pytestmark = [..., pytest.mark.<marker>, ...]`
-        # (module-level) by looking for the common `pytest.mark.<marker>` substring.
-        marker_token = f"pytest.mark.{ci_marker}"
-        new_test_files = []
-        for test_file in test_files:
-            try:
-                with open(test_file) as f:
-                    if marker_token in f.read():
-                        new_test_files.append(test_file)
-            except OSError as exc:
-                raise RuntimeError(
-                    f"ci_marker post-scan could not read {test_file}; refusing to"
-                    f" silently drop a potentially marker-tagged file"
-                ) from exc
-        test_files = new_test_files
+        # Isaac Sim's external CI requires the decorator. CI_MARKER also accepts module-level marks.
+        markers = []
+        if isaacsim_ci:
+            markers.append("@pytest.mark.isaacsim_ci")
+        if ci_marker:
+            markers.append(f"pytest.mark.{ci_marker}")
+        if markers:
+            selected = []
+            for path in test_files:
+                source = Path(path).read_text(encoding="utf-8")
+                if all(marker in source for marker in markers):
+                    selected.append(path)
+            test_files = selected
 
     if test_node_ids_by_file:
         configured_files = set(test_node_ids_by_file)
@@ -1840,18 +1234,16 @@ def pytest_sessionstart(session):
         if missing_files:
             pytest.exit(f"Configured test node ID files were not collected: {missing_files}", returncode=1)
 
-    if not test_files:
-        if quarantined_only:
-            logger.info("No quarantined tests configured — nothing to run.")
-            _write_empty_report()
-            pytest.exit("No quarantined tests configured", returncode=0)
+    if not test_files and not queue_dir:
         if filter_pattern:
             logger.info(f"No test files found matching filter pattern '{filter_pattern}' — nothing to run.")
-            _write_empty_report()
+            _write_report([])
             pytest.exit("No test files found for filter", returncode=0)
         logger.warning("No test files found in source directory")
         pytest.exit("No test files found", returncode=1)
 
+    # Prioritize after partitioning so a scheduling hint cannot change shard membership.
+    test_files.sort(key=lambda path: os.path.basename(path) not in test_settings.LONG_RUNNING_TESTS)
     logger.info(f"Found {len(test_files)} test files after filtering")
     for test_file in test_files:
         node_ids = test_node_ids_by_file.get(os.path.normpath(test_file), []) if test_node_ids_by_file else []
@@ -1862,51 +1254,25 @@ def pytest_sessionstart(session):
     # vars are set; falls back to "isaacsim_ci" when only ISAACSIM_CI_SHORT
     # is set. The pytest -m flag only accepts one expression.
     effective_marker = ci_marker or ("isaacsim_ci" if isaacsim_ci else "")
+    started = time.monotonic()
     failed_tests, test_status, xml_reports = run_individual_tests(
-        test_files, workspace_root, effective_marker, test_node_ids_by_file
+        test_files, workspace_root, effective_marker, test_node_ids_by_file, queue_dir
     )
 
-    # In work-queue mode this container ran only the files it claimed; report on those.
-    if os.environ.get("ISAACLAB_TEST_QUEUE"):
-        test_files = list(test_status)
+    total_wall = time.monotonic() - started
+    logger.info(f"Failed tests: {failed_tests}")
+    if not queue_dir:  # The multi-GPU host aggregates the per-file reports across all shards.
+        _write_report(xml_reports)
 
-    logger.info(f"failed tests: {failed_tests}")
-
-    # Collect reports
-    logger.info("~~~~~~~~~ Collecting final report...")
-
-    # Merge in-memory report objects collected during the test run.  Reading the
-    # on-disk files again risks losing <failure> elements if the junitparser
-    # read/write round-trip does not preserve them faithfully.
-    full_report = JUnitXml()
-    for xml_report in xml_reports:
-        logger.debug(xml_report)
-        full_report += xml_report
-    logger.info("~~~~~~~~~~~~ Writing final report...")
-    # write content to full report
-    result_file = os.environ.get("TEST_RESULT_FILE", "full_report.xml")
-    full_report_path = f"tests/{result_file}"
-    # Ensure the directory exists even when this shard claimed zero files
-    # from the work queue (per-test JUnit XMLs are what normally create
-    # ``tests/``; with no tests run there is nothing to create it).
-    os.makedirs("tests", exist_ok=True)
-    logger.info(f"Using result file: {result_file}")
-    full_report.write(full_report_path)
-    logger.info(f"~~~~~~~~~~~~ Report written to {full_report_path}")
-
-    # print test status in a nice table
-    # Calculate the number and percentage of passing tests
+    # Work queue shards report only files they claimed.
+    counts = Counter(status["result"] for status in test_status.values())
     num_tests = len(test_status)
-    num_passing = len([p for p in test_files if test_status[p]["result"].startswith("passed")])
-    num_failing = len([p for p in test_files if test_status[p]["result"] == "FAILED"])
-    num_timeout = len([p for p in test_files if test_status[p]["result"] == "TIMEOUT"])
-    num_crashed = len([p for p in test_files if test_status[p]["result"] == "CRASHED"])
-    num_startup_hang = len([p for p in test_files if test_status[p]["result"] == "STARTUP_HANG"])
-
-    if num_tests == 0:
-        passing_percentage = 100
-    else:
-        passing_percentage = num_passing / num_tests * 100
+    num_passing = num_tests - len(failed_tests)
+    num_failing = counts["FAILED"]
+    num_timeout = counts["TIMEOUT"]
+    num_crashed = counts["CRASHED"]
+    num_startup_hang = counts["STARTUP_HANG"]
+    passing_percentage = num_passing / num_tests * 100 if num_tests else 100
 
     # Print summaries of test results
     summary_str = "\n\n"
@@ -1925,9 +1291,7 @@ def pytest_sessionstart(session):
     exit_code = resolve_exit_code(num_failing, num_timeout, num_crashed, num_startup_hang)
     summary_str += f"Exit Code: {exit_code} ({EXIT_CODE_LABELS[exit_code]})\n"
 
-    total_wall = sum(test_status[test_path]["wall_time"] for test_path in test_files)
-    total_test = sum(test_status[test_path]["time_elapsed"] for test_path in test_files)
-
+    total_test = sum(status["time_elapsed"] for status in test_status.values())
     summary_str += f"Total Wall Time: {total_wall // 3600:.0f}h{total_wall // 60 % 60:.0f}m{total_wall % 60:.2f}s\n"
     summary_str += f"Total Test Time: {total_test // 3600:.0f}h{total_test // 60 % 60:.0f}m{total_test % 60:.2f}s"
 
@@ -1935,7 +1299,7 @@ def pytest_sessionstart(session):
     # device mask is unset.
     run_device = resolve_test_sim_device()
 
-    summary_str += _format_test_file_results(test_files, test_status, run_device)
+    summary_str += _format_test_file_results(test_status, run_device)
 
     # Print summary to console and log file
     logger.info(summary_str)

@@ -37,7 +37,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument("--decimation", type=parse_positive_int, default=4, help="Physics steps per timed sensor cadence.")
 parser.add_argument(
@@ -84,7 +83,7 @@ def main():
             warmup_steps=args_cli.warmup_steps,
             decimation=args_cli.decimation,
             expected_contacts=args_cli.num_envs,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt),
             read=lambda: getattr(sensor, "data"),
             count_contacts=lambda: int((sensor.data.net_normal_forces_w.torch.norm(dim=-1) > 0.1).sum().item()),

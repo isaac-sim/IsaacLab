@@ -70,7 +70,7 @@ def test_setup_preset_cli_passes_typed_tokens_verbatim(monkeypatch):
 
 @pytest.mark.parametrize("spelling", ["hydra", "flags", "equals"])
 def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, spelling):
-    """Task selectors never leak into Kit arguments; explicit Kit settings stay untouched."""
+    """Task selectors never leak into launcher arguments; explicit launcher settings stay untouched."""
     selections = dict(physics="newton_mjwarp", renderer="newton_warp", visualizer="newton")
     tokens = []
     for key, value in selections.items():
@@ -78,17 +78,17 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
             tokens.extend((f"--{key}", value))
         else:
             tokens.append(f"{key}={value}" if spelling == "hydra" else f"--{key}={value}")
-    kit_args = "--renderer=PathTracing --/rtx/pathtracing/spp=16"
-    original = ["train.py", "--task=Foo-v0", *tokens, "presets=albedo", "--kit_args", kit_args]
+    launcher_args = "--renderer=PathTracing --/rtx/pathtracing/spp=16"
+    original = ["train.py", "--task=Foo-v0", *tokens, "presets=albedo", "--launcher_args", launcher_args]
     monkeypatch.setattr("sys.argv", original)
     from isaaclab_tasks.utils.hydra import setup_preset_cli
 
     parser = _make_parser()
-    parser.add_argument("--kit_args")
+    parser.add_argument("--launcher_args")
     parser.set_defaults(physics="ovphysx", visualizer=["viser"])
     args, remaining = setup_preset_cli(parser)
     assert remaining == [*(f"{key}={value}" for key, value in selections.items()), "presets=albedo"]
-    assert vars(args) == dict(task="Foo-v0", kit_args=kit_args)
+    assert vars(args) == dict(task="Foo-v0", launcher_args=launcher_args)
     assert sys.argv == original
     _, defaults = setup_preset_cli(parser, [])
     assert defaults == ["physics=ovphysx", "visualizer=viser"]

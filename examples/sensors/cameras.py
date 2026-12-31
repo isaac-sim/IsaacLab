@@ -14,7 +14,6 @@
 
 import argparse
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
@@ -27,7 +26,6 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Example on using the different camera sensor implementations.")
 parser.add_argument("--num_envs", type=int, default=4, help="Number of environments to spawn.")
-parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabric API and use USD instead.")
 parser.add_argument("--log_interval", type=int, default=100, help="Steps between compact sensor summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--save", action="store_true", help="Save sampled RGB and depth images.")
@@ -35,16 +33,12 @@ parser.add_argument("--save_interval", type=int, default=100, help="Steps betwee
 parser.add_argument("--output_dir", type=Path, default=Path("output/camera"), help="Directory for saved images.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
 if args_cli.save_interval < 1:
     parser.error("--save_interval must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-# Camera sensors require the rendering extensions in headless and viewport-free launches.
-args_cli.enable_cameras = True
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -231,9 +225,9 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the camera example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg(), use_fabric=not args_cli.disable_fabric)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])

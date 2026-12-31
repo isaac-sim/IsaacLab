@@ -676,7 +676,7 @@ def fresh_synthetic_gaussian_interactive_scene(
         with contextlib.suppress(Exception):
             sim.stop()
         with contextlib.suppress(Exception):
-            sim.clear_instance()
+            sim.close()
 
 
 def render_synthetic_gaussian_scene(

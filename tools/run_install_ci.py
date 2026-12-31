@@ -305,7 +305,7 @@ def _cmd_docker(args: argparse.Namespace) -> int:
 
     host_results_xml: Path | None = None
     container_name: str | None = None
-    container_results_xml = "/tmp/isaaclab-installci-results.xml"
+    container_results_xml = "/var/lib/isaaclab-installci/results.xml"
     if args.results_dir:
         host_results_xml = _prepare_results_dir(args.results_dir)
         if not args.shell:
@@ -339,7 +339,7 @@ def _cmd_docker(args: argparse.Namespace) -> int:
 
     if args.wheel:
         wheel_abs = Path(args.wheel).resolve()
-        container_wheel = f"/tmp/wheels/{wheel_abs.name}"
+        container_wheel = f"/var/lib/isaaclab-installci/{wheel_abs.name}"
         docker_run_cmd.extend(["-v", f"{wheel_abs}:{container_wheel}:ro"])
         docker_run_cmd.extend(["-e", f"ISAACLAB_WHEEL={container_wheel}"])
 

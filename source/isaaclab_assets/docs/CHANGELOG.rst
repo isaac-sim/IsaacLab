@@ -3,6 +3,39 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-30)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :obj:`~isaaclab_assets.robots.unitree.G1_CFG` and
+  :obj:`~isaaclab_assets.robots.unitree.G1_MINIMAL_CFG` to the 29-DOF Unitree G1 without hands and with the BeyondMimic
+  motor gains, which has been tested in sim-to-real transfer. It has no fingers and different elbow, wrist and waist
+  joints: update joint names and actuator overrides, and retrain policies. Use ``G1_LEGACY_CFG`` and
+  ``G1_LEGACY_MINIMAL_CFG`` to retain the original assets, gains and collision settings.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``G1_LEGACY_CFG`` and ``G1_LEGACY_MINIMAL_CFG``, the former ``G1_CFG`` and ``G1_MINIMAL_CFG``. They will be
+  removed in 3.2. Migrate to :obj:`~isaaclab_assets.robots.unitree.G1_CFG` and
+  :obj:`~isaaclab_assets.robots.unitree.G1_MINIMAL_CFG`.
+* Deprecated ``G1_29DOF_CFG``. It will be removed in 3.2. Use :obj:`~isaaclab_assets.robots.unitree.G1_HIGH_PD_CFG`,
+  which is the same configuration.
+
+
+4.0.4 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed NaN in ``Isaac-Velocity-Rough-G1`` under MuJoCo Warp by raising the G1 hand joint armature from
+  0.001 to 0.02. MuJoCo Warp drops the implicit damping of saturated actuators, which made the light hand
+  joints unstable under the arm group's damping.
+
+
 4.0.3 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

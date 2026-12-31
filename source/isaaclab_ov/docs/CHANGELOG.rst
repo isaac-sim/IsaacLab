@@ -3,6 +3,126 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.2 (2026-12-31)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed ``RigidObjectCollection.reshape_data_to_view_2d``. To flatten a Warp array in body-major order,
+  use ``wp.clone(data.transpose(), device=device).flatten()``.
+
+Fixed
+^^^^^
+
+* Fixed acceleration spikes after velocity writes. OVPhysX reports the last solver acceleration until the next
+  physics step. To include a prescribed velocity jump, difference velocities across the write and divide by elapsed time.
+  Read ``body_com_acc_w`` again after stepping to refresh a previously returned view.
+* Fixed body ordering in rigid object collections when the body count matches a tensor's component count.
+  Partial state writes now preserve the other bodies in each selected environment.
+* Fixed frame views and :func:`~isaaclab_ov.cloner.ovphysx_replicate` to use the simulation that owns their USD stage.
+
+
+18.0.1 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``ISAACLAB_OVRTX_LOG_FILE`` to set the default renderer log path per process without changing
+  the temporary directory shared by asset downloads. An explicit ``log_file_path`` takes precedence.
+* Added ``OVRTX_SHADER_CACHE_SEED`` to let concurrent renderer processes start from a shared, read-only
+  shader snapshot. An explicit ``OVRTX_SHADER_CACHE_PATH`` still selects a writable cache.
+
+
+18.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced the static mode setters on ``OVRTXRendererCfg`` with
+  ``RtxRenderSettingsCfg`` for use in ``CameraCfg.render_settings``.
+  Isaac Lab 3.3 will remove support for legacy USD setting dictionaries in cameras and Newton viewers.
+* OVRTX automatically skips color shading for data-only camera outputs, including depth and segmentation.
+  RGB and RGBA retain path-traced lighting by default. Simple-shading outputs still select Minimal.
+* **Breaking:** Removed ``isaaclab_ov.app.OvrtxLauncher``. Launch registers schemas automatically.
+  Launch validates rendering GPUs, stage ownership and camera modes before native initialization.
+* OVRTX cameras and OVXR sessions now use the same native engine implementation.
+  Both check the process GPU selection before startup and retain separate scene resources.
+  Native scenes assign environment and light visibility during cloning, including copies deferred for physics.
+
+
+17.0.0 (2026-12-25)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Exposed repeated authored body names in public articulation queries. Use asset-relative paths such as
+  ``./gripper/base_link`` in place of generated suffixes. Raw names remained available in ``backend_body_names``.
+
+
+16.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``OVRTXRenderer.update_lidar``. Use ``update_sensor_pose`` with the same lidar path,
+  positions, and orientations. For keyword calls, rename ``data_path=`` to ``render_data=``.
+
+
+15.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the extra renderer step before the first camera or lidar capture when using legacy OVRTX with GPU transforms.
+
+
+15.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``OVRTXRenderer.update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+* Updated the OVRTX renderer to use ``SimulationContext.get_visualization_dt()``.
+
+Fixed
+^^^^^
+
+* Advanced OVRTX camera sensor clocks and temporal effects using elapsed physics simulation time.
+  Camera renderers sharing an engine now measure the first interval from engine creation and subsequent
+  intervals from the previous camera submission, independently of visualization.
+
+
+14.0.2 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed OVStage 1.0 ordinal conflicts by coalescing camera poses per prim and skipping duplicate registration writes.
+* Cleared stale OVPhysX contacts between G1 demonstrations and when replaying with
+  ``--reset_sim_buffer_each_episode``. Ordinary resets retain camera and contact bindings.
+* Fixed startup, stage attachment and detachment, cloning, and gravity updates with the OvPhysX 1.0
+  configuration and operation APIs while retaining support for earlier task-based runtimes.
+
+
+14.0.1 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed renderer startup with OVRTX 1.0 builds that select the simulation's CUDA device through global initialization.
+
+
 14.0.0 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~~
 

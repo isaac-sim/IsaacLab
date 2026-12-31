@@ -21,13 +21,11 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.lidar.lidar_cfg import LidarCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..utils.string import string_to_callable
-from ..utils.version import has_kit
 from .clone_plan import ClonePlan, grid_transforms, make_clone_plan
 from .clone_plan import path as cloner_path
 from .cloner_cfg import DEFAULT_ENV_TEMPLATE, CloneCfg, expand_env_regex_ns
 from .cloner_strategies import sequential
 from .replicate_context import ReplicateContext
-from .usd import UsdReplicateContext
 
 
 def num_spawn_variants(spawn_cfg: Any) -> int:
@@ -57,7 +55,7 @@ def replicate(
     """
     if replicate_physics is not None:
         warnings.warn("replicate_physics is deprecated and ignored.", DeprecationWarning, stacklevel=2)
-    sim = sim_utils.SimulationContext.instance()
+    sim = sim_utils.SimulationContext.from_stage()
     if sim.get_clone_plan() is not plan:
         raise ValueError("replicate() requires the active SimulationContext's ClonePlan.")
     physics_context = sim.backend_manager.clone_context_type
@@ -67,8 +65,6 @@ def replicate(
     }
     # Spawners need rendering representations, but physics participation remains an asset choice.
     spawn_contexts = render_contexts - {physics_context}
-    if has_kit():
-        spawn_contexts.add(UsdReplicateContext)
 
     # Include shared world -1 and sampled compositions, not unused prototype definitions.
     topology = plan.topology
@@ -182,7 +178,7 @@ class ReplicateSession:
         if exc_type is None:
             replicate(self.plan, collision_filter=self._collision_filter)
         else:
-            sim_utils.SimulationContext.instance().set_clone_plan(None)
+            sim_utils.SimulationContext.from_stage().set_clone_plan(None)
 
 
 def _prepare_cloning(
@@ -197,7 +193,7 @@ def _prepare_cloning(
     positions: np.ndarray | None = None,
 ) -> ClonePlan:
     """Resolve concrete source definitions and prepare their USD authoring context."""
-    sim = sim_utils.SimulationContext.instance()
+    sim = sim_utils.SimulationContext.from_stage()
     if sim is None or sim.get_clone_plan() is not None:
         raise RuntimeError("Clone preparation requires a simulation without an existing clone plan.")
     cfgs = tuple(cfgs)

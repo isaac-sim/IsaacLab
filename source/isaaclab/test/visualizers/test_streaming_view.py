@@ -144,7 +144,7 @@ def test_device_colorization_matches_reference_and_reuses_storage(device, monkey
             from isaaclab.sim import SimulationContext
 
             forbidden = Mock(side_effect=AssertionError("Composition must only read arrays and write its output"))
-            execution.setattr(SimulationContext, "instance", forbidden)
+            execution.setattr(SimulationContext, "from_stage", forbidden)
             execution.setattr(wp.array, "numpy", forbidden)
             execution.setattr(torch.Tensor, "cpu", forbidden)
             execution.setattr(wp, "empty", forbidden)
@@ -223,7 +223,7 @@ def test_window_and_recorder_share_fixed_device_image(device, monkeypatch):
         forbidden = Mock(side_effect=AssertionError("GPU frame execution must not download or allocate images"))
         execution.setattr(wp.array, "numpy", forbidden)
         execution.setattr(wp, "empty", forbidden)
-        execution.setattr(SimulationContext, "instance", forbidden)
+        execution.setattr(SimulationContext, "from_stage", forbidden)
         with wp.ScopedCapture(device=device) as capture:
             view.read(1)
     rgb.fill_(7)

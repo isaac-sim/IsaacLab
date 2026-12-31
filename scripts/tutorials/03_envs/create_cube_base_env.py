@@ -39,7 +39,6 @@ parser.add_argument("--num_envs", type=int, default=64, help="Number of environm
 
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -193,7 +192,7 @@ class MySceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 5)),
     )
 
-    # Wrap the material spawned with each cube so events can update it without Kit.
+    # Wrap the material spawned with each cube so events can update it.
     cube_material = VisualMaterialCfg(prim_path="{ENV_REGEX_NS}/cube/geometry/material", spawn=None)
 
     # lights

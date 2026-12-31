@@ -19,8 +19,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pick and Place.")
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
+add_launcher_args(parser, visualizers=("newton", "newton_gl", "newton_rtx"))
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -345,7 +344,7 @@ def main() -> None:
                 if teleop.last_control_events.is_active is not None:
                     teleoperation_active = teleop.last_control_events.is_active
                 if cmd is None or not teleoperation_active:
-                    pick_and_place.sim.render()
+                    pick_and_place.sim.step_visualization()
                     continue
                 actions[:, :2] = cmd[:2]
                 # Latch Q/E on the device. The 66 N head needs some upward effort even on descent

@@ -29,8 +29,11 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
     names = ["left", "right"]
     config = SimpleNamespace(
-        scene=SimpleNamespace(**{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}),
+        scene=SimpleNamespace(
+            num_envs=1, **{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}
+        ),
         sim=object(),
+        observations=None,
         isaac_teleop=IsaacTeleopCfg(
             xr_camera_feeds=[XrCameraFeedCfg(camera_name=name, panel_width_m=0.4) for name in names],
             xr_camera_feed_layout=(
@@ -48,8 +51,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     original_layout = config.isaac_teleop.xr_camera_feed_layout
     original_layout_fields = original_layout.to_dict() if original_layout is not None else None
     original_feeds = [feed.to_dict() for feed in config.isaac_teleop.xr_camera_feeds]
-    from isaaclab_teleop.entrypoints._ovxr_launch import resolve_ovxr_camera_feeds
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
     args = SimpleNamespace(
         ovxr_camera_feed=names,
@@ -62,7 +64,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
         ovxr_desktop_mirror_fps=20.0,
     )
     # Environment preparation resolves the panels that the presentation receives.
-    cameras = resolve_ovxr_camera_feeds(config, args, OvxrRendererCfg())
+    cameras = prepare_teleop_launch(config, args, ovxr=True)
     prepare = Mock()
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation
@@ -88,14 +90,15 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        ("ovphysx", False, False),
-        ("physx", False, True),
-        ("ovphysx", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer, hard_reset):
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer):
     """A viewer preserves backend reset policy."""
     calls = []
 
@@ -124,7 +127,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         scene=SimpleNamespace(physics_backend=backend, env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(
             device="cpu",
-            render=render,
+            step_visualization=render,
             reset=lambda: calls.append("sim-reset"),
             is_running=lambda: False,
             get_physics_step_count=lambda: 0,
@@ -160,14 +163,11 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         )
         presentation = OvxrPresentation(session)
     replay._run_single_replay(env, cfg, None, 0, 2, Device(), presentation)
-    expected = ["device-enter"]
-    if hard_reset:
-        expected.append("sim-reset")
-    expected.extend(["env-reset", "device-reset"])
+    expected = ["device-enter", "env-reset", "device-reset"]
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
     assert calls == [*expected, "device-exit"]
-    assert env.sim.render is render
+    assert env.sim.step_visualization is render
 
 
 @pytest.mark.parametrize(
@@ -175,30 +175,19 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
     [
         ("startup", 2),
         ("startup-second-signal", 2),
-        ("construction-new", 2),
-        ("construction-previous", 2),
+        ("construction", 2),
         ("after-first", 2),
         ("after-first", 1),
         ("native-replaced", 1),
     ],
 )
 def test_presented_replay_preserves_startup_ownership_and_batch_completion(monkeypatch, stop_at, requested):
-    """Failed construction preserves prior owners; a partial batch never reports completion."""
-    from isaaclab.sim import SimulationContext
+    """Failed construction closes the presentation and a partial batch never reports completion."""
 
     calls = []
-    previous = object()
-    context_state = {"current": previous}
-
-    def clear_context():
-        calls.append("context-clear")
-        context_state["current"] = None
-
-    monkeypatch.setattr(SimulationContext, "instance", lambda: context_state["current"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
     handlers = {}
     reports = []
-    session = SimpleNamespace(shutdown_requested=False, request_shutdown=lambda: None)
+    session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
 
     class Presentation:
         @classmethod
@@ -221,14 +210,13 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return
 
     def make_env(*args, **kwargs):
+        assert kwargs["sim"] is session.simulation_context
         if stop_at == "native-replaced":
             # An embedded native library replaces both dispositions during initialization.
             handlers.update({1: "native", 2: "native"})
         if stop_at.startswith("startup"):
             handlers[1](1, None)
-        if stop_at.startswith("construction"):
-            if stop_at == "construction-new":
-                context_state["current"] = object()
+        if stop_at == "construction":
             raise RuntimeError("environment construction failed")
         return SimpleNamespace(unwrapped=env)
 
@@ -254,7 +242,6 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             ovxr=True,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="fixture.mcap",
             num_replays=requested,
@@ -275,11 +262,10 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         with pytest.raises(KeyboardInterrupt):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-    elif stop_at.startswith("construction"):
+    elif stop_at == "construction":
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
-        assert calls == ["presentation-close"] + (["context-clear"] if stop_at == "construction-new" else [])
-        assert context_state["current"] is (None if stop_at == "construction-new" else previous)
+        assert calls == ["presentation-close"]
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)
@@ -304,13 +290,9 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
 
     from isaaclab.app import launch_simulation
     from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
 
     original = RuntimeError("replay failed")
     cleanup = RuntimeError("environment close failed")
-    previous, current = object(), object()
-    state = {"context": previous}
-    clear = Mock()
     runtime = SimpleNamespace(stop=Mock())
     device = SimpleNamespace(session_cleanup_failed=False)
     env = SimpleNamespace(
@@ -322,10 +304,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     cfg = SimpleNamespace(
         isaac_teleop=SimpleNamespace(retargeting_execution=RetargetingExecutionConfig(mode="pipelined"))
     )
-
-    def make_env(*_args, **_kwargs):
-        state["context"] = current
-        return SimpleNamespace(unwrapped=env)
 
     def create_device(selected, **kwargs):
         assert selected.retargeting_execution.mode == "pipelined"
@@ -340,8 +318,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             raise original
         return SimpleNamespace(outcome="success")
 
-    monkeypatch.setattr(SimulationContext, "instance", lambda: state["context"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear)
     monkeypatch.setattr(replay, "_prepare_env_cfg", lambda *_args, **_kwargs: (cfg, None, ()))
     monkeypatch.setattr(replay, "hydra_overrides", [], raising=False)
     monkeypatch.setattr(
@@ -353,7 +329,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             num_envs=1,
             device="cpu",
             ovxr=False,
-            require_kit=False,
             cloudxr_env="standalone",
             auto_launch_cloudxr=True,
             replay_file="fixture.mcap",
@@ -363,7 +338,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
         raising=False,
     )
     monkeypatch.setattr(replay, "launch_simulation", lambda _cfg, _args: launch_simulation(PhysicsCfg()))
-    monkeypatch.setattr(replay.gym, "make", make_env)
+    monkeypatch.setattr(replay.gym, "make", Mock(return_value=SimpleNamespace(unwrapped=env)))
     monkeypatch.setattr(replay, "_maybe_launch_cloudxr", lambda *_args: runtime)
     monkeypatch.setattr(replay, "create_isaac_teleop_device", create_device)
     monkeypatch.setattr(replay, "_run_single_replay", run)
@@ -372,8 +347,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     assert caught.value is (original if primary else cleanup)
     env.close.assert_called_once_with()
     assert runtime.stop.call_count == int(not drain_failed)
-    # The environment double leaves the context, which the launcher then releases.
-    clear.assert_called_once_with()
     if primary:
         assert any(
             ("drain failed" if drain_failed else "environment close failed") in note for note in original.__notes__
@@ -449,14 +422,14 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="newton_mjwarp", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: frame < 15),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: frame < 15),
         recorder_manager=SimpleNamespace(reset=lambda: recorder_resets.append(frame)),
         reset=lambda: resets.append(frame),
     )
 
     def step(_actions):
         applied.append(frame)
-        env.sim.render()
+        env.sim.step_visualization()
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env.step = step
@@ -531,7 +504,7 @@ def test_unrendered_replay_reports_its_outcome(monkeypatch):
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(steps) < 3),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(steps) < 3),
         reset=lambda: None,
         step=step,
     )
@@ -627,7 +600,7 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(frames) < 6),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(frames) < 6),
         reset=lambda: None,
         step=step,
     )
@@ -751,13 +724,12 @@ def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         close=lambda: calls.append("env-close"),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     namespace = {
         "args_cli": SimpleNamespace(
             ovxr=False,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="capture.mcap",
             num_replays=2,

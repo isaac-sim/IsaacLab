@@ -28,13 +28,13 @@ eyes' cmf_a through --cmf_a_values. The camera menu also shows each eye.
 
 .. code-block:: bash
 
-    uv run --extra fovi isaaclab example foveated-camera
-    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
+    uv run --extra fovi isaaclab example foveated-camera --viz newton
+    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana --viz newton
     uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx --viz newton
     # A large CMF constant gives the matched non-foveated retina, for comparison:
-    uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000
+    uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000 --viz newton
     # Other stops for the foveation slider, with the camera's own cmf_a added:
-    uv run --extra fovi isaaclab example foveated-camera --cmf_a_values 0.2,2,20
+    uv run --extra fovi isaaclab example foveated-camera --cmf_a_values 0.2,2,20 --viz newton
 """
 
 from __future__ import annotations
@@ -231,7 +231,6 @@ parser.add_argument(
     " with the camera's own added.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
@@ -835,7 +834,7 @@ def main() -> None:
                 pan = int(viewer.is_key_down("j")) - int(viewer.is_key_down("l"))
                 gaze.steer(tilt * 50 * elapsed, pan * 50 * elapsed)
             scene.update(sim.get_physics_dt())
-            sim.render()
+            sim.step_visualization()
             if viewers:
                 # The comparison is redrawn from the viewer's frame of the eye, only when that frame changes or the
                 # gaze or foveation it overlays does. The viewer keeps showing one frame until the eye moves, its gaze

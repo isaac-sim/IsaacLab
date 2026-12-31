@@ -46,15 +46,11 @@ by passing the parser instance to the :func:`app.add_launcher_args` function. It
    :start-at: import argparse
    :end-at: args_cli = parser.parse_args()
 
-Importing python modules
-------------------------
+Importing the simulation classes
+--------------------------------
 
-Isaac Lab configuration classes and utilities can be imported before the simulator is launched. Modules that
-need the running simulator, such as Isaac Sim's ``omni.*`` and ``isaacsim.*`` modules or Isaac Lab classes that
-work on the USD stage, are imported later, after the simulator has been launched, as shown in the following
-tutorials. Here we import the following module:
-
-* :mod:`isaaclab.sim`: A sub-package in Isaac Lab for all the core simulator-related operations.
+The script imports :class:`sim.SimulationCfg` and :class:`sim.SimulationContext` before launch.
+It creates the context inside :func:`app.launch_simulation` once the runtime is available.
 
 .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
    :language: python
@@ -80,7 +76,7 @@ instance of the simulation context.
 Before the simulation context can be created, the simulator runtime must be launched. This is done with the
 :func:`app.launch_simulation` context manager. It inspects the given configuration together with the parsed
 command-line arguments and starts the required runtimes. Here, ``OvPhysxCfg`` selects standalone PhysX,
-and the script defaults to ``--viz newton_rtx``. Use ``--viz none`` for headless simulation.
+and ``--viz newton_rtx`` opens the Newton RTX viewer.
 Everything that uses the simulator runs inside the ``with`` block, and the runtime is closed automatically
 when the block exits.
 
@@ -154,11 +150,11 @@ you can either close the window, or press ``Ctrl+C`` in the terminal.
     :alt: result of create_empty.py
 
 Passing ``--help`` to the above script will show the different command-line arguments added
-earlier by the :func:`app.add_launcher_args` function. To run the script headless, disable the visualizer:
+earlier by the :func:`app.add_launcher_args` function. To run the script headless, omit ``--viz``:
 
 .. code-block:: bash
 
-   uv run --extra ov python scripts/tutorials/00_sim/create_empty.py --viz none
+   uv run --extra ov python scripts/tutorials/00_sim/create_empty.py
 
 Now that we have a basic understanding of how to run a simulation, let's move on to the
 following tutorial where we will learn how to add assets to the stage.

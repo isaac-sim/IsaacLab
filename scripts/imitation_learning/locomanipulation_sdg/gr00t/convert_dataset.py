@@ -10,9 +10,11 @@ import glob
 import json
 import math
 import os
+import shutil
+from fractions import Fraction
 from pathlib import Path
 
-import cv2
+import av
 import h5py
 import numpy as np
 import pandas as pd
@@ -87,13 +89,25 @@ def compute_relative_pose(target_pose: np.ndarray, base_pose: np.ndarray) -> np.
 def create_directory_structure(output_path: str, video_key: str = "observation.images.ego_view") -> None:
     """Create the required directory structure for GNx LeRobot format.
 
-    Creates meta/, data/chunk-000/, and videos/chunk-000/<video_key>/ under output_path.
+    Replaces meta/, data/ and videos/ under output_path, so a re-export leaves no stale episodes or cached
+    meta/stats.json. Files outside those folders are kept.
 
     Args:
         output_path: Root path for the converted dataset.
         video_key: Key used for the video subfolder (e.g. "observation.images.ego_view").
+
+    Raises:
+        FileExistsError: If output_path has those folders but no meta/info.json, so it is not a LeRobot export.
     """
     base_path = Path(output_path)
+    folders = [base_path / name for name in ("meta", "data", "videos")]
+    if not (base_path / "meta/info.json").is_file() and any(folder.exists() for folder in folders):
+        raise FileExistsError(
+            f"Refusing to replace folders in an unrecognized dataset at {output_path}. "
+            "Move or remove the existing data, videos and meta folders, or choose an empty output directory."
+        )
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
 
     (base_path / "meta").mkdir(parents=True, exist_ok=True)
 
@@ -101,42 +115,45 @@ def create_directory_structure(output_path: str, video_key: str = "observation.i
     (base_path / "data" / chunk_name).mkdir(parents=True, exist_ok=True)
     (base_path / "videos" / chunk_name / video_key).mkdir(parents=True, exist_ok=True)
 
-    print(f"Created directory structure at {output_path}")
+
+def _encoded_image_shape(shape: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Round each spatial dimension up to an even pixel count for YUV 4:2:0."""
+    height, width, channels = shape
+    return height + height % 2, width + width % 2, channels
 
 
 def extract_video_from_images(images: np.ndarray, output_path: str, fps: float = 20.0) -> None:
-    """Convert an image sequence to an MP4 video file.
+    """Encode RGB frames as H.264 with YUV 4:2:0, repeating the last row or column for odd sizes.
 
     Args:
-        images: Image array of shape (S, H, W, C) in RGB, uint8 or float in [0, 1].
-        output_path: Path for the output MP4 file.
-        fps: Frames per second for the output video.
+        images: RGB frames of shape (S, H, W, 3), uint8 or float in [0, 1].
+        output_path: MP4 path.
+        fps: Frames per second.
     """
     if len(images.shape) != 4:  # Expected: [S, H, W, C]
         raise ValueError(f"Expected 4D image array [S, H, W, C], got shape {images.shape}")
 
-    S, H, W, C = images.shape
+    _, H, W, C = images.shape
 
     if images.dtype != np.uint8:
-        if images.dtype in [np.float32, np.float64]:
-            if images.max() <= 1.0:
-                images = (images * 255).astype(np.uint8)
-            else:
-                images = np.clip(images, 0, 255).astype(np.uint8)
-        else:
-            images = np.clip(images, 0, 255).astype(np.uint8)
+        if images.dtype in [np.float32, np.float64] and images.max() <= 1.0:
+            images = images * 255
+        images = np.clip(images, 0, 255).astype(np.uint8)
 
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    video_writer = cv2.VideoWriter(output_path, fourcc, fps, (W, H))
-
-    for s in tqdm.tqdm(range(S)):
-        frame = images[s]
-        if C == 3:
-            frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        video_writer.write(frame)
-
-    video_writer.release()
-    print(f"Created video: {output_path}")
+    height, width, _ = _encoded_image_shape((H, W, C))
+    with av.open(output_path, "w") as container:
+        # Limit how many frames GR00T has to decode when sampling shuffled timesteps.
+        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001), options={"g": "12"})
+        stream.codec_context.width = width
+        stream.codec_context.height = height
+        stream.codec_context.pix_fmt = "yuv420p"
+        for frame in tqdm.tqdm(images):
+            # Limit padding to one frame so high-resolution recordings need no second full copy.
+            if height != H or width != W:
+                frame = np.pad(frame, ((0, height - H), (0, width - W), (0, 0)), mode="edge")
+            rgb = av.VideoFrame.from_ndarray(np.ascontiguousarray(frame), format="rgb24")
+            container.mux(stream.encode(rgb))
+        container.mux(stream.encode())
 
 
 def create_modality_json(state: dict, action: dict) -> dict:
@@ -192,7 +209,7 @@ def create_info_json(
         state_dim: Dimension of the concatenated state vector.
         action_dim: Dimension of the concatenated action vector.
         fps: Frames per second for video and timestamps.
-        image_shape: (height, width, channels) for video feature.
+        image_shape: RGB (height, width, channels). Video dimensions round up to even values.
         video_key: Key used for the video feature (e.g. "observation.images.ego_view").
 
     Returns:
@@ -213,7 +230,7 @@ def create_info_json(
         "index": {"dtype": "int64", "shape": [1]},
         video_key: {
             "dtype": "video",
-            "shape": list(image_shape),
+            "shape": list(_encoded_image_shape(image_shape)),
             "names": ["height", "width", "channel"],
             "video_info": {
                 "video.fps": fps,
@@ -244,108 +261,111 @@ def create_info_json(
     return info
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument("input_dir", type=str)
-    parser.add_argument("output_path", type=str)
-
-    args = parser.parse_args()
-
-    output_path = args.output_path
-
+def convert_dataset(input_dir: str, output_path: str | Path) -> None:
+    """Encode all eligible episodes and their metadata into a LeRobot dataset at output_path."""
     create_directory_structure(output_path)
-    dataset_paths = glob.glob(os.path.join(args.input_dir, "*.hdf5"))
+    dataset_paths = glob.glob(os.path.join(input_dir, "*.hdf5"))
 
     total_episodes = 0
     total_frames = 0
     episodes_data = []
 
+    image_shape = None
     fps = 20.0
     task_description = "Pick up and drop off the object"
 
     for dataset_path in dataset_paths:
-        dataset = h5py.File(dataset_path, "r")
+        with h5py.File(dataset_path, "r") as dataset:
+            for demo_name in dataset["data"].keys():
+                demo = dataset["data"][demo_name]
 
-        for demo_name in dataset["data"].keys():
-            demo = dataset["data"][demo_name]
+                if get_total_object_displacement(demo) < 2.0:
+                    continue
 
-            if get_total_object_displacement(demo) < 2.0:
-                continue
+                base_pose = demo["locomanipulation_sdg_output_data"]["base_pose"]
 
-            base_pose = demo["locomanipulation_sdg_output_data"]["base_pose"]
-
-            state = {
-                "left_hand_pose": compute_relative_pose(
-                    np.concatenate([demo["obs"]["left_eef_pos"], demo["obs"]["left_eef_quat"]], axis=-1), base_pose
-                ),
-                "right_hand_pose": compute_relative_pose(
-                    np.concatenate([demo["obs"]["right_eef_pos"], demo["obs"]["right_eef_quat"]], axis=-1), base_pose
-                ),
-                "left_hand_joint_positions": demo["obs"]["hand_joint_state"][:, 0:7],
-                "right_hand_joint_positions": demo["obs"]["hand_joint_state"][:, 7:14],
-                "object_pose": compute_relative_pose(
-                    demo["locomanipulation_sdg_output_data"]["object_pose"], base_pose
-                ),
-                "goal_pose": compute_relative_pose(
-                    demo["locomanipulation_sdg_output_data"]["base_goal_pose"], base_pose
-                ),
-                "end_fixture_pose": compute_relative_pose(
-                    demo["locomanipulation_sdg_output_data"]["end_fixture_pose"], base_pose
-                ),
-            }
-
-            obs = {"image": demo["obs"]["robot_pov_cam"][:]}
-
-            action = {
-                "left_hand_pose": compute_relative_pose(demo["actions"][:, 0:7], base_pose),
-                "right_hand_pose": compute_relative_pose(demo["actions"][:, 7:14], base_pose),
-                "left_hand_joint_positions": demo["actions"][:, 14:21],
-                "right_hand_joint_positions": demo["actions"][:, 21:28],
-                "base_velocity": demo["actions"][:, 28:31],
-                "base_height": demo["actions"][:, 31:32],
-            }
-
-            episode_duration = len(base_pose)
-
-            timestamps = np.arange(episode_duration, dtype=np.float64) / fps
-            state_concat = np.concatenate([v for v in state.values()], axis=-1)
-            action_concat = np.concatenate([v for v in action.values()], axis=-1)
-
-            parquet_data = {
-                "observation.state": state_concat.tolist(),
-                "action": action_concat.tolist(),
-                "timestamp": timestamps.tolist(),
-                "annotation.human.action.task_description": [0] * episode_duration,
-                "task_index": [0] * episode_duration,
-                "annotation.human.validity": [1] * episode_duration,
-                "episode_index": [total_episodes] * episode_duration,
-                "index": list(range(total_frames, total_frames + episode_duration)),
-            }
-
-            df = pd.DataFrame(parquet_data)
-            parquet_path = Path(output_path) / "data" / "chunk-000" / f"episode_{total_episodes:06d}.parquet"
-            df.to_parquet(parquet_path, index=False)
-
-            video_path = (
-                Path(output_path)
-                / "videos"
-                / "chunk-000"
-                / "observation.images.ego_view"
-                / f"episode_{total_episodes:06d}.mp4"
-            )
-            extract_video_from_images(obs["image"], str(video_path), fps)
-
-            episodes_data.append(
-                {
-                    "episode_index": total_episodes,
-                    "tasks": [task_description, "valid"],  # Task description and validity
-                    "length": episode_duration,
+                state = {
+                    "left_hand_pose": compute_relative_pose(
+                        np.concatenate([demo["obs"]["left_eef_pos"], demo["obs"]["left_eef_quat"]], axis=-1), base_pose
+                    ),
+                    "right_hand_pose": compute_relative_pose(
+                        np.concatenate([demo["obs"]["right_eef_pos"], demo["obs"]["right_eef_quat"]], axis=-1),
+                        base_pose,
+                    ),
+                    "left_hand_joint_positions": demo["obs"]["hand_joint_state"][:, 0:7],
+                    "right_hand_joint_positions": demo["obs"]["hand_joint_state"][:, 7:14],
+                    "object_pose": compute_relative_pose(
+                        demo["locomanipulation_sdg_output_data"]["object_pose"], base_pose
+                    ),
+                    "goal_pose": compute_relative_pose(
+                        demo["locomanipulation_sdg_output_data"]["base_goal_pose"], base_pose
+                    ),
+                    "end_fixture_pose": compute_relative_pose(
+                        demo["locomanipulation_sdg_output_data"]["end_fixture_pose"], base_pose
+                    ),
                 }
-            )
 
-            total_episodes += 1
-            total_frames += episode_duration
+                images = demo["obs"]["robot_pov_cam"]
+                if image_shape is None:
+                    image_shape = images.shape[1:]
+                if images.shape != (len(base_pose), *image_shape):
+                    raise ValueError(
+                        f"Camera shape for {demo_name} in {dataset_path}: {images.shape}, "
+                        f"expected {(len(base_pose), *image_shape)}"
+                    )
+
+                action = {
+                    "left_hand_pose": compute_relative_pose(demo["actions"][:, 0:7], base_pose),
+                    "right_hand_pose": compute_relative_pose(demo["actions"][:, 7:14], base_pose),
+                    "left_hand_joint_positions": demo["actions"][:, 14:21],
+                    "right_hand_joint_positions": demo["actions"][:, 21:28],
+                    "base_velocity": demo["actions"][:, 28:31],
+                    "base_height": demo["actions"][:, 31:32],
+                }
+
+                episode_duration = len(base_pose)
+
+                timestamps = np.arange(episode_duration, dtype=np.float64) / fps
+                state_concat = np.concatenate([v for v in state.values()], axis=-1)
+                action_concat = np.concatenate([v for v in action.values()], axis=-1)
+
+                parquet_data = {
+                    "observation.state": state_concat.tolist(),
+                    "action": action_concat.tolist(),
+                    "timestamp": timestamps.tolist(),
+                    "annotation.human.action.task_description": [0] * episode_duration,
+                    "task_index": [0] * episode_duration,
+                    "annotation.human.validity": [1] * episode_duration,
+                    "episode_index": [total_episodes] * episode_duration,
+                    "index": list(range(total_frames, total_frames + episode_duration)),
+                }
+
+                df = pd.DataFrame(parquet_data)
+                parquet_path = Path(output_path) / "data" / "chunk-000" / f"episode_{total_episodes:06d}.parquet"
+                df.to_parquet(parquet_path, index=False)
+
+                video_path = (
+                    Path(output_path)
+                    / "videos"
+                    / "chunk-000"
+                    / "observation.images.ego_view"
+                    / f"episode_{total_episodes:06d}.mp4"
+                )
+                extract_video_from_images(images[:], str(video_path), fps)
+
+                episodes_data.append(
+                    {
+                        "episode_index": total_episodes,
+                        "tasks": [task_description, "valid"],  # Task description and validity
+                        "length": episode_duration,
+                    }
+                )
+
+                total_episodes += 1
+                total_frames += episode_duration
+
+    if not total_episodes:
+        raise ValueError("No eligible SDG episodes found for conversion.")
 
     state_dim = sum(v.shape[1] for v in state.values())
     action_dim = sum(v.shape[1] for v in action.values())
@@ -356,7 +376,12 @@ if __name__ == "__main__":
         json.dump(modality_json, f, indent=2)
 
     info_json = create_info_json(
-        total_episodes=total_episodes, total_frames=total_frames, state_dim=state_dim, action_dim=action_dim
+        total_episodes=total_episodes,
+        total_frames=total_frames,
+        state_dim=state_dim,
+        action_dim=action_dim,
+        fps=fps,
+        image_shape=image_shape,
     )
 
     with open(os.path.join(output_path, "meta", "info.json"), "w") as f:
@@ -370,3 +395,15 @@ if __name__ == "__main__":
     with open(os.path.join(output_path, "meta", "tasks.jsonl"), "w") as f:
         for task in tasks_data:
             f.write(json.dumps(task) + "\n")
+    print(f"Wrote LeRobot dataset to {output_path}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("input_dir", type=str)
+    parser.add_argument("output_path", type=str)
+
+    args = parser.parse_args()
+
+    convert_dataset(args.input_dir, args.output_path)

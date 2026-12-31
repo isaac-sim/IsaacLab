@@ -10,7 +10,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets import G1_MINIMAL_CFG
+from isaaclab_assets import G1_LEGACY_MINIMAL_CFG
 
 from ... import mdp
 from ...velocity_env_cfg import (
@@ -143,7 +143,9 @@ class G1FlatEnvCfg(LocomotionVelocityRoughEnvCfg):
         super().__post_init__()
 
         # scene
-        self.scene.robot = replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        self.scene.robot = replace(G1_LEGACY_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(torso_link|.*_ankle_roll_link)"
         # commands
         self.commands.base_velocity.vel_yaw_success_threshold = 0.8
         self.commands.base_velocity.marker_pos_offset = (0.0, 0.0, 0.75)
