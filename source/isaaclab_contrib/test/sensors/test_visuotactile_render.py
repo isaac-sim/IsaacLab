@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for GelSight utility functions - primarily focused on GelsightRender."""
+"""GelSight image rendering and tactile contact geometry."""
 
 import os
 import tempfile
@@ -13,8 +13,11 @@ import pytest
 import torch
 from PIL import Image
 
+from pxr import Usd, UsdGeom
+
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render import GelsightRender
-from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSightRenderCfg
+from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor import sample_tactile_grid
+from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSightRenderCfg, VisuoTactileSensorCfg
 
 
 def test_gelsight_render_custom_path_missing_file():
@@ -114,3 +117,29 @@ def test_gelsight_render_compute(gelsight_render_setup):
     # The bump changes the rendered image relative to a flat gel
     bump = (0, slice(height // 4, height // 2), slice(width // 4, width // 2))
     assert not torch.equal(output[bump], flat_output[bump])
+
+
+@pytest.mark.unit
+def test_tactile_grid_follows_the_contact_face():
+    """A tilted quad pad authored in millimeters yields an ordered grid in the body frame."""
+    stage = Usd.Stage.CreateInMemory()
+    body = UsdGeom.Xform.Define(stage, "/Body")
+    body.AddTranslateOp().Set((1, 2, 3))
+    pad = UsdGeom.Mesh.Define(stage, "/Body/Pad")
+    pad.AddTranslateOp().Set((0.01, 0, 0.02))
+    pad.AddRotateXOp().Set(30)
+    pad.AddScaleOp().Set((0.001, 0.001, 0.001))
+    # The wider face at z = 2 mm is the contact side.
+    pad.CreatePointsAttr(
+        [(-3, -4, 0), (3, -4, 0), (3, 4, 0), (-3, 4, 0), (-4, -5, 2), (4, -5, 2), (4, 5, 2), (-4, 5, 2)]
+    )
+    pad.CreateFaceVertexCountsAttr([4] * 6)
+    pad.CreateFaceVertexIndicesAttr([0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7])
+
+    cfg = VisuoTactileSensorCfg(tactile_array_size=(2, 3), tactile_margin=0.001)
+    points, frame = sample_tactile_grid(body.GetPrim(), cfg)
+    grid = np.array([(x, y, 2) for x in (-1, 1) for y in (-2, 0, 2)]) * 0.001
+    c = np.cos(np.pi / 6)
+    rotation = np.array([[1, 0, 0], [0, c, -0.5], [0, 0.5, c]])
+    np.testing.assert_allclose(points, grid @ rotation.T + [0.01, 0, 0.02], atol=1e-7)
+    np.testing.assert_allclose(frame, rotation @ np.diag([-1, 1, -1]), atol=1e-6)
