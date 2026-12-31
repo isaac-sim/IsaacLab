@@ -329,14 +329,13 @@ def test_rtx_rendering_needs_the_viewer_camera_declared_at_launch():
 
 def test_the_shared_renderer_hides_environments_only_while_the_rtx_view_is_shown():
     calls = []
-    renderer = SimpleNamespace(
-        _env_paths=["a", "b", "c"], set_environment_visibility=lambda v: calls.append(v.tolist())
-    )
+    renderer = SimpleNamespace(set_environment_visibility=lambda v: calls.append(v.tolist()))
     rtx = _rtx_view()
     rtx.invalidate = lambda: None
     viz = _switchable([_view(PerspectiveCameraCfg()), rtx])
     viz._apply_rtx_visible_envs = NewtonGLVisualizer._apply_rtx_visible_envs.__get__(viz)
     viz._sim.get_or_create_backend = lambda cfg: renderer
+    viz._num_envs = 3
     viz._env_ids = [0]
 
     viz._apply_rtx_visible_envs()  # OpenGL is shown, so the renderer the sensors share is left alone

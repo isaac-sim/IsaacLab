@@ -26,7 +26,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 def cleanup_simulation_context():
     """Release the simulation context after each test."""
     yield
-    SimulationContext.clear_instance()
+    for sim in SimulationContext.open_simulations():
+        sim.close()
 
 
 def _make_xform(stage, path="/World/Art"):
@@ -285,7 +286,7 @@ def test_apply_articulation_root_properties_fix_root_link_without_active_simulat
     UsdPhysics.RigidBodyAPI.Apply(root)
     UsdPhysics.ArticulationRootAPI.Apply(root)
     # simulate "no active simulation" so the backend cannot be resolved
-    monkeypatch.setattr(_SimCtx, "instance", classmethod(lambda cls: None))
+    monkeypatch.setattr(_SimCtx, "from_stage", classmethod(lambda cls, stage=None: None))
     with pytest.raises(RuntimeError):
         apply_articulation_root_properties("/World/Robot3", [], stage, fix_root_link=True)
 

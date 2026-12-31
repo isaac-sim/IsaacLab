@@ -171,6 +171,11 @@ EXAMPLES = (
         "Randomize visual materials on cloned assets.",
     ),
     ProgramSpec(
+        "mpm-bucket-drum-rover",
+        "examples/mpm/bucket_drum_rover_excavation.py",
+        "Dig, carry and dump soil with a bucket drum rover on streaming MPM terrain.",
+    ),
+    ProgramSpec(
         "mpm-granular",
         "examples/mpm/newton_mpm_granular.py",
         "Drop granular MPM material on obstacles.",

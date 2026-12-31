@@ -73,38 +73,24 @@ def _run_in_background(jobs, harness, max_slots):
     return thread, outcome
 
 
-def test_one_slot_runs_jobs_in_order_on_the_calling_thread():
+def test_serial_renderers_run_in_order_on_the_calling_thread():
     seen = []
 
     def run(job, context):
-        seen.append((job.path, threading.current_thread() is threading.main_thread()))
+        assert threading.current_thread() is threading.main_thread()
+        seen.append((job.path, context.renderer_cold))
+        context.mark_started()
         return job.path.upper()
 
-    results = run_test_files([TestFileJob("a"), TestFileJob("b", slots=4)], run, max_slots=1)
+    jobs = [TestFileJob("a", renders=True), TestFileJob("b", renders=True, slots=4)]
+    assert run_test_files(jobs, run, max_slots=1) == {"a": "A", "b": "B"}
+    assert seen == [("a", True), ("b", False)]
 
-    assert seen == [("a", True), ("b", True)]
-    assert results == {"a": "A", "b": "B"}
 
-
-def test_jobs_fill_the_slots_and_the_next_starts_when_one_finishes():
+@pytest.mark.parametrize("slots", [3, 4])
+def test_a_wide_job_holds_its_slots_and_is_not_overtaken(slots):
     harness = _Harness()
-    jobs = [TestFileJob(name) for name in "abcd"]
-    thread, outcome = _run_in_background(jobs, harness, max_slots=3)
-
-    harness.wait_running("a", "b", "c")
-    harness.finish("b")
-    harness.wait_running("a", "c", "d")
-    for name in "acd":
-        harness.finish(name)
-    thread.join(_TIMEOUT)
-
-    assert harness.peak_slots == 3
-    assert outcome["results"] == {name: f"result:{name}" for name in "abcd"}
-
-
-def test_a_wide_job_holds_its_slots_and_is_not_overtaken():
-    harness = _Harness()
-    jobs = [TestFileJob("narrow"), TestFileJob("wide", slots=3), TestFileJob("after")]
+    jobs = [TestFileJob("narrow"), TestFileJob("wide", slots=slots), TestFileJob("after")]
     thread, outcome = _run_in_background(jobs, harness, max_slots=3)
 
     # "wide" needs all three slots; "after" fits beside "narrow" but must not jump the queue.
@@ -119,45 +105,32 @@ def test_a_wide_job_holds_its_slots_and_is_not_overtaken():
     thread.join(_TIMEOUT)
 
     assert harness.started == ["narrow", "wide", "after"]
-    assert harness.peak_slots == 3
-
-
-def test_a_job_wider_than_the_budget_gets_every_slot():
-    harness = _Harness()
-    thread, outcome = _run_in_background([TestFileJob("huge", slots=8), TestFileJob("next")], harness, max_slots=2)
-
-    harness.wait_running("huge")
-    harness.finish("huge")
-    harness.wait_running("next")
-    harness.finish("next")
-    thread.join(_TIMEOUT)
-
     assert "error" not in outcome
 
 
-def test_rendering_jobs_never_overlap_and_others_overtake_them():
+@pytest.mark.parametrize("slots, renders", [(1, True), (2, False)])
+def test_spare_slots_stay_busy_while_a_job_waits_for_its_resources(slots, renders):
     harness = _Harness()
     jobs = [
-        TestFileJob("render-1", renders=True),
-        TestFileJob("render-2", renders=True),
+        TestFileJob("first", slots=slots, renders=renders),
+        TestFileJob("second", slots=slots, renders=renders),
         TestFileJob("plain"),
         TestFileJob("sentinel"),
     ]
-    thread, outcome = _run_in_background(jobs, harness, max_slots=2)
+    thread, outcome = _run_in_background(jobs, harness, max_slots=slots + 1)
 
-    harness.wait_running("render-1", "plain")
-    assert harness.contexts["render-1"].renderer_cold
+    harness.wait_running("first", "plain")
+    assert harness.contexts["first"].renderer_cold == renders
     assert not harness.contexts["plain"].renderer_cold
 
-    # Starting up is not enough: the slot "plain" frees goes past the second renderer to the job behind it.
-    harness.contexts["render-1"].mark_started()
+    harness.contexts["first"].mark_started()
     harness.finish("plain")
-    harness.wait_running("render-1", "sentinel")
-    harness.finish("render-1")
-    harness.wait_running("render-2", "sentinel")
-    assert not harness.contexts["render-2"].renderer_cold
+    harness.wait_running("first", "sentinel")
+    harness.finish("first")
+    harness.wait_running("second", "sentinel")
+    assert not harness.contexts["second"].renderer_cold
 
-    harness.finish("render-2")
+    harness.finish("second")
     harness.finish("sentinel")
     thread.join(_TIMEOUT)
     assert "error" not in outcome
@@ -178,39 +151,28 @@ def test_a_renderer_that_ends_without_starting_releases_the_next_which_is_still_
     assert "error" not in outcome
 
 
-def test_only_the_first_renderer_is_cold_when_run_serially():
-    contexts = {}
-
-    def run(job, context):
-        contexts[job.path] = context
-        context.mark_started()
-
-    run_test_files([TestFileJob("render-1", renders=True), TestFileJob("render-2", renders=True)], run, max_slots=1)
-
-    assert contexts["render-1"].renderer_cold
-    assert not contexts["render-2"].renderer_cold
-
-
 def test_jobs_are_pulled_only_when_they_can_start():
     harness = _Harness()
-    pulled = []
+    third_claimed = threading.Event()
 
     def claim():
-        for name in "abc":
-            pulled.append(name)
-            yield TestFileJob(name)
+        yield TestFileJob("a")
+        yield TestFileJob("b")
+        third_claimed.set()
+        yield TestFileJob("c")
 
     thread, outcome = _run_in_background(claim(), harness, max_slots=2)
 
     harness.wait_running("a", "b")
-    assert pulled == ["a", "b"]
+    assert not third_claimed.wait(0.2)
     harness.finish("a")
     harness.wait_running("b", "c")
     harness.finish("b")
     harness.finish("c")
     thread.join(_TIMEOUT)
 
-    assert pulled == ["a", "b", "c"]
+    assert harness.peak_slots == 2
+    assert outcome["results"] == {name: f"result:{name}" for name in "abc"}
 
 
 def test_an_error_in_one_job_is_raised_after_the_others_finish():

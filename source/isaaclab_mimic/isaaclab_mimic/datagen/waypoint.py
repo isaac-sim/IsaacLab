@@ -74,22 +74,17 @@ class WaypointSequence:
         """
         assert isinstance(action_noise, (float, torch.Tensor))
 
-        # handle scalar to tensor conversion
-        num_timesteps = poses.shape[0]
+        # Own each batch once. Waypoints are views into those batches, independent of the source demo.
         if isinstance(action_noise, float):
-            action_noise = action_noise * torch.ones((num_timesteps, 1), dtype=torch.float32)
-        action_noise = action_noise.reshape(-1, 1)
-
-        # make WaypointSequence instance
-        sequence = [
-            Waypoint(
-                pose=poses[t],
-                gripper_action=gripper_actions[t],
-                noise=action_noise[t, 0],
-            )
-            for t in range(num_timesteps)
+            noise = torch.full((len(poses),), action_noise, dtype=torch.float32)
+        else:
+            noise = action_noise.flatten().clone()
+        result = cls()
+        result.sequence = [
+            Waypoint(pose, action, level)
+            for pose, action, level in zip(poses.clone(), gripper_actions.clone(), noise, strict=True)
         ]
-        return cls(sequence=sequence)
+        return result
 
     def get_poses(self):
         poses = []
@@ -154,6 +149,10 @@ class WaypointTrajectory:
     def __len__(self):
         # sum up length of all waypoint sequences
         return sum(len(s) for s in self.waypoint_sequences)
+
+    def __iter__(self):
+        for sequence in self.waypoint_sequences:
+            yield from sequence.sequence
 
     def __getitem__(self, ind):
         """
@@ -349,7 +348,7 @@ class WaypointTrajectory:
         Returns:
             sequence (WaypointSequence instance)
         """
-        return WaypointSequence(sequence=[waypoint for seq in self.waypoint_sequences for waypoint in seq.sequence])
+        return WaypointSequence(sequence=list(self))
 
 
 class MultiWaypoint:

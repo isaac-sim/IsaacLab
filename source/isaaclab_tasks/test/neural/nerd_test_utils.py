@@ -91,7 +91,8 @@ def simulation(cfg: Any, *, info: bool = False) -> Iterator[None]:
         with launch_simulation(cfg, {"device": cfg.sim.device, "headless": True, "info": info}):
             yield
     finally:
-        SimulationContext.clear_instance()
+        for sim in SimulationContext.open_simulations():
+            sim.close()
 
 
 @contextlib.contextmanager
@@ -122,7 +123,8 @@ def record_dataset(task: str, dataset: Path, num_envs: int, num_frames: int, dev
     try:
         runpy.run_path(str(Path(ISAACLAB_ROOT) / "scripts/neural/record.py"))["main"](argv)
     finally:
-        SimulationContext.clear_instance()
+        for sim in SimulationContext.open_simulations():
+            sim.close()
 
 
 def record_and_train(task: str, folder: Path, *, num_envs: int, num_frames: int, max_steps: int) -> Path:

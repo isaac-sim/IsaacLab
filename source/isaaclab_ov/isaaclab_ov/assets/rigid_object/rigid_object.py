@@ -553,8 +553,8 @@ class RigidObject(BaseRigidObject):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[root_velocity, env_ids, 1],
-            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w, sim_env_ids],
+            inputs=[root_velocity, env_ids],
+            outputs=[self.data._root_com_vel_w.data, sim_env_ids],
             device=self._device,
         )
         # Invalidate dependent timestamps.
@@ -603,8 +603,8 @@ class RigidObject(BaseRigidObject):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
-            inputs=[root_velocity, env_mask_wp, 1],
-            outputs=[self.data._root_com_vel_w.data, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_mask_wp],
+            outputs=[self.data._root_com_vel_w.data],
             device=self._device,
         )
         if not skip_forward:
@@ -658,19 +658,8 @@ class RigidObject(BaseRigidObject):
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[
-                root_velocity,
-                self.data.body_com_pose_b,
-                self.data.root_link_pose_w,
-                env_ids,
-                1,  # num_bodies is always 1 for RigidObject
-            ],
-            outputs=[
-                self.data.root_link_vel_w,
-                self.data._root_com_vel_w.data,
-                self.data.body_com_acc_w,
-                sim_env_ids,
-            ],
+            inputs=[root_velocity, self.data.body_com_pose_b, self.data.root_link_pose_w, env_ids],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, sim_env_ids],
             device=self._device,
         )
         if not skip_forward:
@@ -718,8 +707,8 @@ class RigidObject(BaseRigidObject):
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,
-            inputs=[root_velocity, self.data.body_com_pose_b, self.data.root_link_pose_w, env_mask_wp, 1],
-            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, self.data.body_com_acc_w],
+            inputs=[root_velocity, self.data.body_com_pose_b, self.data.root_link_pose_w, env_mask_wp],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data],
             device=self._device,
         )
         if not skip_forward:

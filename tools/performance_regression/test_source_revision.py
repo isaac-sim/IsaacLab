@@ -111,6 +111,9 @@ class SourceRevisionTests(unittest.TestCase):
     def _environment(self, roots=None):
         environment = dict(os.environ)
         environment.pop("PYTHONPYCACHEPREFIX", None)
+        cache = self.directory / "dependency-cache"
+        cache.mkdir(exist_ok=True)
+        environment["PERF_DEPENDENCY_CACHE"] = str(cache)
         environment["PYTHONPATH"] = os.pathsep.join(
             str(root / "source" / package)
             for root in (roots or [self.checkout])
@@ -261,6 +264,7 @@ class SourceRevisionTests(unittest.TestCase):
             manifest, _ = self._prepare("manifest", "--commit", commit_b)
             output, proof = self._run(manifest, "fresh-bytecode", roots=[self.checkout, self.cached])
             self._assert_verified(output, proof, "B", commit_b)
+            self.assertFalse(list((self.directory / "dependency-cache").rglob("fixture_task*.pyc")))
             task.chmod(0o755)
             checked = self._invoke("check", "--manifest", manifest, "--output-dir", output)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)

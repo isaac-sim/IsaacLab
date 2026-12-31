@@ -57,7 +57,8 @@ documented inline in the file:
 A few constraints are worth calling out:
 
 * ``CLUSTER_ISAAC_SIM_CACHE_DIR`` must end in ``docker-isaac-sim``. It is copied to the compute node
-  and mounted into the singularity container, which speeds up simulation startup.
+  and its ``home`` directory becomes the home of the singularity container, so the rendering and Warp
+  caches persist between jobs.
 * ``CLUSTER_ISAACLAB_DIR`` must end in ``isaaclab``. On submission, the latest local changes are
   copied to ``${CLUSTER_ISAACLAB_DIR}_${datetime}``, so several jobs can run different code versions
   at once. Logs are written back to the permanent ``CLUSTER_ISAACLAB_DIR``.
@@ -71,7 +72,7 @@ Exporting the Apptainer image
 -----------------------------
 
 Export and upload the image before your first job, then repeat this step whenever
-the Docker image changes, such as after an Isaac Sim or dependency update.
+the Docker image changes, such as after a dependency update.
 
 To export to a singularity image, execute the following command:
 

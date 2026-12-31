@@ -91,7 +91,7 @@ Choose a selector
      - Selects a renderer configuration for tasks that produce camera data.
    * - ``visualizer=NAME[,NAME,...]``
      - ``visualizer=newton``
-     - Selects interactive viewers; ``visualizer=none`` disables them.
+     - Selects interactive viewers. Omit for headless execution.
    * - ``presets=NAME[,NAME,...]``
      - ``presets=rgb``
      - Applies task-specific choices such as observation modes, camera layouts,

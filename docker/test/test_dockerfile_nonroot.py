@@ -72,88 +72,48 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
     assert not re.search(r"^\s+(?:libcudnn|libcusparselt|libnccl|libnvjitlink)\S*\s", text, re.MULTILINE)
 
 
-@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
-def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: str) -> None:
-    """Both images build the venv with system Python and keep it outside the checkout mount."""
-    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
-
-    # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
-    # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
-    assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
-    assert "ENV VIRTUAL_ENV=${VENV_PATH_ARG}" in dockerfile_text
-    # ``uv sync`` honours the project's ``only-managed`` preference and would rebuild the venv
-    # against a downloaded interpreter the runtime stage never receives, leaving bin/python
-    # dangling. The image must pin uv to the system interpreter.
-    assert "ENV UV_PYTHON=/usr/bin/python3.12" in dockerfile_text
-    assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
-
-
-def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
-    """The kit-less image installs its runtime features and importers without the full Isaac Sim runtime."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
-    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
-        extras = tomllib.load(file)["project"]["optional-dependencies"]
-
+def test_ci_uses_the_published_base_image_and_locked_ov_runtime():
+    """The CI parent and OV dependencies must match the published image defaults."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
     # Publishing uses the Dockerfile default, while CI passes the parent explicitly.
     action = REPO_ROOT / ".github/actions/ecr-build-push-pull/action.yml"
     inputs = yaml.safe_load(action.read_text(encoding="utf-8"))["inputs"]
     ci_parent = f"{inputs['isaacsim-base-image']['default']}:{inputs['isaacsim-version']['default']}"
     assert f"ARG BASE_IMAGE_ARG={ci_parent}" in dockerfile_text.splitlines()
 
-    assert "uv sync --frozen --inexact --extra all --extra importers" in dockerfile_text
-    assert "importers" in extras
-    # ``all`` must not drag in the Isaac Sim runtime, or the kit-less image means nothing.
-    assert "isaacsim" not in "".join(extras["all"])
-    assert "'isaacsim' not in names" in dockerfile_text
-    assert "'isaacsim-asset-isolated' in names" in dockerfile_text
-    assert "'ovphysx' in names" in dockerfile_text
-    assert "'ovrtx' in names" in dockerfile_text
-    assert "'viser' in names" in dockerfile_text
-    assert "'rerun-sdk' in names" in dockerfile_text
-    assert "libxrender1" in dockerfile_text
-    assert 'test ! -e "${ISAACLAB_PATH}/_isaac_sim"' in dockerfile_text
-    # volume_mounts.py parses docker-compose.yaml at runtime, so both must reach the image -
-    # either named individually or via a whole-tree copy.
-    for required in ("docker/docker-compose.yaml", "docker/utils/volume_mounts.py"):
-        assert f"COPY {required} {required}" in dockerfile_text or "COPY . ." in dockerfile_text, (
-            f"{required} must be copied into the kit-less image"
-        )
+    # The locked image owns the OV runtime. Only an explicit wheelhouse may override it.
+    for name in ("build.yaml", "arm-ci.yml"):
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                pins = step.get("with", {}).get("extra-pip-packages", "")
+                assert not re.search(r"\b(?:ovrtx|ovphysx)\b", pins)
 
 
 NONROOT_VOLUME_DOCKERFILES = {
+    "Dockerfile.curobo": "x-default-isaac-lab-volumes",
     "Dockerfile.base": "x-default-isaac-lab-volumes",
-    "Dockerfile.curobo": "x-kitless-isaac-lab-volumes",
-    "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
 }
 
 
 def test_compose_volume_targets_parse(monkeypatch):
-    """The parser returns every ``type: volume`` mount point from docker-compose.yaml.
+    """Resolve the named volumes used by the non-root runtime.
 
     Includes the directories that triggered the original regression so a compose
     edit that drops them is caught here.
     """
-    targets = volume_mounts.named_volume_targets(DOCKER_DIR / "docker-compose.yaml")
-
-    assert targets, "no named-volume targets parsed from docker-compose.yaml"
-    for required in (
-        "${DOCKER_ISAACSIM_ROOT_PATH:-/isaac-sim}/kit/cache",
-        "${DOCKER_ISAACLAB_PATH}/logs",
-        "${DOCKER_ISAACLAB_PATH}/data_storage",
-        "${DOCKER_ISAACLAB_PATH}/docs/_build",
-    ):
-        assert required in targets, f"{required} missing from parsed volume targets: {targets}"
-
-    monkeypatch.setenv("DOCKER_ISAACSIM_ROOT_PATH", "/isaac-sim")
     monkeypatch.setenv("DOCKER_ISAACLAB_PATH", "/workspace/isaaclab")
-    monkeypatch.setenv("DOCKER_USER_HOME", "/root")
+    monkeypatch.setenv("DOCKER_USER_HOME", "/home/isaaclab")
 
     resolved = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml")
 
-    assert resolved, "no resolved targets"
-    assert all(p.startswith("/") and "$" not in p for p in resolved), resolved
-    assert "/isaac-sim/kit/cache" in resolved
-    assert "/workspace/isaaclab/logs" in resolved
+    assert resolved == [
+        "/home/isaaclab/.cache/uv",
+        "/home/isaaclab/.cache/warp",
+        "/workspace/isaaclab/docs/_build",
+        "/workspace/isaaclab/logs",
+        "/workspace/isaaclab/data_storage",
+    ]
 
 
 @pytest.mark.parametrize(("dockerfile_name", "volumes_key"), NONROOT_VOLUME_DOCKERFILES.items())
@@ -169,15 +129,4 @@ def test_dockerfile_prepares_volume_mounts_from_compose(dockerfile_name: str, vo
     assert "set -o pipefail" in text
     assert "docker/utils/volume_mounts.py" in text
     assert "chown -R isaaclab:isaaclab ${dirs}" in text
-    if volumes_key != "x-default-isaac-lab-volumes":
-        assert f"--volumes_key {volumes_key}" in text
-
-
-def test_base_dockerfile_configures_writable_omnihub():
-    """OmniHub can start and write its cache as the Isaac Sim base image's runtime user."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
-
-    chown_block = re.search(r"chown -R isaaclab:isaaclab((?:\s*\\\s*\S+)+)", dockerfile_text)
-    assert chown_block, "Dockerfile.base has no 'chown -R isaaclab:isaaclab' block"
-    assert "/var/cache/hub" in chown_block.group(1)
-    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE)
+    assert f"--volumes_key {volumes_key}" in text

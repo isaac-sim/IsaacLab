@@ -45,7 +45,9 @@ import gymnasium as gym
 import torch
 
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
+from isaaclab.managers.manager_term_cfg import ActionTermCfg, ManagerTermBaseCfg
 from isaaclab.managers.scene_entity_cfg import SceneEntityCfg as _StableSceneEntityCfg
+from isaaclab.utils.configclass import config_items, walk_config
 
 logger = logging.getLogger(__name__)
 
@@ -674,57 +676,20 @@ class WarpFrontend:
         return True
 
     @staticmethod
-    def _walk_terms(node: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
-        """Yield ``(path, term)`` for every MDP term cfg in the cfg tree.
+    def _walk_terms(cfg: Any) -> Iterator[tuple[tuple[str, ...], Any]]:
+        """Visit each manager term path, stopping before its callable and parameters."""
+        terms = (ManagerTermBaseCfg, ActionTermCfg)
 
-        A "term" is a :class:`ManagerTermBaseCfg` (observation/reward/
-        termination/event/curriculum) *or* an :class:`ActionTermCfg` — the
-        latter is a separate base that is **not** a ``ManagerTermBaseCfg``
-        subclass, yet carries a swappable ``class_type``, so it must be matched
-        explicitly.
+        def children(node):
+            if isinstance(node, terms):
+                return ()
+            if isinstance(node, Mapping):
+                return node.items()
+            if hasattr(node, "__dataclass_fields__"):
+                return ((k, v) for k, v in config_items(node) if not k.startswith("_"))
+            return ()
 
-        Behavior at each node:
-
-        * Match (a term cfg instance): yield ``(path, node)`` and stop — do not
-          descend into ``term.params`` / ``term.func`` / ``term.class_type``.
-        * Configclass: don't yield; recurse into every non-underscore *instance*
-          attribute (``vars(node)``), extending the path. ``observations``,
-          ``rewards``, ``events``, ``actions``, sub-groups like
-          ``observations.policy``, and anything nested deeper are reached
-          transparently.
-        * Mapping (a group expressed as a ``{name: term}`` dict rather than a
-          configclass): don't yield; recurse into each value. The warp managers
-          accept both dict and configclass groups, so the walker must reach the
-          terms either way or they would never be swapped.
-        * Anything else (plain Python data, callables, non-configclass objects):
-          stop. No yield, no recursion.
-
-        Iterating the instance ``__dict__`` mirrors how the warp managers
-        consume group cfgs (they iterate ``cfg.__dict__.items()``), so the
-        walker sees exactly the terms the managers will see — including terms
-        assigned in ``__post_init__`` — while never descending into methods or
-        nested class objects, which live on the class rather than the instance.
-
-        Driven entirely by type — no attribute names are hardcoded — so future
-        cfg layouts (extra observation groups, new nesting, etc.) are picked up
-        automatically as long as their terms subclass one of the term base cfgs.
-        """
-        from isaaclab.managers.manager_term_cfg import ActionTermCfg, ManagerTermBaseCfg
-
-        if isinstance(node, (ManagerTermBaseCfg, ActionTermCfg)):
-            yield path, node  # a term: yield and stop; never descend into params/func
-            return
-        if isinstance(node, Mapping):
-            # A manager group can be a dict of {name: term} instead of a
-            # configclass; the warp managers accept both, so descend into dict
-            # values too or those terms would never be promoted/swapped.
-            for key, value in node.items():
-                if value is not None:
-                    yield from WarpFrontend._walk_terms(value, path + (str(key),))
-            return
-        if not hasattr(node, "__dataclass_fields__"):
-            return  # plain data / callables: not a cfg subtree
-        for name, value in vars(node).items():  # instance attrs — the same view the managers iterate
-            if name.startswith("_") or value is None:
-                continue
-            yield from WarpFrontend._walk_terms(value, path + (name,))
+        nodes = walk_config(cfg, (), children=children, every_path=True, child_path=lambda p, _, k: (*p, str(k)))
+        for path, node in nodes:
+            if isinstance(node, terms):
+                yield path, node
