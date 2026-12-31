@@ -59,7 +59,7 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
     from pxr import UsdGeom
 
-    from isaaclab.utils.mesh import create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
 
     points = torch.zeros((num_envs, num_points, 3), dtype=torch.float32, device=device)
     xform_cache = UsdGeom.XformCache()
@@ -68,15 +68,14 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
     plan = sim_utils.SimulationContext.from_stage(stage).get_clone_plan()
     source_paths = cloner.path.get_asset_prototype_paths(plan)
+    object_types = set(PRIMITIVE_MESH_TYPES) - {"Plane"}
     for index in cloner.path.get_asset_prototypes(plan, prim_path):
         env_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, index)
         if not len(env_ids):
             continue
         obj_path = source_paths[index]
         # Gather prims
-        prims = sim_utils.get_all_matching_child_prims(
-            obj_path, predicate=lambda p: p.GetTypeName() in ("Mesh", "Cube", "Sphere", "Cylinder", "Capsule", "Cone")
-        )
+        prims = sim_utils.get_all_matching_child_prims(obj_path, predicate=lambda p: p.GetTypeName() in object_types)
         if not prims:
             raise KeyError(f"No valid prims under {obj_path}")
 
@@ -86,11 +85,7 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
         # Cache the geometry we sample, including its topology and transform into the object frame.
         meshes, transforms, prim_hashes = [], [], []
         for prim in prims:
-            mesh = (
-                create_trimesh_from_geom_mesh(prim)
-                if prim.GetTypeName() == "Mesh"
-                else create_trimesh_from_geom_shape(prim)
-            )
+            mesh = create_trimesh_from_geom_shape(prim)
             transform = np.asarray(xform_cache.GetLocalToWorldTransform(prim) * world_root.GetInverse()).T
             hasher = hashlib.sha256()
             for data in (mesh.vertices, mesh.faces, transform):
@@ -221,17 +216,12 @@ def collect_collision_meshes(root_prim, owner_frame_fn: Callable) -> dict[int, t
 
     from pxr import UsdPhysics
 
-    from isaaclab.utils.mesh import (
-        PRIMITIVE_MESH_TYPES,
-        create_trimesh_from_geom_mesh,
-        create_trimesh_from_geom_shape,
-    )
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
 
-    mesh_types = PRIMITIVE_MESH_TYPES + ["Mesh"]
     mesh_prims = sim_utils.get_all_matching_child_prims(
         root_prim.GetPath(),
         lambda prim: (
-            prim.GetTypeName() in mesh_types
+            prim.GetTypeName() in PRIMITIVE_MESH_TYPES
             and prim.HasAPI(UsdPhysics.CollisionAPI)
             and UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
         ),
@@ -243,11 +233,7 @@ def collect_collision_meshes(root_prim, owner_frame_fn: Callable) -> dict[int, t
         if owner_frame is None:
             continue
         owner, frame_prim = owner_frame
-        mesh = (
-            create_trimesh_from_geom_mesh(prim)
-            if prim.GetTypeName() == "Mesh"
-            else create_trimesh_from_geom_shape(prim)
-        )
+        mesh = create_trimesh_from_geom_shape(prim)
         mesh.apply_scale(sim_utils.resolve_prim_scale(prim))
         position, quat_xyzw = sim_utils.resolve_prim_pose(prim, frame_prim)
         transform = trimesh.transformations.quaternion_matrix([quat_xyzw[3], quat_xyzw[0], quat_xyzw[1], quat_xyzw[2]])

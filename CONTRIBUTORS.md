@@ -57,6 +57,7 @@ Guidelines for modifications:
 * Alex Omar
 * Alexander Millane
 * Alexander Temirov
+* Alexandru Negrescu
 * Alice Zhou
 * alltheseas
 * Amr Mousa
@@ -114,6 +115,7 @@ Guidelines for modifications:
 * Felix Wang
 * Felix Yu
 * Frank Lai
+* fshamsfakhr
 * Gary Lvov
 * Giulio Romualdi
 * Grzegorz Malczyk
@@ -140,6 +142,7 @@ Guidelines for modifications:
 * Jiakai Zhang
 * Jichuan Hu
 * jih0
+* Jiming Yang
 * Jinghuan Shang
 * Jingzhou Liu
 * Jinqi Wei
@@ -182,6 +185,7 @@ Guidelines for modifications:
 * Mihir Kulkarni
 * Mingxue Gu
 * Mingyu Lee
+* minijinx
 * Muhong Guo
 * Narendra Dahile
 * Neel Anand Jawale
@@ -227,6 +231,7 @@ Guidelines for modifications:
 * Ryley McCarroll
 * Sahara Yuta
 * saime428
+* Sammy Christen
 * Sanghyun Yun
 * Sergey Grizan
 * Shafeef Omar

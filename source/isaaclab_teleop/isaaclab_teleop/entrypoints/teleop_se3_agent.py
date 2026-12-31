@@ -303,11 +303,7 @@ def run_teleoperation(  # noqa: C901
 ) -> None:
     """Create the environment and teleop device, then run the teleoperation loop until the app is closed."""
 
-    from isaaclab.sim import SimulationContext
-
     from .. import poll_control_events
-
-    previous_simulations = SimulationContext.open_simulations()
 
     env = None
     teleop_interface = None
@@ -580,7 +576,6 @@ def run_teleoperation(  # noqa: C901
             presentation,
             shutdown_signals.previous_handlers,
             teleop_interface,
-            previous_simulations=previous_simulations,
         )
 
 

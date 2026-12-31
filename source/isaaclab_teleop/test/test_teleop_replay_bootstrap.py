@@ -175,21 +175,16 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
     [
         ("startup", 2),
         ("startup-second-signal", 2),
-        ("construction-new", 2),
-        ("construction-previous", 2),
+        ("construction", 2),
         ("after-first", 2),
         ("after-first", 1),
         ("native-replaced", 1),
     ],
 )
 def test_presented_replay_preserves_startup_ownership_and_batch_completion(monkeypatch, stop_at, requested):
-    """Failed construction preserves prior owners; a partial batch never reports completion."""
-    from isaaclab.sim import SimulationContext
+    """Failed construction closes the presentation and a partial batch never reports completion."""
 
     calls = []
-    previous, new = SimpleNamespace(), SimpleNamespace(close=lambda: simulations.remove(new))
-    simulations = [previous]
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     handlers = {}
     reports = []
     session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
@@ -221,9 +216,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             handlers.update({1: "native", 2: "native"})
         if stop_at.startswith("startup"):
             handlers[1](1, None)
-        if stop_at.startswith("construction"):
-            if stop_at == "construction-new":
-                simulations.append(new)
+        if stop_at == "construction":
             raise RuntimeError("environment construction failed")
         return SimpleNamespace(unwrapped=env)
 
@@ -269,11 +262,10 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         with pytest.raises(KeyboardInterrupt):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-    elif stop_at.startswith("construction"):
+    elif stop_at == "construction":
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-        assert simulations == [previous]
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)
@@ -298,12 +290,9 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
 
     from isaaclab.app import launch_simulation
     from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
 
     original = RuntimeError("replay failed")
     cleanup = RuntimeError("environment close failed")
-    previous, current = Mock(), Mock()
-    simulations = [previous]
     runtime = SimpleNamespace(stop=Mock())
     device = SimpleNamespace(session_cleanup_failed=False)
     env = SimpleNamespace(
@@ -315,10 +304,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     cfg = SimpleNamespace(
         isaac_teleop=SimpleNamespace(retargeting_execution=RetargetingExecutionConfig(mode="pipelined"))
     )
-
-    def make_env(*_args, **_kwargs):
-        simulations.append(current)
-        return SimpleNamespace(unwrapped=env)
 
     def create_device(selected, **kwargs):
         assert selected.retargeting_execution.mode == "pipelined"
@@ -333,7 +318,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             raise original
         return SimpleNamespace(outcome="success")
 
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     monkeypatch.setattr(replay, "_prepare_env_cfg", lambda *_args, **_kwargs: (cfg, None, ()))
     monkeypatch.setattr(replay, "hydra_overrides", [], raising=False)
     monkeypatch.setattr(
@@ -354,7 +338,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
         raising=False,
     )
     monkeypatch.setattr(replay, "launch_simulation", lambda _cfg, _args: launch_simulation(PhysicsCfg()))
-    monkeypatch.setattr(replay.gym, "make", make_env)
+    monkeypatch.setattr(replay.gym, "make", Mock(return_value=SimpleNamespace(unwrapped=env)))
     monkeypatch.setattr(replay, "_maybe_launch_cloudxr", lambda *_args: runtime)
     monkeypatch.setattr(replay, "create_isaac_teleop_device", create_device)
     monkeypatch.setattr(replay, "_run_single_replay", run)
@@ -363,9 +347,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     assert caught.value is (original if primary else cleanup)
     env.close.assert_called_once_with()
     assert runtime.stop.call_count == int(not drain_failed)
-    # The environment double leaves the context, which the launcher then releases.
-    current.close.assert_called_once_with()
-    previous.close.assert_not_called()
     if primary:
         assert any(
             ("drain failed" if drain_failed else "environment close failed") in note for note in original.__notes__

@@ -18,7 +18,7 @@ from pxr import Usd, UsdPhysics
 from ... import cloner
 from ... import sim as sim_utils
 from ...scene_data import SceneDataFormat
-from ...utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+from ...utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
 from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray, convert_to_warp_mesh
 from ...utils.warp import kernels as warp_kernels
@@ -361,22 +361,18 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
             return self.meshes[prim_key].id
 
         mesh_prims = sim_utils.get_all_matching_child_prims(
-            target_prim.GetPath(), lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES + ["Mesh"]
+            target_prim.GetPath(), lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES
         )
         if len(mesh_prims) == 0:
             raise RuntimeError(
-                f"No mesh prims found at path: {target_prim.GetPath()} with supported types:"
-                f" {PRIMITIVE_MESH_TYPES + ['Mesh']}"
+                f"No mesh prims found at path: {target_prim.GetPath()} with supported types: {PRIMITIVE_MESH_TYPES}"
             )
 
         trimesh_meshes = []
         for mesh_prim in mesh_prims:
             if mesh_prim is None or not mesh_prim.IsValid():
                 raise RuntimeError(f"Invalid mesh prim path: {target_prim}")
-            if mesh_prim.GetTypeName() == "Mesh":
-                mesh = create_trimesh_from_geom_mesh(mesh_prim)
-            else:
-                mesh = create_trimesh_from_geom_shape(mesh_prim)
+            mesh = create_trimesh_from_geom_shape(mesh_prim)
             mesh.apply_scale(sim_utils.resolve_prim_scale(mesh_prim))
             relative_pos, relative_quat = sim_utils.resolve_prim_pose(mesh_prim, reference_prim)
             relative_pos = np.asarray(relative_pos, dtype=np.float64)

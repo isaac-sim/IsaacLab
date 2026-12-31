@@ -109,47 +109,24 @@ def parse_args():
         help="If provided, only export this specific demo_id.",
     )
 
-    args = parser.parse_args()
-
-    return args
+    return parser.parse_args()
 
 
-def write_demo_to_mp4(
-    hdf5_file,
-    demo_id,
-    frames_path,
-    input_key,
-    output_dir,
-    video_height,
-    video_width,
-    framerate=DEFAULT_FRAMERATE,
-):
-    """Convert frames from an HDF5 file to an MP4 video.
+def _demo_id(name: str) -> int:
+    """Sort numerically and reject names the MP4 importer would map to another demo."""
+    demo_id = int(name.removeprefix("demo_"))
+    if name != f"demo_{demo_id}":
+        raise ValueError(f"Unexpected demonstration name: {name!r}")
+    return demo_id
 
-    Args:
-        hdf5_file (str): Path to the HDF5 file containing the frames.
-        demo_id (int): ID of the demonstration to convert.
-        frames_path (str): Path to the frames data in the HDF5 file.
-        input_key (str): Name of the input key to convert.
-        output_dir (str): Directory to save the output MP4 file.
-        video_height (int): Height of the output video in pixels.
-        video_width (int): Width of the output video in pixels.
-        framerate (int, optional): Frames per second for the output video. Defaults to 30.
-    """
-    with h5py.File(hdf5_file, "r") as f:
-        # Get frames based on input key type
-        if "shaded_segmentation" in input_key:
-            temp_key = input_key.replace("shaded_segmentation", "segmentation")
-            frames = f[f"data/demo_{demo_id}/obs/{temp_key}"]
-        else:
-            frames = f[frames_path + "/" + input_key]
 
-        # Setup video writer
-        output_path = os.path.join(output_dir, f"demo_{demo_id}_{input_key}.mp4")
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        is_depth = "depth" in input_key
-        video = cv2.VideoWriter(output_path, fourcc, framerate, (video_width, video_height), isColor=not is_depth)
-
+def write_demo_to_mp4(obs: h5py.Group, key: str, output_path: str, size: tuple[int, int], framerate: int):
+    """Encode one observation stream at the requested (width, height)."""
+    frames = obs[key.replace("shaded_segmentation", "segmentation")]
+    normals = obs[key.replace("shaded_segmentation", "normals")] if "shaded_segmentation" in key else None
+    is_depth = "depth" in key
+    video = cv2.VideoWriter(output_path, cv2.VideoWriter_fourcc(*"mp4v"), framerate, size, isColor=not is_depth)
+    try:
         for ix, frame in enumerate(frames):
             if is_depth:
                 depth = (frame[..., 0] - MIN_DEPTH) / (MAX_DEPTH - MIN_DEPTH)
@@ -157,66 +134,36 @@ def write_demo_to_mp4(
                 frame = np.where(depth < 0.01, 0.0, 1.0 - depth)
 
             frame = _convert_frame_to_uint8(frame)
-            if "shaded_segmentation" in input_key:
-                normals_key = input_key.replace("shaded_segmentation", "normals")
-                normals = f[f"data/demo_{demo_id}/obs/{normals_key}"][ix]
-                shade = 0.5 + (normals * LIGHT_SOURCE[None, None, :]).sum(axis=-1) * 0.5
+            if normals is not None:
+                shade = 0.5 + (normals[ix] * LIGHT_SOURCE).sum(axis=-1) * 0.5
                 frame = np.clip(shade[..., None] * frame[..., :3], 0, 255).astype(np.uint8)
 
             if not is_depth:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-
-            # Resize to video resolution
-            frame = cv2.resize(frame, (video_width, video_height), interpolation=cv2.INTER_CUBIC)
-            video.write(frame)
-
+            video.write(cv2.resize(frame, size, interpolation=cv2.INTER_CUBIC))
+    finally:
         video.release()
 
 
-def get_num_demos(hdf5_file):
-    """Get the number of demonstrations in the HDF5 file.
-
-    Args:
-        hdf5_file (str): Path to the HDF5 file.
-
-    Returns:
-        int: Number of demonstrations found in the file.
-    """
-    with h5py.File(hdf5_file, "r") as f:
-        return len(f["data"].keys())
-
-
 def main():
-    """Main function to convert all demonstrations to MP4 videos."""
+    """Export observations from all recorded demonstrations or one selected by ID."""
     args = parse_args()
-
-    # Create output directory if it doesn't exist
     os.makedirs(args.output_dir, exist_ok=True)
+    size = (args.video_width, args.video_height)
+    with h5py.File(args.input_file, "r") as f:
+        demos = f["data"]
+        print(f"Found {len(demos)} demonstrations in {args.input_file}")
+        if args.demo_id is None:
+            names = sorted(demos, key=_demo_id)
+        else:
+            names = [f"demo_{args.demo_id}"]
+            print(f"Exporting only demo_id {args.demo_id}")
 
-    # Get number of demonstrations from the file
-    num_demos = get_num_demos(args.input_file)
-    print(f"Found {num_demos} demonstrations in {args.input_file}")
-
-    if args.demo_id is not None:
-        demo_ids = [args.demo_id]
-        print(f"Exporting only demo_id {args.demo_id}")
-    else:
-        demo_ids = list(range(num_demos))
-
-    # Convert each demonstration
-    for i in demo_ids:
-        frames_path = f"data/demo_{str(i)}/obs"
-        for input_key in args.input_keys:
-            write_demo_to_mp4(
-                args.input_file,
-                i,
-                frames_path,
-                input_key,
-                args.output_dir,
-                args.video_height,
-                args.video_width,
-                args.framerate,
-            )
+        for name in names:
+            obs = demos[name]["obs"]
+            for key in args.input_keys:
+                output_path = os.path.join(args.output_dir, f"{name}_{key}.mp4")
+                write_demo_to_mp4(obs, key, output_path, size, args.framerate)
 
 
 if __name__ == "__main__":

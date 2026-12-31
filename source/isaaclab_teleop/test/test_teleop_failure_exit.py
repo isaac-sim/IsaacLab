@@ -120,7 +120,6 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
 
     from isaaclab.app import launch_simulation
     from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
 
     env, xr = Mock(), Mock()
     interface = SimpleNamespace(session_cleanup_failed=True)
@@ -128,12 +127,8 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
     if ovxr:
         presentation = entry_namespace["OvxrPresentation"](xr)
         presentation.input_device = interface
-    previous, current = Mock(), Mock()
-    simulations = [previous]
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
 
     def run(*_args, **_kwargs):
-        simulations.append(current)
         runtime_namespace["close_teleop_resources"](env, presentation, {}, interface)
 
     monkeypatch.setattr(agent, "_resolve_env_cfg", lambda: (None, None, True, ()))
@@ -146,8 +141,6 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
         xr.request_shutdown.assert_called_once_with()
         xr.close.assert_not_called()
     env.close.assert_called_once_with()
-    current.close.assert_called_once_with()
-    previous.close.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -215,33 +208,3 @@ def test_shutdown_signal_stays_owned_until_xr_drain_finishes(entry_namespace, ru
         assert signal.getsignal(signal.SIGINT) is original
     finally:
         signal.signal(signal.SIGINT, original)
-
-
-@pytest.mark.parametrize("new_context,drain_failed", [(True, False), (False, False), (True, True)])
-def test_partial_construction_cleans_only_the_new_context(
-    monkeypatch, entry_namespace, runtime_namespace, new_context, drain_failed
-):
-    """Failed env construction is cleaned after the XR drain, even a failed one; a preexisting context survives."""
-    from isaaclab.app import launch_simulation
-    from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
-
-    previous, new = Mock(), Mock()
-    simulations = [previous]
-    new.close.side_effect = lambda: simulations.remove(new)
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
-    xr = SimpleNamespace(close=Mock(side_effect=RuntimeError("drain failed") if drain_failed else None))
-    failure = RuntimeError("environment construction failed")
-    with pytest.raises(RuntimeError) as caught:
-        with launch_simulation(PhysicsCfg()):
-            if new_context:
-                simulations.append(new)
-            try:
-                raise failure
-            finally:
-                runtime_namespace["close_teleop_resources"](
-                    None, entry_namespace["OvxrPresentation"](xr), {}, previous_simulations=(previous,)
-                )
-    assert caught.value is failure
-    assert new.close.call_count == int(new_context)
-    assert simulations == [previous]
