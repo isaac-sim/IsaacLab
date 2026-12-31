@@ -29,111 +29,6 @@
 import torch
 
 
-def _soft_dtw_autograd(D: torch.Tensor, gamma: float, bandwidth: float) -> torch.Tensor:
-    """Compute SoftDTW using Torch ops that preserve autograd."""
-    batch_size, len_x, len_y = D.shape
-    R = torch.full((batch_size, len_x + 2, len_y + 2), float("inf"), device=D.device, dtype=D.dtype)
-    R[:, 0, 0] = 0
-
-    band_size = int(bandwidth) if bandwidth > 0 else max(len_x, len_y)
-    for i in range(1, len_x + 1):
-        j_start = max(1, i - band_size)
-        j_end = min(len_y, i + band_size) + 1
-
-        for j in range(j_start, j_end):
-            r0 = R[:, i - 1, j - 1]
-            r1 = R[:, i - 1, j]
-            r2 = R[:, i, j - 1]
-
-            if gamma == 0:
-                softmin = torch.minimum(torch.minimum(r0, r1), r2)
-            else:
-                previous_costs = torch.stack((r0, r1, r2))
-                softmin = -gamma * torch.logsumexp(-previous_costs / gamma, dim=0)
-
-            R[:, i, j] = D[:, i - 1, j - 1] + softmin
-
-    return R[:, len_x, len_y]
-
-
-def _soft_dtw_no_grad(D: torch.Tensor, gamma: float, bandwidth: float) -> torch.Tensor:
-    """Compute SoftDTW by evaluating each dynamic-programming anti-diagonal in one batched op."""
-    batch_size, len_x, len_y = D.shape
-    R = torch.full((batch_size, len_x + 2, len_y + 2), float("inf"), device=D.device, dtype=D.dtype)
-    R[:, 0, 0] = 0
-
-    for diag in range(2, len_x + len_y + 1):
-        i = torch.arange(max(1, diag - len_y), min(len_x, diag - 1) + 1, device=D.device)
-        j = diag - i
-
-        if bandwidth > 0:
-            keep = torch.abs(i - j) <= bandwidth
-            i = i[keep]
-            j = j[keep]
-            if i.numel() == 0:
-                continue
-
-        if gamma == 0:
-            softmin = torch.minimum(torch.minimum(R[:, i - 1, j - 1], R[:, i - 1, j]), R[:, i, j - 1])
-        else:
-            previous_costs = torch.stack((R[:, i - 1, j - 1], R[:, i - 1, j], R[:, i, j - 1]))
-            softmin = -gamma * torch.logsumexp(-previous_costs / gamma, dim=0)
-
-        R[:, i, j] = D[:, i - 1, j - 1] + softmin
-
-    return R[:, len_x, len_y]
-
-
-def _soft_dtw_variable_y_no_grad(
-    D: torch.Tensor, y_lengths: torch.Tensor, gamma: float, bandwidth: float
-) -> torch.Tensor:
-    """Compute SoftDTW for a batch where each Y sequence can have a different length."""
-    batch_size, len_x, len_y = D.shape
-    y_lengths = y_lengths.to(device=D.device, dtype=torch.long)
-    if y_lengths.min().item() < 1 or y_lengths.max().item() > len_y:
-        raise ValueError("y_lengths entries must be in [1, len_y]")
-
-    R = torch.full((batch_size, len_x + 2, len_y + 2), float("inf"), device=D.device, dtype=D.dtype)
-    R[:, 0, 0] = 0
-
-    for diag in range(2, len_x + len_y + 1):
-        i = torch.arange(max(1, diag - len_y), min(len_x, diag - 1) + 1, device=D.device)
-        j = diag - i
-
-        if bandwidth > 0:
-            keep = torch.abs(i - j) <= bandwidth
-            i = i[keep]
-            j = j[keep]
-            if i.numel() == 0:
-                continue
-
-        if gamma == 0:
-            softmin = torch.minimum(torch.minimum(R[:, i - 1, j - 1], R[:, i - 1, j]), R[:, i, j - 1])
-        else:
-            previous_costs = torch.stack((R[:, i - 1, j - 1], R[:, i - 1, j], R[:, i, j - 1]))
-            softmin = -gamma * torch.logsumexp(-previous_costs / gamma, dim=0)
-
-        values = D[:, i - 1, j - 1] + softmin
-        valid_y = j.unsqueeze(0) <= y_lengths.unsqueeze(1)
-        R[:, i, j] = torch.where(valid_y, values, torch.full_like(values, float("inf")))
-
-    batch_ids = torch.arange(batch_size, device=D.device)
-    return R[batch_ids, len_x, y_lengths]
-
-
-def _soft_dtw(D: torch.Tensor, gamma: float, bandwidth: float) -> torch.Tensor:
-    """Compute batched SoftDTW from a pairwise distance tensor.
-
-    Args:
-        D: Pairwise distance tensor of shape ``(batch, len_x, len_y)``.
-        gamma: SoftDTW smoothing parameter. Set to 0 to compute hard DTW.
-        bandwidth: Optional Sakoe-Chiba bandwidth. Values <= 0 disable the band constraint.
-    """
-    if torch.is_grad_enabled() and D.requires_grad:
-        return _soft_dtw_autograd(D, gamma, bandwidth)
-    return _soft_dtw_no_grad(D, gamma, bandwidth)
-
-
 class SoftDTW(torch.nn.Module):
     """Soft Dynamic Time Warping implemented with Torch tensor operations.
 
@@ -159,45 +54,62 @@ class SoftDTW(torch.nn.Module):
         self.bandwidth = 0 if bandwidth is None else float(bandwidth)
         self.use_cuda = use_cuda
         self.device = device
-
-        if dist_func is not None:
-            self.dist_func = dist_func
-        else:
-            self.dist_func = SoftDTW._euclidean_dist_func
+        self.dist_func = self._euclidean_dist_func if dist_func is None else dist_func
 
     @staticmethod
     def _euclidean_dist_func(x, y):
-        """Calculates the squared Euclidean distance between each element in x and y per timestep."""
-        num_x = x.size(1)
-        num_y = y.size(1)
-        dims = x.size(2)
-        x = x.unsqueeze(2).expand(-1, num_x, num_y, dims)
-        y = y.unsqueeze(1).expand(-1, num_x, num_y, dims)
-        return torch.pow(x - y, 2).sum(3)
+        """Squared distance between every pair of timesteps."""
+        return (x.unsqueeze(2) - y.unsqueeze(1)).square().sum(-1)
+
+    def _cost(self, X, Y, x_lengths=None, y_lengths=None):
+        """Evaluate each anti-diagonal in parallel. A prefix cost depends only on earlier cells."""
+        distances = self.dist_func(X, Y)
+        batch_size, m, n = distances.shape
+        costs = distances.new_full((batch_size, m + 1, n + 1), float("inf"))
+        costs[:, 0, 0] = 0
+        rows = torch.arange(m + 1, device=distances.device)
+        band = int(self.bandwidth) if self.bandwidth > 0 else max(m, n)
+        for diagonal in range(2, m + n + 1):
+            # On i + j = diagonal, the bandwidth limits |2*i - diagonal|.
+            start = max(1, diagonal - n, (diagonal - band + 1) // 2)
+            end = min(m, diagonal - 1, (diagonal + band) // 2)
+            if start > end:
+                continue
+            i = rows[start : end + 1]
+            j = diagonal - i
+            prev_i, prev_j = i - 1, j - 1
+            corner, above, left = costs[:, prev_i, prev_j], costs[:, prev_i, j], costs[:, i, prev_j]
+            if self.gamma == 0:
+                minimum = torch.minimum(torch.minimum(corner, above), left)
+            else:
+                previous = torch.stack((corner, above, left))
+                minimum = -self.gamma * torch.logsumexp(-previous / self.gamma, dim=0)
+            costs[:, i, j] = distances[:, prev_i, prev_j] + minimum
+
+        if y_lengths is None:
+            return costs[:, m, n]
+        batch = torch.arange(batch_size, device=distances.device)
+        return costs[batch, m if x_lengths is None else x_lengths, y_lengths]
 
     def forward(self, X, Y):
-        """Compute the SoftDTW value between ``X`` and ``Y``."""
-        if self.normalize:
-            x = torch.cat([X, X, Y])
-            y = torch.cat([Y, X, Y])
-            D = self.dist_func(x, y)
-            out = _soft_dtw(D, self.gamma, self.bandwidth)
-            out_xy, out_xx, out_yy = torch.split(out, X.shape[0])
-            return out_xy - 0.5 * (out_xx + out_yy)
+        """Compute SoftDTW, batching the three normalization terms when their shapes agree."""
+        if self.normalize and X.shape[:2] == Y.shape[:2]:
+            xy, xx, yy = self._cost(torch.cat((X, X, Y)), torch.cat((Y, X, Y))).chunk(3)
+            return xy - 0.5 * (xx + yy)
+        return self.forward_with_lengths(X, Y)
 
-        D_xy = self.dist_func(X, Y)
-        return _soft_dtw(D_xy, self.gamma, self.bandwidth)
+    def forward_with_lengths(self, X, Y, y_lengths=None):
+        """Compute SoftDTW over each valid prefix of Y, or the full sequence if lengths are omitted."""
+        if y_lengths is not None:
+            y_lengths = y_lengths.to(device=Y.device, dtype=torch.long)
+            if torch.any((y_lengths < 1) | (y_lengths > Y.shape[1])):
+                raise ValueError("y_lengths entries must be in [1, len_y]")
+            # Non-finite padding must not enter the backward pass even with zero upstream gradient.
+            if X.requires_grad or Y.requires_grad:
+                padding = torch.arange(Y.shape[1], device=Y.device) >= y_lengths[:, None]
+                Y = Y.masked_fill(padding.unsqueeze(-1), 0)
 
-    def forward_with_lengths(self, X, Y, y_lengths):
-        """Compute SoftDTW when each Y sequence is padded to a per-sample length."""
-        if self.normalize:
-            raise ValueError("forward_with_lengths does not support normalize=True")
-
-        if torch.is_grad_enabled() and (X.requires_grad or Y.requires_grad):
-            outputs = []
-            for batch_id, y_length in enumerate(y_lengths.tolist()):
-                outputs.append(self.forward(X[batch_id : batch_id + 1], Y[batch_id : batch_id + 1, : int(y_length)]))
-            return torch.cat(outputs)
-
-        D_xy = self.dist_func(X, Y)
-        return _soft_dtw_variable_y_no_grad(D_xy, y_lengths, self.gamma, self.bandwidth)
+        xy = self._cost(X, Y, y_lengths=y_lengths)
+        if not self.normalize:
+            return xy
+        return xy - 0.5 * (self._cost(X, X) + self._cost(Y, Y, y_lengths, y_lengths))
