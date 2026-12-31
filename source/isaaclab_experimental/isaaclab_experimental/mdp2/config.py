@@ -132,6 +132,13 @@ last_action = FieldSelector("mdp", "last_action", scene=False)
 episode_length = FieldSelector("mdp", "episode_length", scene=False)
 """Control steps since the last reset, ``int32`` of shape ``(num_worlds,)``."""
 
+episode_number = FieldSelector("mdp", "episode_number", scene=False)
+"""The number of the episode that each world runs, in the order episodes started, ``int32`` of shape
+``(num_worlds,)``, with ``episode_streams=True``.
+
+Each world starts at -1. Reset events read the number of the episode starting in each reset world.
+"""
+
 steps = FieldSelector("mdp", "steps", scene=False)
 """Control steps since the MDP started, which resets keep, ``int32`` of shape ``(num_worlds,)``."""
 
@@ -322,7 +329,7 @@ class Command(TermCfg):
 class Event(TermCfg):
     """Configuration for an event term, which writes its ``outputs`` for the worlds selected by ``mask``.
 
-    For reset events, ``record_state`` maps state names to columns in the episode records of an episode budget.
+    For reset events, ``record_state`` maps state names to columns in the episode records of ``MDP2RLEnv``.
     Each scalar or vector is read at episode end, before the next reset. Use ``State(persistent=True)`` for a
     sample drawn by the event, since nonpersistent state restarts after reset events run.
     """

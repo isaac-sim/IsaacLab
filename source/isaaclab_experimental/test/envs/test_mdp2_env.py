@@ -859,8 +859,18 @@ def test_repeating_tasks_record_each_time_they_were_done(record_step_results):
 
 
 def test_step_results_survive_auto_reset_without_an_episode_budget():
-    """The outgoing episode owns its last event, partial hold and score, even after the world starts the next one."""
+    """The outgoing episode owns its last event, partial hold, score and reset sample, even after the world starts the
+    next one."""
+
+    def remember(mask, joint_pos, initial):
+        initial.copy_(torch.where(mask[:, None], joint_pos, initial))
+
     cfg = cartpole_cfg()
+    cfg.task.events["remember"] = mdp2.Event(
+        mdp2.Term(torch=remember, state={"initial": mdp2.State(("worlds", "joints"), persistent=True)}),
+        inputs={"joint_pos": robot.joint_pos},
+        record_state={"initial": "initial.joint_pos"},
+    )
     cfg.record_step_results = True
     cfg.episode_streams = True
     cfg.verify_capture = 5
@@ -876,7 +886,7 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
     )
     env = MDP2RLEnv(cfg)
     try:
-        env.reset(options={"episode_number": 42})
+        first, _ = env.reset(options={"episode_number": 42})
         assert env.active_episode_mask.all()
         # Only the first world will time out one step early.
         env.episode_length_buf[0] = 1
@@ -887,6 +897,7 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
         rows = env.completed_episode_records()
         assert rows["world"].tolist() == [0] and rows["episode"].item() == 0
         assert rows["episode_number"].item() == 42
+        torch.testing.assert_close(rows["initial.joint_pos"], first["policy"][:1, :2].double())
         assert rows["termination/limit"].item() == 0
         assert rows["termination/goal.limit"].item() == rows["truncated"].item() == 1
         assert rows["length"].item() == 3 and rows["progress/goal/score"].item() == 0.5
@@ -1730,6 +1741,7 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch
     """A config built on a worker takes over mid-episode, also after a switch that failed; one queued for a reset
     waits for the full reset."""
     cfg = cartpole_cfg()
+    cfg.record_step_results = True
     cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
     cfg.scene.scanner = RayCasterCfg(
@@ -1781,13 +1793,16 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch
         assert SimulationContext.open_simulations() == (env.sim,)
 
         env.recompose(edited, at="step")
+        env.episode_index.fill_(3)
         while env.cfg is not edited:
             assert time.monotonic() < deadline
             expected, length = joint_state(env), env.episode_length_buf.clone()
+            episode = env.episode_index.clone()
             _, _, terminated, truncated, _ = env.step(actions)
         assert SimulationContext.from_stage() is env.sim
         assert started[0][0] is env and torch.equal(started[0][1], expected)
         assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
+        assert torch.equal(env.step_episode_index, episode)
         assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
 
         env.recompose(cfg, at="reset")

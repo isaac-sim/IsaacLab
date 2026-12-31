@@ -94,8 +94,10 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   earlier episodes. With ``MDP2EnvCfg.episode_streams`` (``finalize(episode_streams=True)``), episodes are numbered
   in the order they start, and a reset restarts a world's streams from the number of the episode it starts instead:
   episode ``k`` draws the same values in whichever world runs it, at any number of worlds, and
-  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. Startup events
-  still draw per world.
+  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. With episode
+  streams enabled, terms can read the current number with ``inputs={"number": mdp2.episode_number}``, an ``int32``
+  array of shape ``(num_worlds,)``. Reset events see the new numbers in reset worlds and the existing numbers in
+  the others. Before a world's first reset its number is -1. Startup events still draw per world.
 
 
 Declaring a task with config classes
@@ -403,6 +405,19 @@ episode ended.
    while env.episodes_completed < cfg.episode_budget:
        obs, *_ = env.step(policy(obs["policy"], obs["camera_obs"]))
    success_rate = env.episode_records()["termination/success"].mean()
+
+To evaluate for a number of steps instead, set ``record_step_results`` and read the episodes that ended after each
+step, before the next step replaces them. The records then also hold each subtask's score, whether it was active, and
+its hold streak. :meth:`~isaaclab_experimental.envs.MDP2RLEnv.step_events` returns the repeating tasks done in the step.
+
+.. code-block:: python
+
+   cfg.record_step_results = True
+   env = MDP2RLEnv(cfg)
+   obs, _ = env.reset()
+   for _ in range(num_steps):
+       obs, *_ = env.step(policy(obs["policy"]))
+       ended = env.completed_episode_records()
 
 To keep a reset sample with the episode that used it, map the event's state name to an episode record
 name. For example, if a reset term stores the mass it drew in ``value``, set

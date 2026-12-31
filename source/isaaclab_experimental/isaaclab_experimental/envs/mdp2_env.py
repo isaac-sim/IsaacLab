@@ -999,6 +999,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         for row, name in enumerate(new._summed):
             if name in self._summed:
                 new._episode_rewards[row] = self._episode_rewards[self._summed.index(name)]
+        if at == "step" and self._episode_index is not None and new._episode_index is not None:
+            new._episode_index.copy_(self._episode_index)
 
     def _end_step(self) -> None:
         super()._end_step()
