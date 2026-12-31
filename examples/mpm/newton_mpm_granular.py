@@ -15,8 +15,8 @@ block into two materials and reconstruct each surface in a different color.
 
 .. code-block:: bash
 
-    uvx isaaclab example mpm-granular
-    uvx isaaclab example mpm-granular --surface
+    uvx isaaclab example mpm-granular --viz newton
+    uvx isaaclab example mpm-granular --surface --viz newton
 """
 
 from __future__ import annotations
