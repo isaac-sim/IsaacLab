@@ -18,14 +18,13 @@ from torch import Tensor
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs import DirectMARLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.string import list_intersection
 
 import isaaclab_tasks  # noqa: F401
-from isaaclab_tasks.utils import get_checkpoint_path, resolve_task_config, setup_preset_cli
+from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
-from ...rsl_rl import RslRlBaseRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg, RslRlVecEnvWrapper
+from ...rsl_rl import RslRlBaseRunnerCfg, RslRlVecEnvWrapper
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
 from ..common import (
     CHECKPOINT_SELECTORS,
@@ -37,7 +36,6 @@ from ..common import (
     normalize_task_name,
     pre_launch_video_config,
     resolve_checkpoint_selector,
-    resolve_published_checkpoint,
     run_playback,
     set_hydra_args,
     show_run_summary,
@@ -83,10 +81,6 @@ def _resolve_checkpoint(
     """Resolve the checkpoint to play, or None when no published checkpoint exists."""
     if args_cli.checkpoint and is_wandb_checkpoint(args_cli.checkpoint):
         return resolve_wandb_checkpoint(args_cli.checkpoint)
-    if args_cli.checkpoint == "pretrained":
-        if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
-            raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
-        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,
@@ -96,13 +90,7 @@ def _resolve_checkpoint(
             checkpoint_pattern=r"model_.*\.pt",
             metadata={"agent": args_cli.agent},
         )
-    if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
-        return get_checkpoint_path(
-            os.path.dirname(args_cli.checkpoint), os.path.basename(args_cli.checkpoint), agent_cfg.load_checkpoint
-        )
-    if args_cli.checkpoint:
-        return retrieve_file_path(args_cli.checkpoint)
-    return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
+    return cli_args.resolve_rsl_rl_inference_checkpoint(args_cli, agent_cfg, env_cfg, log_root_path)
 
 
 @torch.inference_mode()

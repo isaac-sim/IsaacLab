@@ -203,12 +203,12 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         states = [f"{top}_state_w", f"{top}_link_state_w", f"{top}_com_state_w"]
         stale = [f"{top}_com_pose_w", f"{top}_link_vel_w", *body_frame_velocities, *states]
         stale.append("body_com_pose_b" if backend == "newton" else f"{top}_com_vel_w")
-    # Read each property so lazy caches allocate, then mark it current.
+    # Compare each cache with its own revision before the write.
     buffers = {}
     for name in stale:
         getattr(data, name)
-        buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = data._sim_timestamp
+        buffer = getattr(data, "_" + name)
+        buffers[name] = (buffer, buffer.timestamp)
     body_velocity = data.body_link_vel_w
 
     shape = (_NUM_INSTANCES,) if asset == "object" else (_NUM_INSTANCES, num_bodies)
@@ -230,8 +230,8 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         coms = _payload((_NUM_INSTANCES, num_bodies), layout)
         getattr(obj, f"set_{trigger}")(coms=coms)
 
-    for name, buffer in buffers.items():
-        assert buffer.timestamp < data._sim_timestamp, name
+    for name, (buffer, timestamp) in buffers.items():
+        assert buffer.timestamp < timestamp, name
 
 
 def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
@@ -243,11 +243,11 @@ def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatc
     buffers = {}
     for name in names:
         getattr(data, name)
-        buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = data._sim_timestamp
+        buffer = getattr(data, "_" + name)
+        buffers[name] = (buffer, buffer.timestamp)
     obj.invalidate_state_mask()
-    for name, buffer in buffers.items():
-        assert buffer.timestamp < data._sim_timestamp, name
+    for name, (buffer, timestamp) in buffers.items():
+        assert buffer.timestamp < timestamp, name
 
 
 @pytest.mark.parametrize("backend", backends("ovphysx"))
@@ -387,23 +387,15 @@ def _read_backend(backend: str, asset: str, raw, quantity: str, num_bodies: int)
             "collection": {"pose": TT.LINK_POSE, "velocity": TT.LINK_VELOCITY, "mass": TT.BODY_MASS},
         }
         values = torch.as_tensor(raw.bindings[bindings[asset][quantity]]._data)
+        if asset == "collection":
+            values = values.reshape(num_bodies, _NUM_INSTANCES, -1).transpose(0, 1)
     return values.reshape(_NUM_INSTANCES, num_bodies, -1).cpu().clone()
 
 
 @pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("quantity", _PARTIAL_WRITES)
 @pytest.mark.parametrize("asset", _ASSETS)
-def test_partial_write_preserves_unselected_backend_elements(monkeypatch, request, backend, asset, quantity, selection):
-    if backend == "ovphysx" and asset == "collection" and quantity != "mass":
-        # Product bug: OVPhysX pushes whole environment rows from a pose/velocity buffer that a partial write does
-        # not refresh first, so the unselected bodies of the selected environment receive stale (here zero) state.
-        request.applymarker(
-            pytest.mark.xfail(
-                raises=AssertionError,
-                strict=True,
-                reason="OVPhysX partial body writes overwrite unselected bodies of the selected environment",
-            )
-        )
+def test_partial_write_preserves_unselected_backend_elements(monkeypatch, backend, asset, quantity, selection):
     obj, raw, _, num_bodies = _create(asset, backend, monkeypatch)
     written, trailing = _PARTIAL_WRITES[quantity]
     per_body = asset == "collection" or quantity == "mass"
@@ -445,7 +437,7 @@ def test_rigid_object_external_wrench_frames(monkeypatch, backend):
         composer.set_forces_and_torques_index(forces=forces, torques=torques, is_global=is_global)
         with patch.object(composer, "compose_to_body_frame", wraps=composer.compose_to_body_frame) as compose:
             obj.write_data_to_sim()
-        assert compose.call_count == int(is_global and backend == "newton")
+        compose.assert_not_called()
 
         expected_force, expected_torque = forces, torques
         if not is_global:

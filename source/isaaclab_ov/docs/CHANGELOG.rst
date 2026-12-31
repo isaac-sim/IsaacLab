@@ -3,6 +3,38 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.2 (2026-12-31)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed ``RigidObjectCollection.reshape_data_to_view_2d``. To flatten a Warp array in body-major order,
+  use ``wp.clone(data.transpose(), device=device).flatten()``.
+
+Fixed
+^^^^^
+
+* Fixed acceleration spikes after velocity writes. OVPhysX reports the last solver acceleration until the next
+  physics step. To include a prescribed velocity jump, difference velocities across the write and divide by elapsed time.
+  Read ``body_com_acc_w`` again after stepping to refresh a previously returned view.
+* Fixed body ordering in rigid object collections when the body count matches a tensor's component count.
+  Partial state writes now preserve the other bodies in each selected environment.
+* Fixed frame views and :func:`~isaaclab_ov.cloner.ovphysx_replicate` to use the simulation that owns their USD stage.
+
+
+18.0.1 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``ISAACLAB_OVRTX_LOG_FILE`` to set the default renderer log path per process without changing
+  the temporary directory shared by asset downloads. An explicit ``log_file_path`` takes precedence.
+* Added ``OVRTX_SHADER_CACHE_SEED`` to let concurrent renderer processes start from a shared, read-only
+  shader snapshot. An explicit ``OVRTX_SHADER_CACHE_PATH`` still selects a writable cache.
+
+
 18.0.0 (2026-12-29)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -78,7 +78,7 @@ class BaseContactSensorData(ABC):
     @abstractmethod
     @leapp_tensor_semantics(kind=Kind.VECTOR3D, axes_resolver=body_xyz_axes_resolver)
     def net_normal_forces_w(self) -> ProxyArray | None:
-        """The net normal contact forces [N] in world frame.
+        """Net normal contact forces acting on the sensor bodies [N], expressed in world axes.
 
         Shape is (num_instances, num_sensors), dtype = wp.vec3f. In torch this resolves to
         (num_instances, num_sensors, 3).

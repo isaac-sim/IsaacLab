@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+import weakref
 from collections import deque
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary, ref
 
 import numpy as np
@@ -19,6 +20,9 @@ from ..sensors import camera, contact_sensor
 from ..utils.buffers import TimestampedBuffer
 from .geometry_points import convert_geometry_fabric_kernel, convert_geometry_points_kernel
 from .scene_data_backend import SceneDataBackend, SceneDataFormat
+
+if TYPE_CHECKING:
+    from ..sim import SimulationContext
 
 REQUIRES_STAGE_AND_MODEL: dict[str, tuple[bool, bool]] = {
     "newton": (False, True),
@@ -52,13 +56,16 @@ def _init_output(output: Any, count: int, device: wp.Device) -> None:
 class SceneDataProvider:
     """Borrow or convert published arrays; producers own native refresh, renderers own destination lifecycle."""
 
-    def __init__(self, backend: SceneDataBackend):
+    def __init__(self, backend: SceneDataBackend, sim: SimulationContext | None = None):
         """Initialize the scene data provider.
 
         Args:
             backend: The simulation backend that supplies raw transform data.
+            sim: The simulation that owns the provider, whose stage and clone plan it reads. Defaults to None, which
+                provides published arrays only.
         """
         self.backend = backend
+        self._sim = None if sim is None else weakref.proxy(sim)
         self._interactive_scene: Any | None = None
         self.cameras: WeakValueDictionary[str, camera.Camera] = WeakValueDictionary()
         """Borrowed cameras by prim expression, including cameras spawned without an InteractiveScene."""
@@ -196,7 +203,7 @@ class SceneDataProvider:
     @property
     def num_envs(self) -> int:
         """Number of worlds in the clone plan, or ``0`` before a plan is published."""
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = None if self._sim is None else self._sim.get_clone_plan()
         return 0 if plan is None else len(plan.topology.world_prototype_layout)
 
     def get_camera_transforms(self) -> dict[str, Any] | None:
@@ -210,8 +217,8 @@ class SceneDataProvider:
         """
         from pxr import Usd, UsdGeom  # noqa: PLC0415
 
-        sim = sim_utils.SimulationContext.instance()
-        if sim.stage is None:
+        sim = self._sim
+        if sim is None or sim.stage is None:
             return None
         plan = sim.get_clone_plan()
         env_template = plan.env_template if plan is not None else DEFAULT_ENV_TEMPLATE

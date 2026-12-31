@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.1 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Live teleoperation checks built-in SE(3) controls against the task's actions before launch.
+  Rigid Lift tasks now keep their configured goal resampling and no longer get an extra reset on success.
+
+
 7.0.0 (2026-12-29)
 ~~~~~~~~~~~~~~~~~~
 

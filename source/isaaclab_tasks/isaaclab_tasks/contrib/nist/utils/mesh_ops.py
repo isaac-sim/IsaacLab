@@ -250,12 +250,9 @@ def sample_object_point_cloud(
 def prim_to_trimesh(prim, relative_to_world=False) -> trimesh.Trimesh:
     from pxr import Usd, UsdGeom
 
-    from isaaclab.utils.mesh import create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+    from isaaclab.utils.mesh import create_trimesh_from_geom_shape
 
-    mesh_tm = (
-        create_trimesh_from_geom_mesh(prim) if prim.GetTypeName() == "Mesh" else create_trimesh_from_geom_shape(prim)
-    )
-
+    mesh_tm = create_trimesh_from_geom_shape(prim)
     if relative_to_world:
         tf = np.array(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())).T
         mesh_tm.apply_transform(tf)

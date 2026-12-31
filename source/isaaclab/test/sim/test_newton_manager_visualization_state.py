@@ -74,7 +74,7 @@ def test_clone_inputs_create_one_registry_resource_until_closed(monkeypatch):
     sim._backend_registry = []
     sim._render_context = RenderContext(sim._backend_registry)
     sim.requires_usd_stage = sim.requires_newton_model = False
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     renderers = [sim.get_or_create_backend(NewtonWarpRendererCfg(enable_shadows=flag)) for flag in (False, True)]
     builder_cfg = NewtonBuilderCfg(physics_cfg=sim.cfg.physics)
     declared_builder = sim.get_or_create_backend(builder_cfg)
@@ -216,7 +216,7 @@ def test_clone_visualization_builder_imports_full_global_subtree(monkeypatch, gl
     sim.cfg = SimpleNamespace(physics=object(), device="cpu")
     sim.backend_manager = SimpleNamespace(get_device=lambda: "cpu")
     sim.stage, sim._backend_registry = stage, []
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     usd_imports = []
     add_usd = ModelBuilder.add_usd
 
