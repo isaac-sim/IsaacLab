@@ -18,7 +18,6 @@ import torch
 
 from isaaclab.assets import Articulation
 from isaaclab.managers import CommandTerm
-from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.datasets import MotionLoader
 from isaaclab.utils.math import (
     quat_apply,
@@ -82,10 +81,9 @@ class MotionCommand(CommandTerm):
             raise ValueError("Motion FPS must match the policy rate; resample the reference before training.")
         if cfg.body_names[0] != self.robot.body_names[0]:
             raise ValueError("The first tracked body must be the articulation root.")
-        self._first_frame = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
-        self._frame_offset = torch.zeros_like(self._first_frame)
-        self.last_frame = torch.zeros_like(self._first_frame)
-        self._frames = TimestampedBuffer()
+        self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._frame_offset = torch.zeros_like(self.time_steps)
+        self.last_frame = torch.zeros_like(self.time_steps)
         self.bin_count = int(self.motion.time_step_total // (1 / (env.cfg.decimation * env.cfg.sim.dt))) + 1
         self.bin_failed_count = torch.zeros(self.bin_count, dtype=torch.float, device=self.device)
         self._last_sample_step = 0
@@ -108,14 +106,11 @@ class MotionCommand(CommandTerm):
         msg += f"\tBody names: {self.cfg.body_names}"
         return msg
 
-    @property
-    def time_steps(self) -> torch.Tensor:
-        """Reference frames for the active control interval, bounded by each sampled clip."""
-        step = self._env.command_manager.step
-        if self._frames.timestamp != step:
-            self._frames.data = (self._frame_offset + step).clamp_(self._first_frame, self.last_frame)
-            self._frames.timestamp = step
-        return self._frames.data
+    def resample(self) -> None:
+        """Publish the next reference in place so captured readers keep the same frame indices."""
+        super().resample()
+        torch.add(self._frame_offset, self._env.command_manager.step, out=self.time_steps)
+        self.time_steps.clamp_max_(self.last_frame)
 
     @property
     def command(self) -> torch.Tensor:
@@ -251,10 +246,9 @@ class MotionCommand(CommandTerm):
         return super().reset(env_ids)
 
     def _start_clip(self, env_ids: Sequence[int] | slice, frames: torch.Tensor, step: int) -> None:
-        self._first_frame[env_ids] = frames
         self._frame_offset[env_ids] = frames - step
         self.last_frame[env_ids] = self.motion.clip_end(frames) - 1
-        self._frames.timestamp = -1
+        self.time_steps[env_ids] = frames
 
     def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
