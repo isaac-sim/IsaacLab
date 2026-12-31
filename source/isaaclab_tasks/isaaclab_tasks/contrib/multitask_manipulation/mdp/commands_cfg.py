@@ -14,8 +14,6 @@ from isaaclab.managers import CommandTermCfg
 from isaaclab.markers import FRAME_MARKER_CFG, VisualizationMarkersCfg
 from isaaclab.utils import configclass, replace
 
-from ..selection_utils import SceneEntitySelectionCfg
-
 if TYPE_CHECKING:
     from .commands import SelectedUniformPoseCommand
 
@@ -42,10 +40,12 @@ class SelectedUniformPoseCommandCfg(CommandTermCfg):
         """Yaw range [rad]."""
 
     class_type: type[SelectedUniformPoseCommand] | str = "{DIR}.commands:SelectedUniformPoseCommand"
-    reference_cfg: SceneEntitySelectionCfg = MISSING
-    """Entity whose root frame contains the sampled command."""
-    tracked_cfg: SceneEntitySelectionCfg = MISSING
-    """Entity root or selected body whose current pose is visualized."""
+    asset_name: str = MISSING
+    """Asset whose root frame contains the sampled command."""
+    object_name: str | None = None
+    """Object to visualize at its current pose. Defaults to the reference asset."""
+    body_name: str | None = None
+    """Body to visualize on the tracked asset. Defaults to its root."""
     ranges: Ranges = MISSING
     """Pose sampling ranges."""
     goal_pose_visualizer_cfg: VisualizationMarkersCfg = replace(

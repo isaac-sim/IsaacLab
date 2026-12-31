@@ -13,12 +13,10 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from isaaclab.envs.mdp.commands import NullCommandCfg
 from isaaclab.envs.mdp.events import apply_external_force_torque
 from isaaclab.envs.mdp.observations import joint_pos
-from isaaclab.managers import CommandManager, SceneEntityCfg
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import configclass
 from isaaclab.utils.string import resolve_matching_names
 
 pytestmark = pytest.mark.unit
@@ -39,25 +37,6 @@ def scene():
             find_bodies=find,
         )
     )
-
-
-@pytest.mark.parametrize("playing", [True, False])
-def test_command_body_selection(scene, playing):
-    """Commands receive device indices as soon as the scene is ready."""
-
-    @configclass
-    class TargetCfg(NullCommandCfg):
-        tracked_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names="part_2")
-
-    sim = Mock()
-    sim.is_playing.return_value = playing
-    env = SimpleNamespace(sim=sim, scene=scene if playing else {}, num_envs=1, device="cpu")
-    manager = CommandManager(SimpleNamespace(target=TargetCfg()), env)
-    if not playing:
-        env.scene = scene
-        callback, _ = sim.backend_manager.register_callback.call_args.args
-        callback(None)
-    torch.testing.assert_close(manager.get_term("target").cfg.tracked_cfg.body_ids, torch.tensor([2]))
 
 
 @pytest.mark.parametrize("device", test_devices())

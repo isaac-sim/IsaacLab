@@ -13,8 +13,8 @@ from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
 from ..physics import PhysicsEvent
-from ..utils import instantiate, string_to_callable, to_dict
 from ..utils import string as string_utils
+from ..utils import string_to_callable, to_dict
 from ..utils.configclass import config_items, walk_config
 from ..utils.tensor_processors import TensorProcessorCfg
 from .manager_term_cfg import ManagerTermBaseCfg
@@ -146,7 +146,7 @@ class ManagerBase(ABC):
         self.cfg = copy.deepcopy(cfg)
         self._env = env
         self._scene_entity_cfgs: dict[int, SceneEntityCfg] = {}
-        self._pending_terms: list[tuple[str, object, type[ManagerTermBase] | None]] | None = None
+        self._pending_terms: list[tuple[str, ManagerTermBaseCfg]] | None = None
         if not env.sim.is_playing():
             self._pending_terms = []
             # Assets and sensors initialize at order 10, before terms resolve their selections.
@@ -250,11 +250,10 @@ class ManagerBase(ABC):
         """Resolve just the terms registered during preparation, including grouped terms."""
         if self._pending_terms is None:
             return
-        pending = self._pending_terms
-        self._pending_terms = None
-        for name, cfg, term_type in pending:
-            self._register_term(name, cfg, term_type)
+        for name, term in self._pending_terms:
+            self._process_term_cfg_at_play(name, term)
         self._finalize_scene_entities()
+        self._pending_terms = None
 
     """
     Internal functions.
@@ -322,13 +321,13 @@ class ManagerBase(ABC):
                 f" and optional parameters: {optional}, but received: {supplied}."
             )
 
-        self._register_term(term_name, term_cfg)
+        if self._pending_terms is None:
+            self._process_term_cfg_at_play(term_name, term_cfg)
+        else:
+            self._pending_terms.append((term_name, term_cfg))
 
-    def _register_term(self, term_name: str, term_cfg: object, term_type: type[ManagerTermBase] | None = None):
-        """Resolve manager-owned fields before constructing terms, once physics is ready."""
-        if self._pending_terms is not None:
-            self._pending_terms.append((term_name, term_cfg, term_type))
-            return
+    def _process_term_cfg_at_play(self, term_name: str, term_cfg: ManagerTermBaseCfg):
+        """Resolve manager-owned fields before constructing their enclosing class terms."""
 
         def children(node: Any) -> Iterable[tuple[Any, Any]]:
             if isinstance(node, (ManagerTermBaseCfg, TensorProcessorCfg)):
@@ -338,7 +337,7 @@ class ManagerBase(ABC):
                     if isinstance(node, ManagerTermBaseCfg):
                         _populate_term_defaults(node.func, node.params)
                 return ((f.name, getattr(node, f.name)) for f in fields(node) if f.name != "func")
-            return config_items(node) if node is term_cfg or isinstance(node, (dict, list, tuple)) else ()
+            return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
 
         for path, node in walk_config(term_cfg, term_name, children=children):
             if isinstance(node, SceneEntityCfg) and id(node) not in self._scene_entity_cfgs:
@@ -349,12 +348,6 @@ class ManagerBase(ABC):
                 self._scene_entity_cfgs[id(node)] = node
             elif isinstance(node, ManagerTermBaseCfg) and inspect.isclass(node.func):
                 node.func = node.func(cfg=node, env=self._env)
-
-        if term_type is not None:
-            term = instantiate(term_cfg, self._env)
-            if not isinstance(term, term_type):
-                raise TypeError(f"Returned object for the term '{term_name}' is not of type {term_type.__name__}.")
-            self._terms[term_name] = term
 
     def _finalize_scene_entities(self) -> None:
         """Keep host selections available until every class term has been constructed."""

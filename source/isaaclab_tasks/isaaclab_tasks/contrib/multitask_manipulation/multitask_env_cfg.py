@@ -134,8 +134,8 @@ class CommandsCfg:
     """Goal commands for lift and reach environments."""
 
     lift_pose = mdp.SelectedUniformPoseCommandCfg(
-        reference_cfg=SceneEntitySelectionCfg(_LIFT_ROBOT),
-        tracked_cfg=LIFT_OBJECT,
+        asset_name=_LIFT_ROBOT,
+        object_name=_LIFT_OBJECT,
         resampling_time_range=(5.0, 5.0),
         goal_pose_visualizer_cfg=_sphere_marker_cfg("/Visuals/Command/lift_pose/goal", (0.0, 1.0, 0.0)),
         current_pose_visualizer_cfg=_sphere_marker_cfg("/Visuals/Command/lift_pose/current", (0.0, 0.0, 1.0)),
@@ -149,8 +149,8 @@ class CommandsCfg:
         ),
     )
     reach_pose = mdp.SelectedUniformPoseCommandCfg(
-        reference_cfg=SceneEntitySelectionCfg(_REACH_ROBOT),
-        tracked_cfg=REACH_ROBOT,
+        asset_name=_REACH_ROBOT,
+        body_name=REACH_ROBOT.body_names,
         resampling_time_range=(4.0, 4.0),
         goal_pose_visualizer_cfg=_frame_marker_cfg("/Visuals/Command/reach_pose/goal"),
         current_pose_visualizer_cfg=_frame_marker_cfg("/Visuals/Command/reach_pose/current"),
