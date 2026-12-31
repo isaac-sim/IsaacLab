@@ -199,10 +199,11 @@ class NewtonRecordingCard:
             f"Root folder, currently {resolve_output_dir(self.output_dir)}. Files go to <folder>/video and"
             " <folder>/screenshot",
         )
+        _, self.prefix = imgui.input_text("Prefix##recording", self.prefix)
+        _tooltip(imgui, "Start of each file name, such as newton_0001.png. Left empty, it is 'newton'")
         if imgui.button("Open Folder##recording"):
             self.open_folder()
         _tooltip(imgui, "Show the output folder in the file manager of the machine running the simulation")
-        _, self.prefix = imgui.input_text("Prefix##recording", self.prefix)
         _, self.auto_increment = imgui.checkbox("Auto-number", self.auto_increment)
         _tooltip(imgui, "Add _0001, _0002, ... so a new file never overwrites an earlier one")
         imgui.same_line()
