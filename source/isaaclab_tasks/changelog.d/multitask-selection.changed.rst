@@ -1,4 +1,5 @@
 * **Breaking:** Use ``SceneEntityCfg`` instead of ``SceneEntitySelectionCfg`` for multitask manipulation.
-  The environment exposes the resolved ``env_ids`` and ``instance_ids`` under ``env.selections[name]``.
+  Use ``env.selections[name].env_ids`` for global environment IDs and ``env.selections[name].instance_ids[other]``
+  to read another asset in the same order.
   Remove ``root_asset_cfgs`` from calls to ``reset_multitask_scene`` as each articulation now resets
   its root and joints together.

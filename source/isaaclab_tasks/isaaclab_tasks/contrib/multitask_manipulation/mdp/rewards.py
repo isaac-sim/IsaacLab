@@ -45,14 +45,14 @@ def _lift_goal_error(
     """Return lift global IDs and object-to-goal position error [m]."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    env_ids = env.selections[object_cfg.name].env_ids
-    robot_ids = env.selections[robot_cfg.name].instance_ids[env_ids]
-    command = env.command_manager.get_command(command_name)[env_ids]
+    selection = env.selections[object_cfg.name]
+    robot_ids = selection.instance_ids[robot_cfg.name]
+    command = env.command_manager.get_command(command_name)[selection.env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids], robot.data.root_quat_w.torch[robot_ids], command[:, :3]
     )
     error = torch.linalg.norm(object_asset.data.root_pos_w.torch - goal_pos_w, dim=-1)
-    return env_ids, error
+    return selection.env_ids, error
 
 
 def lift_ee_object_distance(
@@ -64,11 +64,11 @@ def lift_ee_object_distance(
     """Reward the lift OpenArm for bringing its TCP close to the object."""
     tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
     object_asset: RigidObject = env.scene[object_cfg.name]
-    env_ids = env.selections[robot_cfg.name].env_ids
-    object_ids = env.selections[object_cfg.name].instance_ids[env_ids]
+    selection = env.selections[robot_cfg.name]
+    object_ids = selection.instance_ids[object_cfg.name]
     distance = torch.linalg.norm(object_asset.data.root_pos_w.torch[object_ids] - tcp_pos_w, dim=-1)
     reward = 1.0 - torch.tanh(distance / std)
-    return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
+    return reward.new_zeros(env.num_envs).index_copy_(0, selection.env_ids, reward)
 
 
 def lift_object_height(
@@ -168,8 +168,7 @@ def _cabinet_frames(
     handle_pos, handle_quat = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
     left_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=1)
     right_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=2)
-    env_ids = env.selections[robot_cfg.name].env_ids
-    cabinet_ids = env.selections[cabinet_cfg.name].instance_ids[env_ids]
+    cabinet_ids = env.selections[robot_cfg.name].instance_ids[cabinet_cfg.name]
     return ee_pos, ee_quat, handle_pos[cabinet_ids], handle_quat[cabinet_ids], left_pos, right_pos
 
 
@@ -297,8 +296,9 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
         drawer_pos = torch.nan_to_num(drawer_pos, nan=0.0, posinf=0.0, neginf=0.0)
         drawer_pos = torch.maximum(torch.minimum(drawer_pos, drawer_limits[:, 1]), drawer_limits[:, 0])
         graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-        env_ids = env.selections[robot_cfg.name].env_ids
-        drawer_pos = drawer_pos[env.selections[cabinet_cfg.name].instance_ids[env_ids]]
+        selection = env.selections[robot_cfg.name]
+        env_ids = selection.env_ids
+        drawer_pos = drawer_pos[selection.instance_ids[cabinet_cfg.name]]
         self.succeeded[env_ids] |= drawer_pos > success_threshold
         self.best_drawer_pos[env_ids] = torch.maximum(self.best_drawer_pos[env_ids], drawer_pos)
         reward = (graspable.float() + 1.0) * drawer_pos
@@ -314,12 +314,12 @@ def cabinet_multi_stage_open(
     cabinet: Articulation = env.scene[cabinet_cfg.name]
     drawer_pos = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids][:, 0]
     graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-    env_ids = env.selections[cabinet_cfg.name].env_ids
-    graspable = graspable[env.selections[robot_cfg.name].instance_ids[env_ids]]
+    selection = env.selections[cabinet_cfg.name]
+    graspable = graspable[selection.instance_ids[robot_cfg.name]]
     reward = (drawer_pos > 0.01) * 0.5
     reward += (drawer_pos > 0.2) * graspable
     reward += (drawer_pos > 0.3) * graspable
-    return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
+    return reward.new_zeros(env.num_envs).index_copy_(0, selection.env_ids, reward)
 
 
 def reach_position_error(env: MultitaskManipulationEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:

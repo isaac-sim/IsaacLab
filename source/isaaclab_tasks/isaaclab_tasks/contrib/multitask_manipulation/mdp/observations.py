@@ -58,8 +58,8 @@ def lift_object_pose_b(
     """Return the lift object's pose in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    env_ids = env.selections[object_cfg.name].env_ids
-    robot_ids = env.selections[robot_cfg.name].instance_ids[env_ids]
+    selection = env.selections[object_cfg.name]
+    robot_ids = selection.instance_ids[robot_cfg.name]
     pos_b, quat_b = math_utils.subtract_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids],
         robot.data.root_quat_w.torch[robot_ids],
@@ -67,8 +67,8 @@ def lift_object_pose_b(
         object_asset.data.root_quat_w.torch,
     )
     pose = pos_b.new_zeros((env.num_envs, 7))
-    pose[env_ids, :3] = pos_b
-    pose[env_ids, 3:] = quat_b
+    pose[selection.env_ids, :3] = pos_b
+    pose[selection.env_ids, 3:] = quat_b
     return pose
 
 
@@ -80,14 +80,14 @@ def lift_object_position_b(
     """Return the lift object's position [m] in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    env_ids = env.selections[object_cfg.name].env_ids
-    robot_ids = env.selections[robot_cfg.name].instance_ids[env_ids]
+    selection = env.selections[object_cfg.name]
+    robot_ids = selection.instance_ids[robot_cfg.name]
     pos_b, _ = math_utils.subtract_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids],
         robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
     )
-    return pos_b.new_zeros((env.num_envs, 3)).index_copy_(0, env_ids, pos_b)
+    return pos_b.new_zeros((env.num_envs, 3)).index_copy_(0, selection.env_ids, pos_b)
 
 
 def cabinet_drawer_state(env: MultitaskManipulationEnv, cabinet_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -108,7 +108,7 @@ def cabinet_ee_to_handle(
     """Return the vector [m] from the cabinet Franka TCP to the drawer handle."""
     ee_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
     handle_pos_w, _ = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
-    env_ids = env.selections[robot_cfg.name].env_ids
-    cabinet_ids = env.selections[cabinet_cfg.name].instance_ids[env_ids]
+    selection = env.selections[robot_cfg.name]
+    cabinet_ids = selection.instance_ids[cabinet_cfg.name]
     offset = handle_pos_w[cabinet_ids] - ee_pos_w
-    return offset.new_zeros((env.num_envs, 3)).index_copy_(0, env_ids, offset)
+    return offset.new_zeros((env.num_envs, 3)).index_copy_(0, selection.env_ids, offset)
