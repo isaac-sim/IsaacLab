@@ -932,8 +932,10 @@ Config + Implementation File Split
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 For components with configuration classes, keep the configuration and runtime implementation in
-separate files so importing configuration does not load heavy runtime dependencies. This pattern does
-not require introducing a class or configuration object for a stateless function:
+separate files so importing configuration does not load heavy runtime dependencies. Keep backend imports
+and construction of native objects in the implementation, including conversions of nested settings.
+Use ``TYPE_CHECKING`` for annotation-only imports. Stateless functions can stand alone.
+The following sensor illustrates the file layout for a configurable component.
 
 .. code:: text
 

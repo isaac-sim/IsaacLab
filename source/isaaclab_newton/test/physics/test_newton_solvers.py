@@ -39,6 +39,7 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
     XPBDSolverCfg,
 )
+from isaaclab_newton.physics.kamino_solver import kamino_solver_config
 from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
@@ -391,7 +392,7 @@ def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
         max_contacts_per_world=32,
     )
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "padmm"
     _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
@@ -406,9 +407,10 @@ def test_kamino_scc_cfg_forwards_its_fields():
         dynamics_solver_cfg=KaminoSCCCfg(**dict(_KAMINO_SCC_FIELD_VALUES)),
     )
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "scc"
+    assert not newton_cfg.use_fk_solver  # No loop closures in the model.
     _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
 
@@ -421,7 +423,7 @@ def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
     ):
         solver_cfg = KaminoDVISolverCfg(dynamics_solver_cfg=KaminoDVICfg(max_alternating_iterations=7))
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "scc"
     assert newton_cfg.scc.max_alternating_iterations == 7
@@ -442,7 +444,7 @@ def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
 )
 def test_kamino_rejects_incompatible_settings(solver_cfg, match):
     with pytest.raises(ValueError, match=match):
-        solver_cfg.to_solver_config()
+        kamino_solver_config(solver_cfg, newton.Model())
 
 
 # ----- Implicit MPM ------------------------------------------------------------------------
