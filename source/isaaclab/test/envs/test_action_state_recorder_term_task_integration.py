@@ -9,13 +9,10 @@ This temporary relocation handoff intentionally remains in the core test tree un
 Franka task and Gym-wrapper scenario can move to the task package.
 """
 
-import shutil
-import tempfile
-import uuid
-
 import gymnasium as gym
 import pytest
 import torch
+from torch.utils._pytree import tree_map
 
 import isaaclab.sim as sim_utils
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
@@ -29,71 +26,29 @@ pytest.importorskip("ovphysx")
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
-@pytest.fixture
-def temp_dir():
-    """Create a temporary directory for test datasets."""
-    temp_dir = tempfile.mkdtemp()
-    yield temp_dir
-    shutil.rmtree(temp_dir)
-
-
-def compare_states(compared_state, ground_truth_state, ground_truth_env_id) -> tuple[bool, str]:
-    """Compare a state with the given ground_truth.
-
-    Args:
-        compared_state: State to be compared.
-        ground_truth_state: Ground truth state.
-        ground_truth_env_id: Index of the environment in the ground_truth states to be compared.
-
-    Returns:
-        bool: True if states match, False otherwise.
-        str: Error log if states don't match.
-    """
-    for asset_type in ["articulation", "rigid_object"]:
-        for asset_name in ground_truth_state[asset_type].keys():
-            for state_name in ground_truth_state[asset_type][asset_name].keys():
-                runtime_asset_state = ground_truth_state[asset_type][asset_name][state_name][ground_truth_env_id]
-                dataset_asset_state = compared_state[asset_type][asset_name][state_name][0]
-                if len(dataset_asset_state) != len(runtime_asset_state):
-                    return False, f"State shape of {state_name} for asset {asset_name} don't match"
-                for i in range(len(dataset_asset_state)):
-                    if abs(dataset_asset_state[i] - runtime_asset_state[i]) > 0.01:
-                        return (
-                            False,
-                            f'State ["{asset_type}"]["{asset_name}"]["{state_name}"][{i}] don\'t match\r\n',
-                        )
-    return True, ""
-
-
 def check_initial_state_recorder_term(env):
-    """Check values recorded by the initial state recorder terms.
-
-    Args:
-        env: Environment instance.
-    """
-    current_state = env.unwrapped.scene.get_state(is_relative=True)
+    state = env.unwrapped.scene.get_state(is_relative=True)
+    # The recorder stores tensor fields, so empty asset groups are absent.
+    assets = {key: group for key, group in state.items() if group}
     for env_id in range(env.unwrapped.num_envs):
-        recorded_initial_state = env.unwrapped.recorder_manager.get_episode(env_id).get_initial_state()
-        are_states_equal, output_log = compare_states(recorded_initial_state, current_state, env_id)
-        assert are_states_equal, output_log
+        recorded = env.unwrapped.recorder_manager.get_episode(env_id).get_initial_state()
+        expected = tree_map(lambda value: value[env_id : env_id + 1], assets)
+        torch.testing.assert_close(recorded, expected, atol=0.01, rtol=0.0)
 
 
 @pytest.mark.parametrize("task_name", ["Isaac-Lift-Franka"])
 # Two environments, so that resetting the last one is a partial reset; recorder bookkeeping is device independent.
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
-def test_action_state_recorder_terms(task_name, device, temp_dir):
+def test_action_state_recorder_terms(task_name, device, tmp_path):
     """Check action state recorder terms through a registered task and Gym wrapper."""
     num_envs = 2
     sim_utils.create_new_stage()
-
-    dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
 
     # parse configuration
     env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
     # set recorder configurations for this test
     env_cfg.recorders = ActionStateRecorderManagerCfg()
-    env_cfg.recorders.dataset_export_dir_path = temp_dir
-    env_cfg.recorders.dataset_filename = dummy_dataset_filename
+    env_cfg.recorders.dataset_export_dir_path = str(tmp_path)
 
     # create environment
     env = gym.make(task_name, cfg=env_cfg)

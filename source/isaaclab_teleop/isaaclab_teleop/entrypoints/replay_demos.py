@@ -9,11 +9,11 @@ import contextlib
 import logging
 import os
 import sys
-from collections.abc import Mapping
 
 import gymnasium as gym
 import numpy as np
 import torch
+from torch.utils._pytree import key_get, tree_leaves_with_path
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
@@ -26,7 +26,7 @@ from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 logger = logging.getLogger(__name__)
 
-_State = Mapping[str, Mapping[str, Mapping[str, torch.Tensor | np.ndarray]]]
+State = dict[str, "State | torch.Tensor | np.ndarray"]
 
 args_cli: argparse.Namespace
 """Parsed command line, set by :func:`_parse_args`."""
@@ -51,10 +51,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--validate_states",
         action="store_true",
         default=False,
-        help=(
-            "Compare recorded and replayed states for articulations, cables, deformable objects, rigid objects,"
-            " and rigid object collections. Requires --num_envs 1."
-        ),
+        help="Compare the recorded state with every field in the replayed scene. Requires --num_envs 1.",
     )
     parser.add_argument(
         "--validate_success_rate",
@@ -112,60 +109,50 @@ def pause_cb():
     is_paused = True
 
 
-def compare_states(state_from_dataset: _State, runtime_state: _State, runtime_env_index: int) -> tuple[bool, str]:
-    """Compare one recorded step with the state of a replay environment.
+def compare_states(state_from_dataset: State, runtime_state: State, runtime_env_index: int) -> tuple[bool, str]:
+    """Compare one recorded step with one environment, allowing an absolute error of 0.01.
 
-    Both states are keyed by asset type, asset name, then field name. Each component must be finite
-    and within an absolute tolerance of 0.01.
-
-    Args:
-        state_from_dataset: One recorded step. Each field has shape ``[*field_shape]`` or
-            ``[1, *field_shape]`` when the leading step dimension is retained.
-        runtime_state: Live state with the environment dimension first, ``[num_envs, *field_shape]``.
-        runtime_env_index: Index of the live environment to compare with the recorded step.
+    The scene defines the fields to check. EpisodeData retains a leading dimension of size one
+    for the recorded step. Unbatched fields are also accepted.
 
     Returns:
-        Whether the states match and a log of the first mismatch in each field. A missing cable,
-        deformable object or rigid object collection category fails validation without skipping
-        the remaining categories.
+        Whether the states match and the first differing component of each field.
+        Missing asset groups are reported alongside other mismatches.
 
     Raises:
-        KeyError: If an articulation or rigid object category is required but missing, or if a
-            recorded category lacks a required asset or field.
-        ValueError: If the recorded and runtime state shapes differ.
+        KeyError: If a recorded group lacks an asset or field.
+        ValueError: If field shapes differ.
     """
     mismatches = []
-    for asset_type in ("articulation", "cable_object", "deformable_object", "rigid_object", "rigid_object_collection"):
-        assets = runtime_state.get(asset_type, {})
-        if assets and asset_type not in state_from_dataset and asset_type not in ("articulation", "rigid_object"):
-            mismatches.append(f'\tCannot validate "{asset_type}": missing from the recorded step.')
+    for group, assets in runtime_state.items():
+        if assets and group not in state_from_dataset:
+            mismatches.append(f'\tCannot validate "{group}": missing from the recorded step.')
             continue
-        for asset_name, fields in assets.items():
-            for state_name, values in fields.items():
-                path = f'["{asset_type}"]["{asset_name}"]["{state_name}"]'
-                actual = values[runtime_env_index]
-                recorded = state_from_dataset[asset_type][asset_name][state_name]
-                # EpisodeData keeps a leading batch dimension for a single recorded step.
-                if recorded.shape == (1, *actual.shape):
-                    recorded = recorded[0]
-                if recorded.shape != actual.shape:
-                    raise ValueError(
-                        f"Shape mismatch for {path}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
-                    )
-
-                if isinstance(actual, np.ndarray):
-                    actual = torch.as_tensor(np.ascontiguousarray(actual), device=recorded.device)
-                if isinstance(recorded, np.ndarray):
-                    recorded = torch.as_tensor(np.ascontiguousarray(recorded), device=actual.device)
-                matches = (recorded - actual).abs() <= 0.01
-                if matches.all():
-                    continue
-                # A deformable mesh can have thousands of mismatched nodes.
-                index = tuple(torch.nonzero_static(~matches, size=1)[0].tolist())
-                indices = "".join(f"[{i}]" for i in index)
-                mismatches.append(
-                    f"\tState {path}{indices} differs: dataset {recorded[index].item()}, runtime {actual[index].item()}"
+        for keys, values in tree_leaves_with_path(assets):
+            actual = values[runtime_env_index]
+            recorded = key_get(state_from_dataset[group], keys)
+            # NumPy slices can have negative strides, which Torch cannot represent.
+            if isinstance(values, np.ndarray):
+                actual = torch.as_tensor(np.asarray(actual, order="C"), device=recorded.device)
+            if isinstance(recorded, np.ndarray):
+                recorded = torch.as_tensor(np.asarray(recorded, order="C"), device=actual.device)
+            if recorded.shape == (1, *actual.shape):
+                recorded = recorded[0]
+            path = f'["{group}"]' + "".join(f'["{key.key}"]' for key in keys)
+            if recorded.shape != actual.shape:
+                raise ValueError(
+                    f"Shape mismatch for {path}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
                 )
+
+            matches = (recorded - actual).abs() <= 0.01
+            if matches.all():
+                continue
+            # Report one component even when an entire mesh differs.
+            index = tuple(torch.nonzero_static(~matches, size=1)[0].tolist())
+            path += "".join(f"[{i}]" for i in index)
+            mismatches.append(
+                f"\tState {path} differs: dataset {recorded[index].item()}, runtime {actual[index].item()}"
+            )
     return not mismatches, "\n".join(mismatches)
 
 
