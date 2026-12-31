@@ -106,12 +106,7 @@ class RewardsCfg:
     end_effector_position_tracking = mdp.value(mdp2.quantities.position_error, weight=-0.2)
     end_effector_orientation_tracking = mdp.value(mdp2.quantities.orientation_error, weight=-0.1)
     success = mdp.is_terminated_before_time_out(weight=10.0)
-    action_rate = mdp2.Reward(
-        mdp.action_rate_l2,
-        inputs={"actions": mdp2.last_action},
-        weight=1.0,
-        scale=mdp2.quantities.action_rate_weight,
-    )
+    action_rate = mdp.action_rate_l2(scale=mdp2.quantities.action_rate_weight)
     action_magnitude = mdp.action_l2(weight=-0.005)
     joint_vel: mdp2.Reward = MISSING
 

@@ -140,26 +140,14 @@ class PolicyCfg:
         noise=noise(0.01),
         history_length=5,
     )
-    target_object_pose_b = mdp2.Observation(
-        mdp.generated_commands, inputs={"command": mdp2.commands.object_pose}, history_length=5
-    )
-    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}, history_length=5)
+    target_object_pose_b = mdp.generated_commands(mdp2.commands.object_pose, history_length=5)
+    actions = mdp.last_action(history_length=5)
 
 
 @configclass
 class ProprioCfg:
-    joint_pos = mdp2.Observation(
-        mdp.joint_pos,
-        inputs={"joint_pos": robot.joint_pos, "joint_ids": joints},
-        noise=noise(0.1),
-        history_length=5,
-    )
-    joint_vel = mdp2.Observation(
-        mdp.joint_vel,
-        inputs={"joint_vel": robot.joint_vel, "joint_ids": joints},
-        noise=noise(0.2),
-        history_length=5,
-    )
+    joint_pos = mdp.joint_pos(joints, noise=noise(0.1), history_length=5)
+    joint_vel = mdp.joint_vel(joints, noise=noise(0.2), history_length=5)
     hand_tips_state_b: mdp2.Observation = MISSING
     contact = mdp2.Observation(
         lift.fingers_contact_force_b,

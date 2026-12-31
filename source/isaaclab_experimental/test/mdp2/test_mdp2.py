@@ -2049,7 +2049,7 @@ def test_declarative_task_observation_layout():
     ("use", "explicit"),
     [
         (
-            mdp2.mdp.joint_pos_rel(robot, scale=2.0),
+            mdp2.mdp.joint_pos_rel(robot, scale=2.0, history_length=3),
             mdp2.Observation(
                 mdp2.mdp.joint_pos_rel,
                 inputs={
@@ -2058,11 +2058,17 @@ def test_declarative_task_observation_layout():
                     "joint_ids": robot.joints(".*"),
                 },
                 scale=2.0,
+                history_length=3,
             ),
         ),
         (
-            mdp2.mdp.is_alive(weight=0.5),
-            mdp2.Reward(mdp2.mdp.is_alive, inputs={"terminated": mdp2.terminated}, weight=0.5),
+            mdp2.mdp.is_alive(weight=0.5, scale=mdp2.quantities.ramp),
+            mdp2.Reward(
+                mdp2.mdp.is_alive,
+                inputs={"terminated": mdp2.terminated},
+                weight=0.5,
+                scale=mdp2.quantities.ramp,
+            ),
         ),
         (
             mdp2.mdp.joint_pos_target_l2(robot.joints("a"), 0.3, weight=-1.0),

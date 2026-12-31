@@ -35,11 +35,12 @@ def _is_alive(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
 
 
 @typed_term(torch=lambda terminated: (~terminated).float(), warp=_is_alive)
-def is_alive(*, weight: float | Tunable = 1.0) -> Reward:
+def is_alive(*, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """One for worlds whose episode did not terminate this step.
 
     Args:
         weight: Weight of the reward.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -49,11 +50,12 @@ def _is_terminated(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
 
 
 @typed_term(torch=lambda terminated: terminated.float(), warp=_is_terminated)
-def is_terminated(*, weight: float | Tunable = 1.0) -> Reward:
+def is_terminated(*, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """One for worlds whose episode terminated this step, not by a time-out.
 
     Args:
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -65,11 +67,12 @@ def _is_terminated_before_time_out(
 
 
 @typed_term(torch=lambda terminated, time_out: (terminated & ~time_out).float(), warp=_is_terminated_before_time_out)
-def is_terminated_before_time_out(*, weight: float | Tunable = 1.0) -> Reward:
+def is_terminated_before_time_out(*, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """One for worlds whose episode terminated this step without also reaching its time limit.
 
     Args:
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -83,12 +86,13 @@ def _value_torch(value: torch.Tensor) -> torch.Tensor:
 
 
 @typed_term(torch=_value_torch, warp=_value)
-def value(value: FieldSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def value(value: FieldSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """One value per world, passed through as the reward.
 
     Args:
         value: The value, such as a quantity or the state of another term.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -161,12 +165,15 @@ def _joint_vel_l1(world: int, joint_vel: wp.array2d(dtype=float), joint_ids: wp.
 
 
 @typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].abs().sum(-1), warp=_joint_vel_l1)
-def joint_vel_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_vel_l1(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the absolute joint velocities.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -180,12 +187,15 @@ def _joint_vel_l2(world: int, joint_vel: wp.array2d(dtype=float), joint_ids: wp.
 
 
 @typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].square().sum(-1), warp=_joint_vel_l2)
-def joint_vel_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_vel_l2(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the squared joint velocities.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -203,12 +213,15 @@ def _joint_torques_l2(
 @typed_term(
     torch=lambda applied_effort, joint_ids: applied_effort[:, joint_ids].square().sum(-1), warp=_joint_torques_l2
 )
-def joint_torques_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_torques_l2(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the squared joint efforts that the actuators applied.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -222,12 +235,15 @@ def _joint_acc_l2(world: int, joint_acc: wp.array2d(dtype=float), joint_ids: wp.
 
 
 @typed_term(torch=lambda joint_acc, joint_ids: joint_acc[:, joint_ids].square().sum(-1), warp=_joint_acc_l2)
-def joint_acc_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_acc_l2(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the squared joint accelerations.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -253,12 +269,15 @@ def _joint_deviation_l1_torch(
 
 
 @typed_term(torch=_joint_deviation_l1_torch, warp=_joint_deviation_l1)
-def joint_deviation_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_deviation_l1(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the absolute deviations of the joint positions from their defaults.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -285,12 +304,15 @@ def _joint_deviation_l2_torch(
 
 
 @typed_term(torch=_joint_deviation_l2_torch, warp=_joint_deviation_l2)
-def joint_deviation_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_deviation_l2(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the squared deviations of the joint positions from their defaults.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -311,13 +333,16 @@ def _joint_pos_target_l2_torch(joint_pos: torch.Tensor, joint_ids: torch.Tensor,
 
 
 @typed_term(torch=_joint_pos_target_l2_torch, warp=_joint_pos_target_l2)
-def joint_pos_target_l2(joints: Entity | SubsetSelector, target: float, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_pos_target_l2(
+    joints: Entity | SubsetSelector, target: float, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the squared errors of the joint positions from a target, each wrapped to ``[-pi, pi]``.
 
     Args:
         joints: The joints to compare, or an entity for all of its joints.
         target: Target position of every selected joint [rad or m].
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -349,12 +374,15 @@ def _joint_pos_limits_torch(
 
 
 @typed_term(torch=_joint_pos_limits_torch, warp=_joint_pos_limits)
-def joint_pos_limits(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+def joint_pos_limits(
+    joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Sum of the distances of the joint positions beyond their soft limits.
 
     Args:
         joints: The joints to penalize, or an entity for all of its joints.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -376,12 +404,13 @@ def _lin_vel_z_l2_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
 
 
 @typed_term(torch=_lin_vel_z_l2_torch, warp=_lin_vel_z_l2)
-def lin_vel_z_l2(entity: Entity, *, weight: float | Tunable = 1.0) -> Reward:
+def lin_vel_z_l2(entity: Entity, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """Squared vertical linear velocity of the root, in the root frame.
 
     Args:
         entity: The entity whose root to penalize.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -400,12 +429,13 @@ def _ang_vel_xy_l2_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.T
 
 
 @typed_term(torch=_ang_vel_xy_l2_torch, warp=_ang_vel_xy_l2)
-def ang_vel_xy_l2(entity: Entity, *, weight: float | Tunable = 1.0) -> Reward:
+def ang_vel_xy_l2(entity: Entity, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """Sum of the squared roll and pitch rates of the root, in the root frame.
 
     Args:
         entity: The entity whose root to penalize.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -423,12 +453,13 @@ def _flat_orientation_l2_torch(root_link_pose_w: torch.Tensor, gravity_w: torch.
 
 
 @typed_term(torch=_flat_orientation_l2_torch, warp=_flat_orientation_l2)
-def flat_orientation_l2(entity: Entity, *, weight: float | Tunable = 1.0) -> Reward:
+def flat_orientation_l2(entity: Entity, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """Sum of the squared horizontal components of the gravity direction in the root frame, zero for a level root.
 
     Args:
         entity: The entity whose root to penalize.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -442,13 +473,16 @@ def _base_height_l2(world: int, root_link_pose_w: wp.array(dtype=wp.transformf),
     torch=lambda root_link_pose_w, *, target_height: (root_link_pose_w[:, 2] - target_height).square(),
     warp=_base_height_l2,
 )
-def base_height_l2(entity: Entity, target_height: float, *, weight: float | Tunable = 1.0) -> Reward:
+def base_height_l2(
+    entity: Entity, target_height: float, *, weight: float | Tunable = 1.0, scale: FieldSelector | None = None
+) -> Reward:
     """Squared error of the root height from a target, in the world frame.
 
     Args:
         entity: The entity whose root to penalize.
         target_height: Target height [m] above the world's zero height, not above the terrain.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -481,7 +515,12 @@ def _track_lin_vel_xy_exp_torch(
 
 @typed_term(torch=_track_lin_vel_xy_exp_torch, warp=_track_lin_vel_xy_exp)
 def track_lin_vel_xy_exp(
-    entity: Entity, command: FieldSelector, std: float, *, weight: float | Tunable = 1.0
+    entity: Entity,
+    command: FieldSelector,
+    std: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Exponential kernel of the squared error of the root's planar velocity from the command, in the root frame.
 
@@ -490,6 +529,7 @@ def track_lin_vel_xy_exp(
         command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
         std: Width [m/s] of the kernel.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -516,7 +556,14 @@ def _track_ang_vel_z_exp_torch(
 
 
 @typed_term(torch=_track_ang_vel_z_exp_torch, warp=_track_ang_vel_z_exp)
-def track_ang_vel_z_exp(entity: Entity, command: FieldSelector, std: float, *, weight: float | Tunable = 1.0) -> Reward:
+def track_ang_vel_z_exp(
+    entity: Entity,
+    command: FieldSelector,
+    std: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
+) -> Reward:
     """Exponential kernel of the squared error of the root's yaw rate from the command, in the root frame.
 
     Args:
@@ -524,6 +571,7 @@ def track_ang_vel_z_exp(entity: Entity, command: FieldSelector, std: float, *, w
         command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
         std: Width [rad/s] of the kernel.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -552,7 +600,12 @@ def _track_lin_vel_xy_yaw_frame_exp_torch(
 
 @typed_term(torch=_track_lin_vel_xy_yaw_frame_exp_torch, warp=_track_lin_vel_xy_yaw_frame_exp)
 def track_lin_vel_xy_yaw_frame_exp(
-    entity: Entity, command: FieldSelector, std: float, *, weight: float | Tunable = 1.0
+    entity: Entity,
+    command: FieldSelector,
+    std: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Exponential kernel of the squared error of the root's planar velocity from the command, in the root's yaw frame.
 
@@ -561,6 +614,7 @@ def track_lin_vel_xy_yaw_frame_exp(
         command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
         std: Width [m/s] of the kernel.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -577,7 +631,12 @@ def _track_ang_vel_z_world_exp(
     warp=_track_ang_vel_z_world_exp,
 )
 def track_ang_vel_z_world_exp(
-    entity: Entity, command: FieldSelector, std: float, *, weight: float | Tunable = 1.0
+    entity: Entity,
+    command: FieldSelector,
+    std: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Exponential kernel of the squared error of the root's yaw rate from the command, in the world frame.
 
@@ -586,6 +645,7 @@ def track_ang_vel_z_world_exp(
         command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
         std: Width [rad/s] of the kernel.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -601,11 +661,12 @@ def _action_l2(world: int, actions: wp.array2d(dtype=float)) -> float:
 
 
 @typed_term(torch=lambda actions: actions.square().sum(-1), warp=_action_l2)
-def action_l2(*, weight: float | Tunable = 1.0) -> Reward:
+def action_l2(*, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """Sum of the squared actions.
 
     Args:
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -632,13 +693,14 @@ def _action_rate_update(world: int, actions: wp.array2d(dtype=float), previous_a
     warp=Implementation(compute=_action_rate_l2, update=_action_rate_update),
     state={"previous_actions": State(("worlds", "actions"))},
 )
-def action_rate_l2(*, weight: float | Tunable = 1.0) -> Reward:
+def action_rate_l2(*, weight: float | Tunable = 1.0, scale: FieldSelector | None = None) -> Reward:
     """Sum of the squared changes of the actions since the last step.
 
     The previous actions are zero after a reset, as in MDP1.
 
     Args:
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -687,13 +749,20 @@ def _undesired_contact_mask_torch(
 
 
 @typed_term(torch=_undesired_contact_mask_torch, warp=_undesired_contacts)
-def undesired_contacts(bodies: Entity | SubsetSelector, threshold: float, *, weight: float | Tunable = 1.0) -> Reward:
+def undesired_contacts(
+    bodies: Entity | SubsetSelector,
+    threshold: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
+) -> Reward:
     """Number of bodies whose normal contact force exceeded a threshold in the sensor history.
 
     Args:
         bodies: The contact sensor's bodies to count, or the sensor for all of its bodies.
         threshold: Force [N] above which a body counts as in contact.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -743,6 +812,7 @@ def feet_air_time(
     *,
     step_dt: float | Constant = step_dt,
     weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Sum of the air times [s], each minus a threshold, of the feet that touched down this step.
 
@@ -754,6 +824,7 @@ def feet_air_time(
         threshold: Air time [s] subtracted from each foot's.
         step_dt: Duration [s] of a control step.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -812,6 +883,7 @@ def feet_air_time_positive_biped(
     overstay_scale: float,
     *,
     weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Shorter of the swing and stance times in single support, capped at a threshold.
 
@@ -823,6 +895,7 @@ def feet_air_time_positive_biped(
         threshold: Largest time [s] rewarded.
         overstay_scale: Penalty per second that a foot stays in the air past the threshold.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -873,7 +946,12 @@ def _validate_feet_air_time_variance(ctx: TermContext, **_params) -> None:
 
 @typed_term(torch=_feet_air_time_variance_torch, warp=_feet_air_time_variance, init=_validate_feet_air_time_variance)
 def feet_air_time_variance(
-    feet: SubsetSelector, command: FieldSelector, max_time: float, *, weight: float | Tunable = 1.0
+    feet: SubsetSelector,
+    command: FieldSelector,
+    max_time: float,
+    *,
+    weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Sum of the variances [s²] across the feet of their last swing and stance times.
 
@@ -884,6 +962,7 @@ def feet_air_time_variance(
         command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
         max_time: Cap [s] on each time before the variances are taken.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 
@@ -945,6 +1024,7 @@ def feet_slide(
     net_normal_forces_w_history: FieldSelector,
     *,
     weight: float | Tunable = 1.0,
+    scale: FieldSelector | None = None,
 ) -> Reward:
     """Sum of the planar speeds [m/s] of the feet whose normal contact force exceeded 1 N in the sensor history.
 
@@ -953,6 +1033,7 @@ def feet_slide(
         sensor_ids: The same feet by name, selected from the contact sensor.
         net_normal_forces_w_history: Normal force history of the contact sensor.
         weight: Weight of the reward, negative for a penalty.
+        scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
 
 

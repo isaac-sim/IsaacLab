@@ -46,12 +46,7 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
 
 @configclass
 class PolicyCfg(mdp2.ObservationGroup):
-    image = mdp2.Observation(
-        mdp.image_rgb,
-        inputs={"image": camera.rgb},
-        params={"mean": MEAN},
-        history_length=FRAMES,
-    )
+    image = mdp.image_rgb(camera.rgb, mean=MEAN, history_length=FRAMES)
     shape = (3 * FRAMES, IMAGE_SIZE, IMAGE_SIZE)
 
 

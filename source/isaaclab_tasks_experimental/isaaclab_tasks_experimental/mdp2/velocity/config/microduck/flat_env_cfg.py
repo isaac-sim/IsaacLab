@@ -162,9 +162,7 @@ REWARDS = {
     ),
     "body_ang_vel": mdp.ang_vel_xy_l2(robot, weight=-0.05),
     "dof_pos_limits": mdp.joint_pos_limits(robot, weight=-1.0),
-    "action_rate_l2": mdp2.Reward(
-        mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1.0, scale=q.action_penalty
-    ),
+    "action_rate_l2": mdp.action_rate_l2(weight=-1.0, scale=q.action_penalty),
     "air_time": mdp2.Reward(mdp2.Term(torch=microduck.air_time), inputs={"air": q.air, "moving": q.moving}, weight=3.0),
     "foot_clearance": mdp2.Reward(
         mdp2.Term(torch=microduck.foot_clearance),

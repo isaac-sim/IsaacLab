@@ -77,12 +77,7 @@ class QuantitiesCfg(shared.QuantitiesCfg):
 
 @configclass
 class RewardsCfg(shared.RewardsCfg):
-    joint_vel = mdp2.Reward(
-        mdp.joint_vel_l2,
-        inputs={"joint_vel": robot.joint_vel, "joint_ids": franka_arm},
-        weight=1.0,
-        scale=mdp2.quantities.joint_vel_weight,
-    )
+    joint_vel = mdp.joint_vel_l2(franka_arm, scale=mdp2.quantities.joint_vel_weight)
 
 
 @configclass

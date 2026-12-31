@@ -198,10 +198,8 @@ class RewardsCfg(shared.RewardsCfg):
         weight=0.05,
     )
     good_finger_contact = replace(LIFT_TASK.rewards.good_finger_contact, weight=0.75)
-    action_rate = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, **motion_penalty)
-    joint_vel = mdp2.Reward(
-        mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": joints}, **motion_penalty
-    )
+    action_rate = mdp.action_rate_l2(**motion_penalty)
+    joint_vel = mdp.joint_vel_l2(joints, **motion_penalty)
 
 
 @configclass

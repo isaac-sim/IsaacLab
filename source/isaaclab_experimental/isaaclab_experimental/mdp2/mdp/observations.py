@@ -30,7 +30,11 @@ def _joint_pos(
 
 @typed_term(torch=lambda joint_pos, joint_ids: joint_pos[:, joint_ids], warp=_joint_pos, shape=("worlds", "joint_ids"))
 def joint_pos(
-    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    joints: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint positions.
 
@@ -38,6 +42,7 @@ def joint_pos(
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad or m].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -59,7 +64,11 @@ def _joint_pos_rel(
     shape=("worlds", "joint_ids"),
 )
 def joint_pos_rel(
-    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    joints: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint positions relative to the default joint positions.
 
@@ -67,6 +76,7 @@ def joint_pos_rel(
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad or m].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -79,7 +89,11 @@ def _joint_vel(
 
 @typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids], warp=_joint_vel, shape=("worlds", "joint_ids"))
 def joint_vel(
-    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    joints: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint velocities.
 
@@ -87,6 +101,7 @@ def joint_vel(
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad/s or m/s].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -108,7 +123,11 @@ def _joint_vel_rel(
     shape=("worlds", "joint_ids"),
 )
 def joint_vel_rel(
-    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    joints: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint velocities relative to the default joint velocities.
 
@@ -116,6 +135,7 @@ def joint_vel_rel(
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad/s or m/s].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -142,7 +162,11 @@ def _joint_pos_limit_normalized_torch(
 
 @typed_term(torch=_joint_pos_limit_normalized_torch, warp=_joint_pos_limit_normalized, shape=("worlds", "joint_ids"))
 def joint_pos_limit_normalized(
-    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    joints: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint positions scaled to [-1, 1] between their soft limits.
 
@@ -150,6 +174,7 @@ def joint_pos_limit_normalized(
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -177,6 +202,7 @@ def joint_pos_normalized(
     *,
     noise: UniformNoise | None = None,
     scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Joint positions mapped linearly between two positions, such as a gripper's openness.
 
@@ -186,6 +212,7 @@ def joint_pos_normalized(
         one: Position [rad or m] that maps to 1.
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -204,13 +231,16 @@ def _root_pos_w(
     warp=_root_pos_w,
     shape=("worlds", 3),
 )
-def root_pos_w(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+def root_pos_w(
+    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+) -> Observation:
     """Root position [m] relative to the environment origin.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [m].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -252,7 +282,12 @@ def _root_quat_w_torch(root_link_pose_w: torch.Tensor, *, make_quat_unique: bool
 
 @typed_term(torch=_root_quat_w_torch, warp=_root_quat_w, shape=("worlds", 4))
 def root_quat_w(
-    entity: Entity, make_quat_unique: bool, *, noise: UniformNoise | None = None, scale: float | None = None
+    entity: Entity,
+    make_quat_unique: bool,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Root orientation ``(x, y, z, w)`` in the world frame.
 
@@ -261,6 +296,7 @@ def root_quat_w(
         make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -280,13 +316,16 @@ def _base_lin_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
 
 
 @typed_term(torch=_base_lin_vel_torch, warp=_base_lin_vel, shape=("worlds", 3))
-def base_lin_vel(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+def base_lin_vel(
+    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+) -> Observation:
     """Root linear velocity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [m/s].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -306,13 +345,16 @@ def _base_ang_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
 
 
 @typed_term(torch=_base_ang_vel_torch, warp=_base_ang_vel, shape=("worlds", 3))
-def base_ang_vel(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+def base_ang_vel(
+    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+) -> Observation:
     """Root angular velocity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [rad/s].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -338,13 +380,16 @@ def _projected_gravity(
 
 
 @typed_term(torch=projected_gravity_torch, warp=_projected_gravity, shape=("worlds", 3))
-def projected_gravity(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+def projected_gravity(
+    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+) -> Observation:
     """Direction of gravity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -370,7 +415,11 @@ def _body_incoming_wrench(
     shape=("worlds", "body_ids", 6),
 )
 def body_incoming_wrench(
-    bodies: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    bodies: Entity | SubsetSelector,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Force [N], then torque [N·m], of each body's incoming joint, as ``(worlds, bodies, 6)`` in the joint frame.
 
@@ -378,6 +427,7 @@ def body_incoming_wrench(
         bodies: The joint wrench sensor's bodies to observe, or the sensor for all of its bodies.
         noise: Noise added to the observation [N or N·m].
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -400,6 +450,7 @@ def height_scan(
     noise: UniformNoise | None = None,
     clip: tuple[float, float] | None = None,
     scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Height [m] of a ray caster above each of its hits.
 
@@ -411,6 +462,7 @@ def height_scan(
         noise: Noise added to the observation [m].
         clip: Range ``(low, high)`` [m] to clip to after the noise.
         scale: Factor applied after the clip.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -423,12 +475,15 @@ def _last_action(world: int, action: int, actions: wp.array2d(dtype=float)) -> f
 
 
 @typed_term(torch=lambda actions: actions, warp=_last_action, shape=("worlds", "actions"))
-def last_action(*, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+def last_action(
+    *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+) -> Observation:
     """The last actions.
 
     Args:
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -442,7 +497,7 @@ def _generated_commands(world: int, element: int, command: wp.array2d(dtype=floa
 
 @typed_term(torch=lambda command: command, warp=_generated_commands, shape=("worlds", "command"))
 def generated_commands(
-    command: FieldSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+    command: FieldSelector, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
 ) -> Observation:
     """The value of a command.
 
@@ -450,6 +505,7 @@ def generated_commands(
         command: The command, ``mdp2.commands.<name>``.
         noise: Noise added to the observation.
         scale: Factor applied after the noise.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -466,12 +522,13 @@ def _one_hot_torch(value: torch.Tensor, *, size: int) -> torch.Tensor:
 
 
 @typed_term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
-def one_hot(value: FieldSelector, size: int) -> Observation:
+def one_hot(value: FieldSelector, size: int, *, history_length: int = 0) -> Observation:
     """One-hot encoding of an integer per world, all zeros for a value outside ``[0, size)``.
 
     Args:
         value: The integer, such as the subtask that a sequence runs, ``mdp2.progress.stage``.
         size: Number of columns.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
 
@@ -501,6 +558,8 @@ def image_rgb(
     image: FieldSelector,
     mean: tuple[float, float, float] = (0.0, 0.0, 0.0),
     std: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    *,
+    history_length: int = 0,
 ) -> Observation:
     """A camera's color image as ``(3, height, width)``, scaled to [0, 1] and then normalized per channel.
 
@@ -510,4 +569,5 @@ def image_rgb(
         image: The image, ``camera.rgb``.
         mean: Mean subtracted from each channel.
         std: Standard deviation that divides each channel.
+        history_length: Number of last observations to stack, or 0 for only the current one.
     """
