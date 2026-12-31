@@ -45,16 +45,17 @@ class Asset:
         self._prim: Usd.Prim | None = None
 
         if self.cfg.spawn is not None:
-            spawn_path = self.cfg.spawn.spawn_path or self.cfg.prim_path
-            self._prim = self.cfg.spawn.func(
-                spawn_path,
-                self.cfg.spawn,
-                translation=self.cfg.init_state.pos,
-                orientation=self.cfg.init_state.rot,
-            )
-            if not self._prim:
-                raise RuntimeError(f"Could not spawn prim at path {spawn_path}.")
-            self.cfg._post_spawn(self.stage)
+            with sim_utils.use_stage(self.stage):
+                spawn_path = self.cfg.spawn.spawn_path or self.cfg.prim_path
+                self._prim = self.cfg.spawn.func(
+                    spawn_path,
+                    self.cfg.spawn,
+                    translation=self.cfg.init_state.pos,
+                    orientation=self.cfg.init_state.rot,
+                )
+                if not self._prim:
+                    raise RuntimeError(f"Could not spawn prim at path {spawn_path}.")
+                self.cfg._post_spawn(self.stage)
 
     @property
     def prim(self) -> Usd.Prim | None:
@@ -69,7 +70,7 @@ class Asset:
             env_ids: Environment indices. Defaults to all instances.
         """
         if not hasattr(self, "_prims"):
-            self._prims = sim_utils.find_matching_prims(self.cfg.prim_path)
+            self._prims = sim_utils.find_matching_prims(self.cfg.prim_path, self.stage)
         if env_ids is None:
             env_ids = range(len(self._prims))
         elif isinstance(env_ids, torch.Tensor):

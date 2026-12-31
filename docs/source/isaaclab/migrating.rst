@@ -917,6 +917,11 @@ by the simulation context:
 
    backend_manager = env.sim.backend_manager
 
+**Clearing a simulation's USD stage**
+
+Replace ``SimulationContext.clear_stage()`` with ``sim.clear_stage()``. The call clears the stage owned by
+``sim``, even when a different stage is current.
+
 **``SimulationManager`` is no longer re-exported**
 
 Earlier internal previews of this migration briefly exposed

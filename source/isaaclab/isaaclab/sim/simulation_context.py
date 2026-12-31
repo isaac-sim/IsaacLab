@@ -837,20 +837,12 @@ class SimulationContext:
             self._open.remove(self)
         return teardown_errors
 
-    @classmethod
-    def clear_stage(cls) -> None:
-        """Clear the current USD stage (preserving /World and PhysicsScene).
-
-        Uses a predicate that preserves /World and PhysicsScene while also
-        respecting the default deletability checks (ancestral prims, etc.).
-        """
-        if cls.from_stage() is None:
-            return
-
-        def _predicate(prim: Usd.Prim) -> bool:
-            return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
-
-        sim_utils.clear_stage(predicate=_predicate)
+    def clear_stage(self) -> None:
+        """Clear this simulation's stage, preserving /World, physics scenes and protected prims."""
+        sim_utils.clear_stage(
+            predicate=lambda prim: prim.GetPath() != "/World" and prim.GetTypeName() != "PhysicsScene",
+            stage=self.stage,
+        )
 
     # Deprecated APIs
 
