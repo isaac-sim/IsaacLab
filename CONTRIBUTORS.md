@@ -141,6 +141,7 @@ Guidelines for modifications:
 * Jiakai Zhang
 * Jichuan Hu
 * jih0
+* Jiming Yang
 * Jinghuan Shang
 * Jingzhou Liu
 * Jinqi Wei
