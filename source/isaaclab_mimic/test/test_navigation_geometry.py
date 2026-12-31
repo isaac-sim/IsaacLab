@@ -33,7 +33,7 @@ def test_navigation_map_geometry():
     assert not omap.check_world_point_in_freespace(Point2d(0.55, 0.55))
     omap.data[0, 0] = OccupancyMapDataValue.UNKNOWN
     assert not omap.check_world_point_in_freespace(Point2d(0.05, 1.05))
-    for meters, radius in [(0.02, 0), (0.1, 1), (0.31, 3)]:
+    for meters, radius in [(0.02, 0), (0.1, 1), (0.3, 3), (0.31, 3)]:
         buffered = omap.buffered_meters(meters).occupied_mask()
         rows, cols = np.nonzero(buffered)
         assert (rows.min(), rows.max(), cols.min(), cols.max()) == (5 - radius, 5 + radius) * 2
