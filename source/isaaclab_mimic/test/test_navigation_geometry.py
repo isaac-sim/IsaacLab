@@ -142,6 +142,15 @@ def test_path_uses_gap_and_avoids_blocked_corners() -> None:
     assert plan_path(start, _NavigationPose(0.75, -0.75), blocked) is None
 
 
+def test_path_leaves_clearance_buffer_around_start() -> None:
+    """A route can leave a passage whose walls put the start and the cells ahead inside the clearance buffer."""
+    free = np.ones((11, 16), dtype=bool)
+    free[[4, 6], :4] = False
+    grid = OccupancyMap.from_masks(free, ~free, resolution=0.05, origin=(0.0, 0.0, 0.0))
+    start, end = _NavigationPose(0.125, 0.275), _NavigationPose(0.625, 0.275)
+    assert plan_path(start, end, grid, clearance=0.15) is not None
+
+
 def test_straight_route_supports_pure_pursuit() -> None:
     grid = OccupancyMap.make_empty((-1.0, -1.0), (3.0, 1.0), 0.5)
     start, end = _NavigationPose(-0.75, 0.25), _NavigationPose(2.25, 0.25)
