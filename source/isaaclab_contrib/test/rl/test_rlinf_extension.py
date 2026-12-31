@@ -322,7 +322,7 @@ def test_episode_success_distinguishes_failure_and_timeout(
 
 @pytest.mark.parametrize("explicit_success", [True, False], ids=["terminal-capture", "unchanged-config"])
 def test_success_configuration_enables_terminal_capture(explicit_success, set_config_env, monkeypatch) -> None:
-    """Constructed simulator environments capture final observations only when required."""
+    """Constructed simulator environments declare the final-observation step only when required."""
     import contextlib
 
     import gymnasium as gym
@@ -337,14 +337,14 @@ def test_success_configuration_enables_terminal_capture(explicit_success, set_co
     worker = ext._create_generic_env_wrapper("test")(
         OmegaConf.create({"isaaclab": options, "init_params": {"num_envs": 3}}), 3, 0, 1, None
     )
-    cfg = types.SimpleNamespace(compute_final_obs=False)
+    cfg = types.SimpleNamespace(step_fn=None)
     monkeypatch.setattr(isaaclab_tasks.utils, "parse_env_cfg", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(isaaclab.cli, "load_external_tasks", lambda: None)
     monkeypatch.setattr(isaaclab.app, "launch_simulation", lambda *args, **kwargs: contextlib.nullcontext())
     monkeypatch.setattr(gym, "make", lambda *args, **kwargs: types.SimpleNamespace(unwrapped=kwargs["cfg"]))
     env, runtime = worker._make_env_function()()
     try:
-        assert env.compute_final_obs is explicit_success
+        assert env.step_fn is (ext._final_obs_step if explicit_success else None)
     finally:
         runtime.close()
 

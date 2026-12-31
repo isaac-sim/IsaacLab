@@ -1098,30 +1098,16 @@ def _prepare_env_cfg(
     return env_cfg, success_term, selected_cameras
 
 
-def _reset_replay_environment(env: gym.Env, *, reset_recorder: bool) -> None:
-    """Reset replay-owned environment state without tearing down the solver or leased XR stage."""
-    if reset_recorder:
-        env.recorder_manager.reset()
-    env.reset()
-
-
 def _handle_reset(env: gym.Env, teleop_interface: "IsaacTeleopDevice") -> None:
     """Run the full env+teleop reset cycle used by ``record_demos.py``.
 
-    Mirrors :func:`isaaclab_teleop.entrypoints.record_demos.handle_reset` (sans the
-    instruction-display update, which the headless replay agent doesn't
-    own). ``env.recorder_manager.reset()`` is a no-op when no recorders are
-    configured (the default for this script), but kept for parity with
-    record_demos.py so future recorder additions don't have to re-derive the
-    call sequence. ``env.sim.reset()`` is intentionally omitted so the physics
-    solver and any stage leased to the XR worker stay alive.
     A recorded RESET has already been processed by the control channel, so
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset` cannot reset retargeters here.
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.notify_reset` does, and withholds
     actions computed before the environment reset, as in the live agent.
     """
     print("Resetting environment...")
-    _reset_replay_environment(env, reset_recorder=True)
+    env.reset()
     teleop_interface.reset()
     teleop_interface.notify_reset()
 
@@ -1343,7 +1329,7 @@ def _run_single_replay(  # noqa: C901
 
     with _patched_sim_render(), teleop_interface:
         # Retain the constructed solver and any stage leased to the XR worker.
-        _reset_replay_environment(env, reset_recorder=False)
+        env.reset()
         teleop_interface.reset()
         # Locally started legacy captures have no recorded START message.
         if args_cli.start_on_replay:
