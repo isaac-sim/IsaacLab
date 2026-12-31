@@ -17,7 +17,6 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
-from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.markers import FRAME_MARKER_CFG, SPHERE_MARKER_CFG, VisualizationMarkersCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -35,6 +34,7 @@ from isaaclab_tasks.core.cabinet.config.franka.joint_pos_env_cfg import FrankaCa
 from isaaclab_tasks.core.reach.config.ur_10.joint_pos_env_cfg import UR10ReachEnvCfg
 
 from . import mdp
+from .selection_utils import SceneEntitySelectionCfg
 
 _LIFT_ROBOT = "robot"
 _LIFT_OBJECT = "object"
@@ -43,18 +43,18 @@ _CABINET = "cabinet"
 _REACH_ROBOT = "robot_2"
 
 
-TASK_ASSETS = tuple(SceneEntityCfg(name) for name in (_LIFT_ROBOT, _CABINET_ROBOT, _REACH_ROBOT))
-LIFT_ROBOT = SceneEntityCfg(_LIFT_ROBOT, body_names="openarm_ee_tcp")
-LIFT_JOINTS = SceneEntityCfg(_LIFT_ROBOT, joint_names=["openarm_joint.*", "openarm_finger_joint.*"])
-LIFT_OBJECT = SceneEntityCfg(_LIFT_OBJECT)
-CABINET_ROBOT = SceneEntityCfg(
+TASK_ASSETS = tuple(SceneEntitySelectionCfg(name) for name in (_LIFT_ROBOT, _CABINET_ROBOT, _REACH_ROBOT))
+LIFT_ROBOT = SceneEntitySelectionCfg(_LIFT_ROBOT, body_names="openarm_ee_tcp")
+LIFT_JOINTS = SceneEntitySelectionCfg(_LIFT_ROBOT, joint_names=["openarm_joint.*", "openarm_finger_joint.*"])
+LIFT_OBJECT = SceneEntitySelectionCfg(_LIFT_OBJECT)
+CABINET_ROBOT = SceneEntitySelectionCfg(
     _CABINET_ROBOT,
     body_names=["panda_hand", "panda_leftfinger", "panda_rightfinger"],
     joint_names="panda_finger_.*",
     preserve_order=True,
 )
-CABINET = SceneEntityCfg(_CABINET, body_names="drawer_handle_top", joint_names="drawer_top_joint")
-REACH_ROBOT = SceneEntityCfg(_REACH_ROBOT, body_names="ee_link")
+CABINET = SceneEntitySelectionCfg(_CABINET, body_names="drawer_handle_top", joint_names="drawer_top_joint")
+REACH_ROBOT = SceneEntitySelectionCfg(_REACH_ROBOT, body_names="ee_link")
 
 
 def _frame_marker_cfg(prim_path: str) -> VisualizationMarkersCfg:
@@ -134,7 +134,7 @@ class CommandsCfg:
     """Goal commands for lift and reach environments."""
 
     lift_pose = mdp.SelectedUniformPoseCommandCfg(
-        reference_cfg=SceneEntityCfg(_LIFT_ROBOT),
+        reference_cfg=SceneEntitySelectionCfg(_LIFT_ROBOT),
         tracked_cfg=LIFT_OBJECT,
         resampling_time_range=(5.0, 5.0),
         goal_pose_visualizer_cfg=_sphere_marker_cfg("/Visuals/Command/lift_pose/goal", (0.0, 1.0, 0.0)),
@@ -149,7 +149,7 @@ class CommandsCfg:
         ),
     )
     reach_pose = mdp.SelectedUniformPoseCommandCfg(
-        reference_cfg=SceneEntityCfg(_REACH_ROBOT),
+        reference_cfg=SceneEntitySelectionCfg(_REACH_ROBOT),
         tracked_cfg=REACH_ROBOT,
         resampling_time_range=(4.0, 4.0),
         goal_pose_visualizer_cfg=_frame_marker_cfg("/Visuals/Command/reach_pose/goal"),
@@ -191,11 +191,11 @@ class ObservationsCfg:
 
         cabinet_joint_pos = ObsTerm(
             func=mdp.selected_joint_pos_rel,
-            params={"asset_cfg": SceneEntityCfg(_CABINET_ROBOT, joint_names=".*")},
+            params={"asset_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT, joint_names=".*")},
         )
         cabinet_joint_vel = ObsTerm(
             func=mdp.selected_joint_vel_rel,
-            params={"asset_cfg": SceneEntityCfg(_CABINET_ROBOT, joint_names=".*")},
+            params={"asset_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT, joint_names=".*")},
         )
         cabinet_drawer = ObsTerm(func=mdp.cabinet_drawer_state, params={"cabinet_cfg": CABINET})
         cabinet_ee_handle = ObsTerm(
@@ -205,11 +205,11 @@ class ObservationsCfg:
 
         reach_joint_pos = ObsTerm(
             func=mdp.selected_joint_pos_rel,
-            params={"asset_cfg": SceneEntityCfg(_REACH_ROBOT, joint_names=".*")},
+            params={"asset_cfg": SceneEntitySelectionCfg(_REACH_ROBOT, joint_names=".*")},
         )
         reach_joint_vel = ObsTerm(
             func=mdp.selected_joint_vel_rel,
-            params={"asset_cfg": SceneEntityCfg(_REACH_ROBOT, joint_names=".*")},
+            params={"asset_cfg": SceneEntitySelectionCfg(_REACH_ROBOT, joint_names=".*")},
         )
         reach_command = ObsTerm(func=base_mdp.generated_commands, params={"command_name": "reach_pose"})
 
@@ -230,11 +230,11 @@ class EventCfg:
         func=mdp.reset_multitask_scene,
         mode="reset",
         params={
-            "lift_robot_cfg": SceneEntityCfg(_LIFT_ROBOT),
+            "lift_robot_cfg": SceneEntitySelectionCfg(_LIFT_ROBOT),
             "lift_object_cfg": LIFT_OBJECT,
-            "cabinet_robot_cfg": SceneEntityCfg(_CABINET_ROBOT),
-            "cabinet_cfg": SceneEntityCfg(_CABINET),
-            "reach_robot_cfg": SceneEntityCfg(_REACH_ROBOT),
+            "cabinet_robot_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT),
+            "cabinet_cfg": SceneEntitySelectionCfg(_CABINET),
+            "reach_robot_cfg": SceneEntitySelectionCfg(_REACH_ROBOT),
         },
     )
 
@@ -280,7 +280,7 @@ class RewardsCfg:
         func=mdp.selected_action_rate_l2,
         weight=-0.00001,
         params={
-            "task_asset_cfg": SceneEntityCfg(_LIFT_ROBOT),
+            "task_asset_cfg": SceneEntitySelectionCfg(_LIFT_ROBOT),
             "action_term_names": ("lift_arm_action", "lift_gripper_action"),
         },
     )
@@ -338,14 +338,14 @@ class RewardsCfg:
         func=mdp.selected_action_rate_l2,
         weight=-0.01,
         params={
-            "task_asset_cfg": SceneEntityCfg(_CABINET_ROBOT),
+            "task_asset_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT),
             "action_term_names": ("cabinet_arm_action", "cabinet_gripper_action"),
         },
     )
     cabinet_joint_vel = RewTerm(
         func=mdp.selected_joint_vel_l2,
         weight=-0.0001,
-        params={"asset_cfg": SceneEntityCfg(_CABINET_ROBOT), "max_velocity": 50.0},
+        params={"asset_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT), "max_velocity": 50.0},
     )
 
     reach_position = RewTerm(
@@ -366,17 +366,17 @@ class RewardsCfg:
     reach_action_rate = RewTerm(
         func=mdp.selected_action_rate_l2,
         weight=-0.0001,
-        params={"task_asset_cfg": SceneEntityCfg(_REACH_ROBOT), "action_term_names": ("reach_action",)},
+        params={"task_asset_cfg": SceneEntitySelectionCfg(_REACH_ROBOT), "action_term_names": ("reach_action",)},
     )
     reach_action_l2 = RewTerm(
         func=mdp.selected_action_l2,
         weight=-0.005,
-        params={"task_asset_cfg": SceneEntityCfg(_REACH_ROBOT), "action_term_names": ("reach_action",)},
+        params={"task_asset_cfg": SceneEntitySelectionCfg(_REACH_ROBOT), "action_term_names": ("reach_action",)},
     )
     reach_joint_vel = RewTerm(
         func=mdp.selected_joint_vel_l2,
         weight=-0.0001,
-        params={"asset_cfg": SceneEntityCfg(_REACH_ROBOT)},
+        params={"asset_cfg": SceneEntitySelectionCfg(_REACH_ROBOT)},
     )
 
 
@@ -400,7 +400,7 @@ class TerminationsCfg:
     cabinet_state_invalid = DoneTerm(
         func=mdp.articulation_state_invalid,
         params={
-            "asset_cfg": SceneEntityCfg(_CABINET_ROBOT, joint_names=".*"),
+            "asset_cfg": SceneEntitySelectionCfg(_CABINET_ROBOT, joint_names=".*"),
             "max_joint_velocity": 50.0,
             "joint_position_margin": 0.1,
         },

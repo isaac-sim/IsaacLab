@@ -10,16 +10,9 @@ import torch
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.utils import index_fill_
 
-from .selection_utils import build_asset_selections
-
 
 class MultitaskManipulationEnv(ManagerBasedRLEnv):
     """Manager-based manipulation environment whose assets occupy partial physics views."""
-
-    def load_managers(self) -> None:
-        """Resolve the physics views once before constructing the task terms."""
-        self.selections = build_asset_selections(self.scene)
-        super().load_managers()
 
     def _reset_idx(self, env_ids: torch.Tensor | slice) -> None:
         """Reset only the instances present in the requested environments.
@@ -30,11 +23,7 @@ class MultitaskManipulationEnv(ManagerBasedRLEnv):
         global_env_ids = self.scene._ALL_INDICES[env_ids]
 
         self.curriculum_manager.compute(env_ids=global_env_ids)
-        for asset_name, asset in (*self.scene.articulations.items(), *self.scene.rigid_objects.items()):
-            instance_ids, _ = self.selections[asset_name].select(global_env_ids)
-            if instance_ids.numel():
-                asset.reset(instance_ids)
-
+        # The multitask reset event clears each asset using the same local IDs as its state writes.
         if "reset" in self.event_manager.available_modes:
             env_step_count = self._sim_step_counter // self.cfg.decimation
             self.event_manager.apply(mode="reset", env_ids=global_env_ids, global_env_step_count=env_step_count)

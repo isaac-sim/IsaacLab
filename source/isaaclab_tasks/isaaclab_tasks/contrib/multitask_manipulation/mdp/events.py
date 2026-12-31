@@ -11,27 +11,27 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import SceneEntityCfg
+from ..selection_utils import SceneEntitySelectionCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
-
-    from ..multitask_env import MultitaskManipulationEnv
+    from isaaclab.envs import ManagerBasedEnv
 
 
 def _reset_articulation(
-    env: MultitaskManipulationEnv,
+    env: ManagerBasedEnv,
     env_ids: torch.Tensor | slice,
-    cfg: SceneEntityCfg,
+    cfg: SceneEntitySelectionCfg,
     *,
     joint_offset: tuple[float, float] | None = None,
     joint_scale: tuple[float, float] | None = None,
 ) -> None:
     """Reset the root, joints and actuator targets for the same selected instances."""
-    ids, selected_env_ids = env.selections[cfg.name].select(env_ids)
+    ids, selected_env_ids = cfg.select(env_ids)
     if ids.numel() == 0:
         return
     asset: Articulation = env.scene[cfg.name]
+    asset.reset(ids)
     root_pose = asset.data.default_root_pose.torch[ids]
     root_pose[:, :3] += env.scene.env_origins[selected_env_ids]
     asset.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=ids)
@@ -57,13 +57,13 @@ def _reset_articulation(
 
 
 def reset_multitask_scene(
-    env: MultitaskManipulationEnv,
+    env: ManagerBasedEnv,
     env_ids: torch.Tensor | slice,
-    lift_robot_cfg: SceneEntityCfg,
-    lift_object_cfg: SceneEntityCfg,
-    cabinet_robot_cfg: SceneEntityCfg,
-    cabinet_cfg: SceneEntityCfg,
-    reach_robot_cfg: SceneEntityCfg,
+    lift_robot_cfg: SceneEntitySelectionCfg,
+    lift_object_cfg: SceneEntitySelectionCfg,
+    cabinet_robot_cfg: SceneEntitySelectionCfg,
+    cabinet_cfg: SceneEntitySelectionCfg,
+    reach_robot_cfg: SceneEntitySelectionCfg,
 ) -> None:
     """Reset each articulation's root and joints together, then sample the lift object's pose."""
     _reset_articulation(env, env_ids, lift_robot_cfg)
@@ -72,9 +72,10 @@ def reset_multitask_scene(
     _reset_articulation(env, env_ids, reach_robot_cfg, joint_scale=(0.75, 1.25))
 
     lift_object: RigidObject = env.scene[lift_object_cfg.name]
-    object_ids, object_env_ids = env.selections[lift_object_cfg.name].select(env_ids)
+    object_ids, object_env_ids = lift_object_cfg.select(env_ids)
     if object_ids.numel() == 0:
         return
+    lift_object.reset(object_ids)
     object_pose = lift_object.data.default_root_pose.torch[object_ids]
     object_pose[:, :3] += env.scene.env_origins[object_env_ids]
     object_pose[:, 0] += torch.empty(len(object_ids), device=env.device).uniform_(-0.1, 0.1)

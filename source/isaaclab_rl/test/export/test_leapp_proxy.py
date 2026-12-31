@@ -847,11 +847,17 @@ def test_command_metadata_preserves_labels_without_spatial_binding(monkeypatch, 
     elif command_type == "selected_pose":
         from isaaclab_tasks.contrib.multitask_manipulation.mdp.commands import SelectedUniformPoseCommand
         from isaaclab_tasks.contrib.multitask_manipulation.mdp.commands_cfg import SelectedUniformPoseCommandCfg
+        from isaaclab_tasks.contrib.multitask_manipulation.selection_utils import SceneEntitySelectionCfg
 
+        robot.device, robot.num_instances = "cpu", 1
+        robot.root_view = SimpleNamespace(prim_paths=["/World/envs/env_0/Robot"])
+        env.scene = _TestScene(env.scene)
+        env.scene.num_envs = 1
+        env.scene.cloner_cfg = SimpleNamespace(clone_template="/World/envs/env_{}")
         cfg = SelectedUniformPoseCommandCfg(
             resampling_time_range=(1.0, 1.0),
-            reference_cfg=SceneEntityCfg("robot"),
-            tracked_cfg=SceneEntityCfg("robot"),
+            reference_cfg=SceneEntitySelectionCfg("robot"),
+            tracked_cfg=SceneEntitySelectionCfg("robot"),
             ranges=SelectedUniformPoseCommandCfg.Ranges(
                 pos_x=(0.0, 0.0), pos_y=(0.0, 0.0), pos_z=(0.0, 0.0), roll=(0.0, 0.0), pitch=(0.0, 0.0), yaw=(0.0, 0.0)
             ),

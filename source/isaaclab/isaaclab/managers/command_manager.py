@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import torch
 from prettytable import PrettyTable
 
-from ..utils import index_fill_, instantiate
+from ..utils import index_fill_
 from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import CommandTermCfg
@@ -369,14 +369,7 @@ class CommandManager(ManagerBase):
                     f"Configuration for the term '{term_name}' is not of type CommandTermCfg."
                     f" Received: '{type(term_cfg)}'."
                 )
-            self._register_term(term_name, term_cfg)
+            self._register_term(term_name, term_cfg, CommandTerm)
             debug_vis |= term_cfg.debug_vis
         if not isinstance(self.cfg, dict):
             self.cfg.debug_vis = debug_vis
-
-    def _process_term_cfg_at_play(self, term_name: str, term_cfg: object):
-        super()._process_term_cfg_at_play(term_name, term_cfg)
-        term = instantiate(term_cfg, self._env)
-        if not isinstance(term, CommandTerm):
-            raise TypeError(f"Returned object for the term '{term_name}' is not of type CommandTerm.")
-        self._terms[term_name] = term

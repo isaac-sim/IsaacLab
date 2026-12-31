@@ -18,7 +18,8 @@ from isaaclab.utils.leapp import POSE7_ELEMENT_NAMES
 from isaaclab.utils.math import combine_frame_transforms, quat_from_euler_xyz, quat_unique
 
 if TYPE_CHECKING:
-    from ..multitask_env import MultitaskManipulationEnv
+    from isaaclab.envs import ManagerBasedRLEnv
+
     from .commands_cfg import SelectedUniformPoseCommandCfg
 
 
@@ -27,7 +28,7 @@ class SelectedUniformPoseCommand(CommandTerm):
 
     cfg: SelectedUniformPoseCommandCfg
 
-    def __init__(self, cfg: SelectedUniformPoseCommandCfg, env: MultitaskManipulationEnv):
+    def __init__(self, cfg: SelectedUniformPoseCommandCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
         self.cfg.cmd_kind = self.cfg.cmd_kind or "frame/pose"
         self.cfg.element_names = self.cfg.element_names or POSE7_ELEMENT_NAMES.copy()
@@ -41,7 +42,7 @@ class SelectedUniformPoseCommand(CommandTerm):
         return self.pose_command
 
     def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
-        _, selected_env_ids = self._env.selections[self.cfg.reference_cfg.name].select(env_ids)
+        _, selected_env_ids = self.cfg.reference_cfg.select(env_ids)
         ranges = self.cfg.ranges
         sample = torch.empty(len(selected_env_ids), device=self.device)
         self.pose_command[selected_env_ids, 0] = sample.uniform_(*ranges.pos_x)
@@ -73,7 +74,7 @@ class SelectedUniformPoseCommand(CommandTerm):
             return
 
         reference_pose_w = self._reference.data.root_link_pose_w.torch
-        env_ids = self._env.selections[self.cfg.reference_cfg.name].env_ids
+        env_ids = self.cfg.reference_cfg.env_ids
         command = self.pose_command[env_ids]
         goal_pos_w, goal_quat_w = combine_frame_transforms(
             reference_pose_w[:, :3], reference_pose_w[:, 3:7], command[:, :3], command[:, 3:]
@@ -92,5 +93,5 @@ class SelectedUniformPoseCommand(CommandTerm):
         self.current_pose_visualizer.visualize(
             tracked_pose_w[:, :3],
             tracked_pose_w[:, 3:7],
-            environment_ids=self._env.selections[self.cfg.tracked_cfg.name].env_ids,
+            environment_ids=self.cfg.tracked_cfg.env_ids,
         )
