@@ -12,7 +12,7 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from copy import copy
 from typing import Any, TypeVar
 
@@ -24,6 +24,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
+from .. import sim as sim_utils
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
@@ -290,6 +291,8 @@ def launch_simulation(
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
     Resolves configured consumers and registers required schemas before stage creation.
+    On exit, closes simulations created in this launch in reverse order. Other launches and
+    worker threads manage their own simulations.
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 
@@ -318,14 +321,6 @@ def launch_simulation(
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
-    from ..sim.simulation_context import SimulationContext
-
-    with ExitStack() as scope:
+    with sim_utils.SimulationContext.launch_scope() as scope:
         resolved, _ = _resolve_launch(cfg, launcher_args, scope=scope)
-        previous_context = SimulationContext.instance()
-        try:
-            yield resolved
-        finally:
-            context = SimulationContext.instance()
-            if context is not None and context is not previous_context:
-                SimulationContext.clear_instance()
+        yield resolved

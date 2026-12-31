@@ -30,7 +30,7 @@ environment uses the Newton backend:
 ```bash
 uv sync
 ```
-{% if isaaclab_sources %}
+{% if isaaclab_source_path %}
 
 This project's `pyproject.toml` uses editable relative paths to an Isaac Lab source checkout. Update
 `[tool.uv.sources]` if either directory moves.

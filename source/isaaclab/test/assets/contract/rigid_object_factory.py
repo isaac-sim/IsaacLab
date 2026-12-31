@@ -126,13 +126,12 @@ def _newton_collection(num_instances: int, num_bodies: int, device: str, monkeyp
 def _ovphysx_collection(num_instances: int, num_bodies: int, device: str, monkeypatch: pytest.MonkeyPatch):
     manager = ovphysx_manager()
     body_names = [f"object_{i}" for i in range(num_bodies)]
-    # Articulation-mode bindings without joints give the (N, B, ...) tensors of a collection.
     bindings = MockOvPhysxBindingSet(
         num_instances=num_instances,
         num_joints=0,
         num_bodies=num_bodies,
         body_names=body_names,
-        asset_kind="articulation",
+        asset_kind="rigid_object_collection",
     )
     bindings.set_random_data()
 
@@ -141,7 +140,6 @@ def _ovphysx_collection(num_instances: int, num_bodies: int, device: str, monkey
     collection._device = device
     collection._ovphysx = MagicMock()
     collection._root_view = bindings.view
-    collection._bindings = bindings.bindings
     collection._num_instances = num_instances
     collection._num_bodies = num_bodies
     collection._body_names_list = body_names
@@ -149,8 +147,6 @@ def _ovphysx_collection(num_instances: int, num_bodies: int, device: str, monkey
     collection._data = ovphysx_assets.RigidObjectCollectionData(
         bindings.view, num_bodies, device, backend_manager=manager
     )
-    collection._data.num_instances = num_instances
-    collection._data.num_bodies = num_bodies
     collection._data._is_primed = True
     collection._create_buffers()
     finish_shell(collection)

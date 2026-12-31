@@ -75,8 +75,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._root_view: ArticulationView = weakref.proxy(root_view)
         self.num_instances = self._root_view.count // num_bodies
 
-        # Set initial time stamp
-        self._sim_timestamp = 0.0
         self._is_primed = False
 
         # Bind ``GRAVITY_VEC_W`` to Newton's per-env ``model.gravity`` (m/s^2); the
@@ -128,13 +126,8 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         Args:
             dt: The time step for the update. This must be a positive value.
         """
-        # update the simulation timestamp
-        self._sim_timestamp += dt
         # Replaying an outer capture of the step skips the backend's timestamp increments, so invalidate here.
         self._backend_manager.backend.timestamp += 1
-        # Trigger an update of the body com acceleration buffer at a higher frequency
-        # since we do finite differencing.
-        self.body_com_acc_w
 
     def _reset_pose(self) -> None:
         """Invalidate pose-dependent caches after an authoritative state write."""
@@ -337,24 +330,9 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         Shape is (num_instances, num_bodies), dtype = wp.spatial_vectorf. In torch this resolves to
         (num_instances, num_bodies, 6).
         This quantity is the acceleration of the rigid bodies' center of mass frame relative to the world.
+
+        Averaged over the last Newton backend step, including any internal decimation.
         """
-        if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            # Finite-difference over the elapsed time, which spans the decimation when Newton owns it.
-            time_elapsed = self._sim_timestamp - self._body_com_acc_w.timestamp
-            wp.launch(
-                shared_kernels.derive_body_acceleration_from_body_com_velocities,
-                dim=(self.num_instances, self.num_bodies),
-                device=self.device,
-                inputs=[
-                    self.body_com_vel_w.warp,
-                    time_elapsed,
-                    self._previous_body_com_vel,
-                ],
-                outputs=[
-                    self._body_com_acc_w.data,
-                ],
-            )
-            self._body_com_acc_w.timestamp = self._sim_timestamp
         return self._body_com_acc_w_ta
 
     @property
@@ -695,12 +673,13 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         per world) corresponds to the different body types. This gives us direct 2D bindings into
         Newton's state with no scatter/gather overhead.
         """
-        state_0 = self._backend_manager.backend.state_0
-        model = self._backend_manager.backend.model
+        backend = self._backend_manager.backend
+        state_0, model = backend.state_0, backend.model
 
         # Root transforms/velocities are (num_envs, num_bodies) — direct 2D bindings
         self._sim_bind_body_link_pose_w = self._root_view.get_root_transforms(state_0)
         self._sim_bind_body_com_vel_w = self._root_view.get_root_velocities(state_0)
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, :, 0]
         # Attributes have a trailing link dim of 1: (num_envs, num_bodies, 1) -> [:, :, 0]
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, :, 0]
         self._sim_bind_body_external_wrench = self._root_view.get_attribute("body_f", state_0)[:, :, 0]
@@ -734,7 +713,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_com_pose_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.transformf, device=device))
         # -- com frame w.r.t. world frame
         self._body_com_pose_w = TimestampedBuffer(wp.empty(body_shape, dtype=wp.transformf, device=device))
-        self._body_com_acc_w = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.spatial_vectorf, device=device))
         # -- combined state (these are cached as they concatenate)
         self._body_state_w = TimestampedBuffer(wp.empty(body_shape, dtype=vec13f, device=device))
         self._body_link_state_w = TimestampedBuffer(wp.empty(body_shape, dtype=vec13f, device=device))
@@ -753,9 +731,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_com_lin_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._body_com_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
 
-        # -- Initialize history for finite differencing
-        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
-
         # Bind public arrays once for this model generation.
         self._body_link_pose_w_ta = ProxyArray(self._sim_bind_body_link_pose_w)
         self._body_com_vel_w_ta = ProxyArray(self._sim_bind_body_com_vel_w)
@@ -768,7 +743,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         # Category 2: TimestampedBuffer properties
         self._body_link_vel_w_ta = ProxyArray(self._body_link_vel_w.data)
         self._body_com_pose_w_ta = ProxyArray(self._body_com_pose_w.data)
-        self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
+        self._body_com_acc_w_ta = ProxyArray(self._sim_bind_body_com_acc_w)
         self._body_com_pose_b_ta = ProxyArray(self._body_com_pose_b.data)
         self._projected_gravity_b_ta = ProxyArray(self._projected_gravity_b.data)
         self._heading_w_ta = ProxyArray(self._heading_w.data)

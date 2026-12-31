@@ -119,7 +119,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
 
     import contextlib
     import os
-    import re
     from datetime import datetime
 
     from isaaclab.app import launch_simulation
@@ -346,7 +345,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 max_iterations=agent_cfg.max_iterations,
             )
 
-            checkpoint_path = get_checkpoint_path(log_root_path, re.escape(os.path.basename(log_dir)), r"model_.*\.pt")
+            checkpoint_path = get_checkpoint_path(log_dir, run_dir=None, checkpoint=r"model_.*\.pt")
             video_path = os.path.join(log_dir, "videos") if getattr(args_cli, "video", False) else None
 
             bundle = builders.build_training_bundle(
