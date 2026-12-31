@@ -326,20 +326,17 @@ class MockOvPhysxBindingSet:
         num_fixed_tendons: int = 0,
         num_spatial_tendons: int = 0,
         *,
-        asset_kind: Literal["articulation", "rigid_object"] = "articulation",
+        asset_kind: Literal["articulation", "rigid_object", "rigid_object_collection"] = "articulation",
     ):
         from isaaclab_ov import tensor_types as TT
 
-        if asset_kind == "rigid_object":
-            if num_joints != 0 or num_bodies != 1 or num_fixed_tendons != 0 or num_spatial_tendons != 0:
-                raise ValueError(
-                    "asset_kind='rigid_object' requires num_joints=0, num_bodies=1, "
-                    "num_fixed_tendons=0, num_spatial_tendons=0; got "
-                    f"num_joints={num_joints}, num_bodies={num_bodies}, "
-                    f"num_fixed_tendons={num_fixed_tendons}, "
-                    f"num_spatial_tendons={num_spatial_tendons}"
-                )
-            N = num_instances
+        if asset_kind in ("rigid_object", "rigid_object_collection"):
+            if num_joints or num_fixed_tendons or num_spatial_tendons:
+                raise ValueError("Rigid bodies have no joints or tendons.")
+            if asset_kind == "rigid_object" and num_bodies != 1:
+                raise ValueError("A rigid object requires exactly one body.")
+            # Fused collections expose one rigid-body row per (body, environment).
+            N = num_instances * num_bodies
             if body_names is None:
                 body_names = ["base_link"]
             common = dict(
@@ -363,6 +360,17 @@ class MockOvPhysxBindingSet:
                 TT.RIGID_BODY_INERTIA: MockTensorBinding(TT.RIGID_BODY_INERTIA, (N, 9), **common),
             }
             self.bindings[TT.RIGID_BODY_ACCELERATION] = MockTensorBinding(TT.RIGID_BODY_ACCELERATION, (N, 6), **common)
+            if asset_kind == "rigid_object_collection":
+                self.bindings = {
+                    TT.LINK_POSE: self.bindings[TT.RIGID_BODY_POSE],
+                    TT.LINK_VELOCITY: self.bindings[TT.RIGID_BODY_VELOCITY],
+                    TT.LINK_ACCELERATION: self.bindings[TT.RIGID_BODY_ACCELERATION],
+                    TT.LINK_WRENCH: self.bindings[TT.RIGID_BODY_WRENCH],
+                    TT.BODY_MASS: self.bindings[TT.RIGID_BODY_MASS],
+                    TT.BODY_COM_POSE: self.bindings[TT.RIGID_BODY_COM_POSE],
+                    TT.BODY_INERTIA: self.bindings[TT.RIGID_BODY_INERTIA],
+                }
+                return
             self.bindings[TT.RIGID_BODY_INV_MASS] = MockTensorBinding(TT.RIGID_BODY_INV_MASS, (N,), **common)
             self.bindings[TT.RIGID_BODY_INV_INERTIA] = MockTensorBinding(TT.RIGID_BODY_INV_INERTIA, (N, 9), **common)
             return

@@ -305,7 +305,7 @@ class OvPhysxFrameView(BaseFrameView):
 
         stage = sim_utils.get_current_stage() if stage is None else stage
         self._stage = stage
-        sim = sim_utils.SimulationContext.instance()
+        sim = sim_utils.SimulationContext.from_stage(stage)
         plan = sim.get_clone_plan() if sim is not None else None
         self._clone_plan = plan
         matches = []

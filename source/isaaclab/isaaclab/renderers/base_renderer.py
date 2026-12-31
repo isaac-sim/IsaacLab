@@ -237,7 +237,7 @@ class BaseRenderer(ABC):
         A renderer is shared by every camera whose configuration resolves to it (see
         :meth:`~isaaclab.sim.SimulationContext.get_or_create_backend`), so state it owns
         outlives any single camera and cannot be released from :meth:`cleanup`.
-        :meth:`~isaaclab.sim.SimulationContext.clear_instance` calls this once at
+        :meth:`~isaaclab.sim.SimulationContext.close` calls this once at
         simulation teardown, while the stage and the underlying renderer backend are still alive.
 
         The default implementation is a no-op, for backends whose state lives entirely on the

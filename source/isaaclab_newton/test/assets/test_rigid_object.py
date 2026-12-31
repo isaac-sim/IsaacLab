@@ -851,7 +851,7 @@ def test_body_link_pose_w_fresh_after_root_pose_write(scene: _Scene) -> None:
     cube_object = scene.cube
     num_cubes = cube_object.num_instances
 
-    # Step once so that _sim_timestamp > 0 and caches are primed.
+    # Step once to prime the caches.
     scene.step()
 
     for writer in ("link_pose_to_sim_index", "link_pose_to_sim_mask", "com_pose_to_sim_index", "com_pose_to_sim_mask"):
@@ -1016,8 +1016,9 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         gravity[..., 2] = -9.81
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)
 
-        # An environment update may span multiple physics steps under Newton decimation.
-        scene.sim.step()
+        # Skipping an asset update must not average in the earlier zero-gravity step.
+        with world_gravity((0.0, 0.0, 0.0)):
+            scene.sim.step()
         scene.sim.step()
         object_collection.update(2 * scene.sim.cfg.dt)
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)
@@ -1045,6 +1046,29 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         expected_per_env = torch.nn.functional.normalize(new_gravity, dim=-1)
         expected = expected_per_env.unsqueeze(1).expand(-1, num_cubes, -1).contiguous()
         torch.testing.assert_close(object_collection.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_velocity_write_restarts_body_acceleration(scene: _Scene) -> None:
+    """A sideways velocity push and a stop both leave gravity as the sole acceleration."""
+    cube, collection = scene.cube, scene.collection
+    env_ids = torch.tensor([1], device=scene.device)
+    with world_gravity(_GRAVITY):
+        scene.step(5)
+        velocity = cube.data.root_vel_w.torch[env_ids]
+        velocity[:, 0] += 2.0
+        cube.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
+        collection.write_body_com_velocity_to_sim_index(
+            body_velocities=torch.zeros(1, 1, 6, device=scene.device),
+            env_ids=env_ids,
+            body_ids=torch.tensor([1], device=scene.device),
+        )
+        scene.step()
+    torch.testing.assert_close(cube.data.root_vel_w.torch[env_ids, 0], velocity[:, 0])
+    for asset in (cube, collection):
+        acceleration = asset.data.body_com_acc_w.torch
+        expected = torch.zeros_like(acceleration)
+        expected[..., 2] = -9.81
+        torch.testing.assert_close(acceleration, expected, atol=1e-4, rtol=1e-5)
 
 
 def test_object_state_properties(scene: _Scene) -> None:

@@ -663,6 +663,45 @@ The values and structure of a task can change while it runs, at the cost of what
 Measured on Go2 at 4096 worlds (MDP time per step, physics replaced by nothing): the plain task 64 µs, every reward
 weight and tracking width tunable 64 µs, all rewards switched 72 µs, the rewards in two stages of a sequence 74 µs.
 
+Editing a running scene
+^^^^^^^^^^^^^^^^^^^^^^^
+
+:meth:`~isaaclab_experimental.envs.MDP2Env.recompose` switches a running environment to another config, such as one
+with an object and a reward that reads it. A worker thread builds the new environment while the current one steps.
+
+.. code-block:: python
+
+   import copy
+
+   cfg = copy.copy(env.cfg)
+   cfg.scene = copy.copy(cfg.scene)
+   cfg.scene.target = target_cfg
+   cfg.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"inspect": inspect_reward}))
+   env.recompose(cfg, at="step")
+
+   while running:
+       env.step(actions)  # The first step that finds the new environment built switches to it.
+
+With ``at="step"``, episodes go on, with the root and joint states carried over by entity and joint name, so the actions
+must keep their width and a generated terrain must stay the same. With ``at="reset"``, the default, the next
+``env.reset()`` switches, and waits for the build if it is not done. The state of the MDP carries over in both cases, as
+in ``update_task``, which is faster where only the task changes. Errors of the build raise from ``step`` or ``reset``,
+and the environment keeps running as it was.
+
+- An entity whose ``init_state`` changed starts from the new one, and a changed gravity applies. What terms with an
+  ``init`` hook keep, such as default masses or the value that a ``Choice`` variation drew, starts over.
+- ``env.cfg`` is the new config after the switch. Get spaces and views again then, and do not change the config before.
+- Startup events run in the new scene. What events drew in the old model, such as randomized actuator gains, is lost: a
+  step edit goes on with the values of the config and the startup events until each world's next reset.
+- Sensor histories, solver caches, and the states and success statistics of
+  :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`, which are built for a scene, start over, and the first steps
+  compile and capture anew.
+- The worker shares the CPU and GPU with the steps, which slows them, and needs memory for both scenes. Startup hooks run
+  on it. As for any environment, a ``seed`` in the config reseeds the global random generators; None leaves them.
+- Only ``step`` and ``reset`` may launch Warp work during the build.
+- It needs Newton physics without a viewer or video recorders, and the same number of worlds. It does not apply to the
+  groups of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv`.
+
 
 Porting from Arena
 ------------------

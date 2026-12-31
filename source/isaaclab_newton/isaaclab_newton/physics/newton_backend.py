@@ -11,6 +11,7 @@ import contextlib
 import logging
 import math
 import re
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cache, partial
@@ -29,6 +30,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.timer import Timer
+from isaaclab.utils.warp.wrench import pack_body_wrench_to_world
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
@@ -46,8 +48,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+CAPTURE_LOCK = threading.RLock()
+"""Held while :func:`capture_graph` records: Warp's current stream is that of the process, so what another thread
+launches meanwhile would join the graph. Threads that step beside one that builds a scene hold it while they launch."""
+
 SiteEntry = tuple[int, None] | tuple[None, list[list[int]]]
 """Resolved site: ``(global_shape_index, None)`` for a global site, or ``(None, per_world_indices)``."""
+
+
+@wp.kernel(enable_backward=False)
+def _body_acceleration(
+    start: wp.array(dtype=wp.spatial_vectorf),
+    end: wp.array(dtype=wp.spatial_vectorf),
+    inv_dt: float,
+    acceleration: wp.array(dtype=wp.spatial_vectorf),
+):
+    body = wp.tid()
+    acceleration[body] = (end[body] - start[body]) * inv_dt
 
 
 @cache
@@ -95,6 +112,20 @@ def _flag_worlds(env_mask: wp.array(dtype=wp.bool), consume_mask: bool, world_ma
     world_mask[world] = True
     if consume_mask:
         env_mask[world] = False
+
+
+@wp.kernel(enable_backward=False)
+def _compose_body_forces(
+    world: wp.array(dtype=wp.spatial_vectorf),
+    local: wp.array(dtype=wp.spatial_vectorf),
+    poses: wp.array(dtype=wp.transformf),
+    out: wp.array(dtype=wp.spatial_vectorf),
+):
+    """Apply the body-local COM wrench at the current orientation alongside the world-fixed wrench."""
+    i = wp.tid()
+    wrench = local[i]
+    rotation = wp.transform_get_rotation(poses[i])
+    out[i] = world[i] + pack_body_wrench_to_world(wp.spatial_top(wrench), wp.spatial_bottom(wrench), rotation)
 
 
 @dataclass
@@ -354,11 +385,14 @@ class NewtonBackend:
         Args:
             cfg: Physics settings and device. :class:`NewtonCfg` physics makes this a simulation backend; any other
                 physics makes it render-only.
-            builder: Builder to finalize. Defaults to the simulation's shared builder for ``cfg.physics_cfg``.
+            builder: Builder to finalize. Defaults to the shared builder for ``cfg.physics_cfg`` of the current
+                stage's simulation.
             dt: Duration of one physics step [s]. Required for a simulation backend.
         """
         if builder is None:
-            builder = SimulationContext.instance().get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics_cfg))
+            builder = SimulationContext.from_stage().get_or_create_backend(
+                NewtonBuilderCfg(physics_cfg=cfg.physics_cfg)
+            )
         physics_cfg = cfg.physics_cfg
         sdf_cfg = (
             physics_cfg.collision_cfg.sdf_all_shapes
@@ -423,6 +457,13 @@ class NewtonBackend:
         """Warp determinism mode of the solver and collision pipeline."""
         self.state_1: State = self.model.state()
         """Next state written by the solver."""
+        # Only the velocity derivative is needed. A separate State gives ArticulationView the same
+        # body layout as the solver without adding transient measurements to the exported model.
+        self.state_derivative = State()
+        self.start_body_qd = None
+        if self.state_0.body_count:
+            self.start_body_qd = wp.empty_like(self.state_0.body_qd)
+            self.state_derivative.body_qd = wp.zeros_like(self.state_0.body_qd)
         self.control = self.model.control()
         """Joint targets and applied forces read by the solver."""
         self.solver: SolverBase | None = None
@@ -436,7 +477,9 @@ class NewtonBackend:
         self.contact_observables: SolverBase.Observables | None = None
         """Solver-owned contact forces when registered sensors require them."""
         self.staged_body_f: wp.array | None = None
-        """Body forces [N, N·m] written before the step, re-applied before every substep."""
+        """World-fixed COM wrenches held across solver substeps."""
+        self.local_wrenches: State | None = None
+        """Body-local COM wrenches. Only body_f is allocated, so asset views use the same indexing as state_0."""
         self.world_mask = wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
         """Worlds to reset; the final slot is Newton's global world, which Isaac Lab never resets."""
         self._non_finite_worlds = TimestampedBuffer(wp.zeros(self.model.world_count, dtype=wp.bool, device=self.device))
@@ -504,7 +547,9 @@ class NewtonBackend:
                 monitor.flush()
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
-            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
+            self.local_wrenches = None
+            self.state_derivative = self.start_body_qd = self.staged_body_f = None
+            self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
             self.graphs = {}
@@ -565,7 +610,7 @@ class NewtonBackend:
         self.contact_observables = outputs if self.contact_sensors else None
         self.select_observables(outputs, kinds)
         state_0 = self.state_0
-        self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
+        self.staged_body_f = None
         callbacks, self.solver_init_callbacks = self.solver_init_callbacks, []
         for callback in callbacks:
             callback()
@@ -662,6 +707,13 @@ class NewtonBackend:
         with wp.ScopedDevice(self.device):
             self.solver.notify_model_changed(flags)
         self.model_changes.clear()
+
+    def activate_local_wrenches(self) -> None:
+        """Reserve body-local forces only for multi-substep assets writing external wrenches."""
+        if self.num_substeps > 1 and self.local_wrenches is None:
+            self.local_wrenches = State()
+            self.local_wrenches.body_f = wp.zeros_like(self.state_0.body_f)
+            self.invalidate_graph()
 
     def activate_actuators(self) -> None:
         """Run the model's Newton actuators inside the step. Idempotent."""
@@ -796,19 +848,24 @@ class NewtonBackend:
         actuators = self.actuators
         with wp.ScopedDevice(self.device):
             self.forward()
+            # A single solve consumes body_f directly. Only repeated solves need a snapshot.
+            if self.staged_body_f is None and (self.num_substeps > 1 or (steps > 1 and not self.handles_actions)):
+                if self.state_0.body_count:
+                    self.staged_body_f = wp.empty_like(self.state_0.body_f)
+                    self.invalidate_graph()
             if actuators is None or actuators.is_all_graphable:
                 self._launch(("simulate", steps), self._simulate, steps)
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
-                self._stage_body_forces()
+                self._begin_step()
                 for i in range(steps):
                     self._launch("before_actuators", self._before_actuators)
                     actuators.step(self.state_0, self.control, self.dt)
                     # Only the final physics step supplies forces read by the sensors.
                     observables = self.contact_observables if i == steps - 1 else None
                     self._launch(("after_actuators", observables is not None), self._after_actuators, observables)
-                self._launch("finish_step", self._finish_step)
+                self._launch(("finish_step", steps), self._finish_step, steps)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
 
@@ -929,7 +986,7 @@ class NewtonBackend:
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
         actuators = self.actuators
-        self._stage_body_forces()
+        self._begin_step()
         for i in range(steps):
             self._before_actuators()
             if actuators is not None:
@@ -937,7 +994,14 @@ class NewtonBackend:
                 swap_state = steps % 2 == 0 or i < steps - 1
                 actuators.step(self.state_0, self.control, self.dt, swap_state=swap_state)
             self._after_actuators(self.contact_observables if i == steps - 1 else None)
-        self._finish_step()
+        self._finish_step(steps)
+
+    def _begin_step(self) -> None:
+        """Sample resolved velocities after FK and before the first physics step of the decimation loop."""
+        if self.state_0.body_count:
+            wp.copy(self.start_body_qd, self.state_0.body_qd)
+        if not self.handles_actions:
+            self._stage_body_forces()
 
     def _before_actuators(self) -> None:
         """Prepare the solver, collide, and run the pre-actuator callbacks of one physics step."""
@@ -962,14 +1026,24 @@ class NewtonBackend:
         )
         self._run_solver_substeps(contacts, observables=observables)
 
-    def _finish_step(self) -> None:
-        """Run the post-step callbacks and update the sensors once after the last physics step."""
+    def _finish_step(self, steps: int) -> None:
+        """Publish the interval average before post-step callbacks and sensors read the completed step."""
+        if self.state_0.body_count:
+            wp.launch(
+                _body_acceleration,
+                dim=self.state_0.body_count,
+                inputs=[self.start_body_qd, self.state_0.body_qd, 1.0 / (steps * self.dt)],
+                outputs=[self.state_derivative.body_qd],
+                device=self.device,
+            )
+        if self.local_wrenches is not None and not self.handles_actions:
+            self.local_wrenches.body_f.zero_()
         for callback in self.post_step_callbacks:
             callback()
         self._update_sensors()
 
     def _stage_body_forces(self) -> None:
-        """Copy the body forces written to ``state_0`` before the step, so that every solver substep applies them."""
+        """Stage only the world-fixed part of the applied body forces."""
         if self.staged_body_f is not None:
             wp.copy(self.staged_body_f, self.state_0.body_f)
 
@@ -985,7 +1059,15 @@ class NewtonBackend:
         collide_mid_loop = collide_every > 0 and self.collision_pipeline is not None and contacts is not None
         for i in range(num_substeps):
             state = self.state_0
-            if self.staged_body_f is not None:
+            if self.local_wrenches is not None:
+                wp.launch(
+                    _compose_body_forces,
+                    dim=state.body_count,
+                    device=self.device,
+                    inputs=[self.staged_body_f, self.local_wrenches.body_f, state.body_q],
+                    outputs=[state.body_f],
+                )
+            elif self.staged_body_f is not None:
                 wp.copy(state.body_f, self.staged_body_f)
             for callback in self.state_force_callbacks:
                 callback(state)
@@ -1009,6 +1091,9 @@ class NewtonBackend:
                 horizon = min(collide_every, num_substeps - i - 1)
                 self.collision_pipeline.collide(self.state_0, contacts, dt=horizon * dt)
         ops.post_step(self.state_0)
+        if self.local_wrenches is not None and self.handles_actions:
+            # Action callbacks supply a fresh wrench for each physics step in the decimation loop.
+            self.local_wrenches.body_f.zero_()
 
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""
@@ -1049,7 +1134,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    with wp.ScopedStream(stream), follow:
+    with CAPTURE_LOCK, wp.ScopedStream(stream), follow:
         with wp.ScopedCapture(stream=stream) as capture:
             fn()
     return capture.graph

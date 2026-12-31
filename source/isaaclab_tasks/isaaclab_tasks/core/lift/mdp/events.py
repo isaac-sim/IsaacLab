@@ -869,7 +869,7 @@ class mesh_clearance(ManagerTermBase):
         object_meshes = []
         env_object_mesh = np.zeros(env.num_envs, dtype=np.int32)
         mesh_by_path: dict[str, int] = {}
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = env.sim.get_clone_plan()
         source_paths = cloner.path.get_asset_prototype_paths(plan)
         for index in cloner.path.get_asset_prototypes(plan, self._object.cfg.prim_path):
             env_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, index)
@@ -877,7 +877,7 @@ class mesh_clearance(ManagerTermBase):
                 continue
             source_path = source_paths[index]
             if source_path not in mesh_by_path:
-                object_prim = sim_utils.get_current_stage().GetPrimAtPath(source_path)
+                object_prim = env.sim.stage.GetPrimAtPath(source_path)
                 object_mesh_by_id = collect_collision_meshes(object_prim, lambda prim: (0, object_prim))
                 if not object_mesh_by_id:
                     raise RuntimeError(f"no collision meshes found under '{source_path}'.")

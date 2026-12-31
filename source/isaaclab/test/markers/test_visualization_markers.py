@@ -55,7 +55,7 @@ def sim():
     yield sim_context
     # Cleanup
     sim_context.stop()
-    sim_context.clear_instance()
+    sim_context.close()
     sim_utils.close_stage()
 
 

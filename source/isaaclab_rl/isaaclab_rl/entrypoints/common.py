@@ -647,6 +647,16 @@ def resolve_play_checkpoint(
     return path
 
 
+def resolve_checkpoint_file(checkpoint: str, checkpoint_pattern: str) -> str:
+    """Retrieve a checkpoint file or select a matching file directly inside an explicit run directory."""
+    if not os.path.isdir(checkpoint):
+        return retrieve_file_path(checkpoint)
+
+    from isaaclab_tasks.utils import get_checkpoint_path
+
+    return os.path.realpath(get_checkpoint_path(checkpoint, run_dir=None, checkpoint=checkpoint_pattern))
+
+
 def write_run_manifest(
     log_dir: str,
     *,

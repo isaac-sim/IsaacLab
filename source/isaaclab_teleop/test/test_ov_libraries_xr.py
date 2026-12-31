@@ -928,15 +928,14 @@ def bootstrap_context(xr_module, monkeypatch):
             type(self).current = self
 
         @classmethod
-        def instance(cls):
-            return cls.current
+        def open_simulations(cls):
+            return () if cls.current is None else (cls.current,)
 
-        @classmethod
-        def clear_instance(cls):
+        def close(self):
             events.append("context-close")
-            cls.current = None
-            if cls.cleanup_failure is not None:
-                raise cls.cleanup_failure
+            type(self).current = None
+            if self.cleanup_failure is not None:
+                raise self.cleanup_failure
 
         def get_or_create_backend(self, _cfg):
             if self.failure is not None:
@@ -1205,7 +1204,7 @@ def test_failed_native_pair_creation_aborts_the_bootstrap(xr_module, monkeypatch
 def test_prepare_rejects_existing_context_before_global_settings(xr_module, monkeypatch):
     from isaaclab.sim import SimulationContext
 
-    monkeypatch.setattr(SimulationContext, "instance", lambda: object())
+    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: (object(),))
     monkeypatch.setitem(
         sys.modules,
         "ovxr",
