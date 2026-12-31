@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import deprecated
 
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, to_dict
 
 from .newton_manager_cfg import NewtonSolverCfg
 
@@ -298,28 +298,24 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
         from newton._src.solvers.kamino import config as kamino
         from newton.solvers import SolverKamino
 
-        from .newton_solver import solver_kwargs
-
-        if isinstance(self, KaminoSCCSolverCfg):
-            solver, solver_type = "scc", kamino.SCCSolverConfig
-        else:
-            solver, solver_type = "padmm", kamino.PADMMSolverConfig
-
-        # Only the selected solver has Isaac Lab overrides. Newton constructs the other defaults.
-        settings = vars(self).copy()
-        settings[solver] = settings.pop("dynamics_solver_cfg")
-        values = solver_kwargs(SolverKamino.Config, settings)
+        args = to_dict(self)
+        # Isaac Lab selects the adapter and sizes the model's contact buffer.
+        for name in ("class_type", "solver_type", "max_contacts_per_world"):
+            args.pop(name)
         if self.use_fk_solver is None:
             # Standalone conversion has no model to inspect for loop-closing joints.
-            values["use_fk_solver"] = True
-        values["fk"] = kamino.ForwardKinematicsSolverConfig(**values["fk"])
-        values["constraints"] = kamino.ConstraintStabilizationConfig(**values["constraints"])
-        values["materials"] = kamino.MaterialManagerConfig(**values["materials"])
-        if self.dynamics is not None:
-            values["dynamics"] = kamino.ConstrainedDynamicsConfig(**values["dynamics"])
+            args["use_fk_solver"] = True
 
-        values[solver] = solver_type(**values[solver])
-        return SolverKamino.Config(dynamics_solver=solver, **values)
+        args["fk"] = kamino.ForwardKinematicsSolverConfig(**args["fk"])
+        args["constraints"] = kamino.ConstraintStabilizationConfig(**args["constraints"])
+        args["materials"] = kamino.MaterialManagerConfig(**args["materials"])
+        if self.dynamics is not None:
+            args["dynamics"] = kamino.ConstrainedDynamicsConfig(**args["dynamics"])
+
+        params = args.pop("dynamics_solver_cfg")
+        if isinstance(self, KaminoSCCSolverCfg):
+            return SolverKamino.Config(**args, dynamics_solver="scc", scc=kamino.SCCSolverConfig(**params))
+        return SolverKamino.Config(**args, dynamics_solver="padmm", padmm=kamino.PADMMSolverConfig(**params))
 
 
 @configclass

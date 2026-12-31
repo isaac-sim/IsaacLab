@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Mapping
-from functools import cache
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import warp as wp
@@ -22,23 +21,20 @@ if TYPE_CHECKING:
     from .newton_manager_cfg import NewtonSolverCfg
 
 
-@cache
-def _solver_parameters(solver_cls: type) -> frozenset[str]:
-    """Return accepted keywords, including inherited parameters for constructors forwarding ``**kwargs``."""
+def solver_kwargs(solver_cls: type, cfg: Any, mode: wp.DeterministicMode) -> dict:
+    """Return the configuration fields matching ``solver_cls``'s constructor, plus ``deterministic`` if accepted.
+
+    A constructor forwarding ``**kwargs`` also accepts its base class's parameters, e.g. a solver subclass.
+    """
     valid = set()
     for cls in solver_cls.__mro__:
         parameters = inspect.signature(cls.__init__).parameters.values()
         valid.update(p.name for p in parameters if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD))
         if not any(p.kind is p.VAR_KEYWORD for p in parameters):
             break
-    return frozenset(valid - {"self", "model"})
-
-
-def solver_kwargs(solver_cls: type, cfg: Any, mode: wp.DeterministicMode | None = None) -> dict:
-    """Select constructor arguments and pass the simulation's determinism mode when applicable."""
-    valid = _solver_parameters(solver_cls)
+    valid -= {"self", "model"}
     kwargs = {key: value for key, value in to_dict(cfg).items() if key in valid}
-    if mode is not None and "deterministic" in valid:
+    if "deterministic" in valid:
         kwargs["deterministic"] = mode
     return kwargs
 
