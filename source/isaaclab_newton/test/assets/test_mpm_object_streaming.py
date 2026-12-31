@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.assets import MPMObject, MPMObjectCfg, ParticleCacheCfg, StreamingCfg
-from isaaclab_newton.assets.mpm_object.mpm_object_data import MPMObjectData
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     MPMSolverCfg,
@@ -26,7 +25,6 @@ from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, C
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, StreamingMPMGridCfg, sample_particle_tile
 from newton.solvers import SolverImplicitMPM
 
-from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 
 
@@ -134,31 +132,24 @@ def _make_streaming_scene(device, num_envs: int, cache_property: list[str] | Non
             ],
             iterations=1,
         )
-        physics_cfg = NewtonCfg(solver_cfg=cfg, use_cuda_graph=True)
-        manager = NewtonManager(physics_cfg)
-        manager._device = str(device)
-        manager._sim = SimpleNamespace(
-            get_or_create_backend=lambda _: builder,
-            get_clone_plan=lambda: SimpleNamespace(env_template="/World/envs/env_{}"),
-            get_physics_step_count=lambda: 0,
-            _prepare_newton_visualizer_for_capture=lambda: None,
-        )
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(SimulationContext, "instance", lambda: manager._sim)
-            manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=physics_cfg, device=str(device)), dt=0.005)
-        manager.initialize_solver()
     else:
         cfg = MPMSolverCfg(
             grid_type="sparse", voxel_size=0.05, max_iterations=5, transfer_scheme="pic", separate_worlds=num_envs > 1
         )
-        physics_cfg = NewtonCfg(solver_cfg=cfg, use_cuda_graph=False)
-        manager = NewtonManager(physics_cfg)
-        manager.backend = NewtonBackend(
-            NewtonBackendCfg(physics_cfg=physics_cfg, device=str(device)), builder, dt=0.005
-        )
-        manager.backend.init_solver()
-    # the sand asset of these environments, bound to the model without a simulation
+    physics_cfg = NewtonCfg(solver_cfg=cfg, use_cuda_graph=coupled)
+    manager = NewtonManager(physics_cfg)
+    manager._device = str(device)
+    manager._sim = SimpleNamespace(
+        get_clone_plan=lambda: SimpleNamespace(positions=np.array(origins), env_template="/World/envs/env_{}"),
+        get_physics_step_count=lambda: 0,
+        _prepare_newton_visualizer_for_capture=lambda: None,
+    )
+    manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=physics_cfg, device=str(device)), builder, dt=0.005)
+    # Supply the imported ranges so the asset binds its buffers and pool through the normal solver-init hook.
     count = spawn.get_particle_count()
+    manager.backend.particle_ranges = {
+        f"/World/envs/env_{env}/Sand/geometry/points": (env * count, count) for env in range(num_envs)
+    }
     asset = object.__new__(MPMObject)
     asset.cfg = MPMObjectCfg(
         prim_path="/World/envs/env_.*/Sand",
@@ -167,16 +158,9 @@ def _make_streaming_scene(device, num_envs: int, cache_property: list[str] | Non
         streaming=streaming,
     )
     asset._backend_manager, asset._device, asset._check_shapes = manager, str(device), True
-    asset._sim = SimpleNamespace(
-        get_clone_plan=lambda: SimpleNamespace(positions=np.array(origins), env_template="/World/envs/env_{}")
-    )
-    asset._num_instances, asset._particles_per_object = num_envs, count
-    asset._particle_offsets = wp.array(np.arange(num_envs) * count, dtype=wp.int32, device=device)
-    asset._ALL_INDICES = wp.array(np.arange(num_envs), dtype=wp.int32, device=device)
-    asset._ALL_ENV_MASK = wp.ones(num_envs, dtype=wp.bool, device=device)
-    asset._data = MPMObjectData(asset._particle_offsets, count, num_envs, str(device), backend_manager=manager)
-    asset._create_buffers()
-    asset._create_streaming_pool()
+    asset._sim = manager._sim
+    asset._initialize_impl()
+    manager.initialize_solver()
     return SimpleNamespace(
         manager=manager,
         asset=asset,

@@ -11,8 +11,8 @@ tile cache, which keeps the sand they leave, so the letters stay when the sphere
 
 .. code-block:: bash
 
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py --particles
+    uv run --no-sync isaaclab example mpm-streaming-multiobject --viz newton
+    uv run --no-sync isaaclab example mpm-streaming-multiobject --viz newton --particles
 
 By default the sand is drawn as a surface, which also shows the sand the pools have left. With ``--particles``
 only the sand inside the pools is drawn.

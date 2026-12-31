@@ -12,7 +12,7 @@ rover is simulated; the tile cache keeps the ruts, the trench and the dumped soi
 
 .. code-block:: bash
 
-    uv run --no-sync isaaclab example mpm-bucket-drum-rover
+    uv run --no-sync isaaclab example mpm-bucket-drum-rover --viz newton
 
 Requires the companion Newton runtime with particle streaming.
 """
@@ -31,7 +31,6 @@ parser.add_argument("--max_steps", type=int, default=-1, help="Limit control ste
 parser.add_argument("--cut", type=float, default=0.08, help="Depth the drums cut into the soil [m].")
 parser.add_argument("--drum_speed", type=float, default=2.0, help="Angular speed of the drums while digging [rad/s].")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 
 TASK = "IsaacContrib-Excavation-MPM-BucketDrumRover"
