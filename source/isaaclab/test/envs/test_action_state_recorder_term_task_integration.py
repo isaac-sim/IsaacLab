@@ -12,7 +12,7 @@ Franka task and Gym-wrapper scenario can move to the task package.
 import gymnasium as gym
 import pytest
 import torch
-from torch.utils._pytree import tree_map
+from recorder_utils import assert_initial_states
 
 import isaaclab.sim as sim_utils
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
@@ -26,16 +26,6 @@ pytest.importorskip("ovphysx")
 pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
-def check_initial_state_recorder_term(env):
-    state = env.unwrapped.scene.get_state(is_relative=True)
-    # The recorder stores tensor fields, so empty asset groups are absent.
-    assets = {key: group for key, group in state.items() if group}
-    for env_id in range(env.unwrapped.num_envs):
-        recorded = env.unwrapped.recorder_manager.get_episode(env_id).get_initial_state()
-        expected = tree_map(lambda value: value[env_id : env_id + 1], assets)
-        torch.testing.assert_close(recorded, expected, atol=0.01, rtol=0.0)
-
-
 @pytest.mark.parametrize("task_name", ["Isaac-Lift-Franka"])
 # Two environments, so that resetting the last one is a partial reset; recorder bookkeeping is device independent.
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
@@ -44,22 +34,18 @@ def test_action_state_recorder_terms(task_name, device, tmp_path):
     num_envs = 2
     sim_utils.create_new_stage()
 
-    # parse configuration
     env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
-    # set recorder configurations for this test
-    env_cfg.recorders = ActionStateRecorderManagerCfg()
-    env_cfg.recorders.dataset_export_dir_path = str(tmp_path)
+    env_cfg.recorders = ActionStateRecorderManagerCfg(dataset_export_dir_path=str(tmp_path))
 
-    # create environment
-    env = gym.make(task_name, cfg=env_cfg)
+    wrapped = gym.make(task_name, cfg=env_cfg)
 
     # reset all environment instances to trigger post-reset recorder callbacks
-    env.reset()
-    check_initial_state_recorder_term(env)
+    wrapped.reset()
+    env = wrapped.unwrapped
+    assert_initial_states(env, env.scene.get_state(is_relative=True), range(num_envs))
 
     # reset only one environment that is not the first one
-    env.unwrapped.reset(env_ids=torch.tensor([num_envs - 1], device=env.unwrapped.device))
-    check_initial_state_recorder_term(env)
+    env.reset(env_ids=torch.tensor([num_envs - 1], device=env.device))
+    assert_initial_states(env, env.scene.get_state(is_relative=True), range(num_envs))
 
-    # close the environment
-    env.close()
+    wrapped.close()
