@@ -178,11 +178,16 @@ class SoftDTW(torch.nn.Module):
     def forward(self, X, Y):
         """Compute the SoftDTW value between ``X`` and ``Y``."""
         if self.normalize:
-            x = torch.cat([X, X, Y])
-            y = torch.cat([Y, X, Y])
-            D = self.dist_func(x, y)
-            out = _soft_dtw(D, self.gamma, self.bandwidth)
-            out_xy, out_xx, out_yy = torch.split(out, X.shape[0])
+            if X.shape[:2] == Y.shape[:2]:
+                x = torch.cat([X, X, Y])
+                y = torch.cat([Y, X, Y])
+                D = self.dist_func(x, y)
+                out = _soft_dtw(D, self.gamma, self.bandwidth)
+                out_xy, out_xx, out_yy = torch.split(out, X.shape[0])
+            else:
+                out_xy = _soft_dtw(self.dist_func(X, Y), self.gamma, self.bandwidth)
+                out_xx = _soft_dtw(self.dist_func(X, X), self.gamma, self.bandwidth)
+                out_yy = _soft_dtw(self.dist_func(Y, Y), self.gamma, self.bandwidth)
             return out_xy - 0.5 * (out_xx + out_yy)
 
         D_xy = self.dist_func(X, Y)

@@ -70,3 +70,44 @@ def test_soft_dtw_backward_produces_finite_gradients():
 
     assert x.grad is not None
     assert torch.isfinite(x.grad).all()
+
+
+@pytest.mark.parametrize(
+    ("x_shape", "y_shape"),
+    [
+        ((2, 3, 2), (2, 5, 2)),
+        ((1, 3, 2), (2, 3, 2)),
+    ],
+)
+def test_normalized_soft_dtw_unequal_sequence_lengths_and_broadcast_batch(
+    x_shape: tuple[int, int, int], y_shape: tuple[int, int, int]
+) -> None:
+    soft_dtw = _load_soft_dtw_module()
+    norm_criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.1, normalize=True)
+    raw_criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.1, normalize=False)
+
+    torch.manual_seed(23)
+    x_data = torch.randn(x_shape, dtype=torch.float32)
+    y_data = torch.randn(y_shape, dtype=torch.float32)
+
+    with torch.no_grad():
+        actual_no_grad = norm_criterion(x_data, y_data)
+        expected_no_grad = raw_criterion(x_data, y_data) - 0.5 * (
+            raw_criterion(x_data, x_data) + raw_criterion(y_data, y_data)
+        )
+    torch.testing.assert_close(actual_no_grad, expected_no_grad, atol=1e-5, rtol=1e-5)
+
+    x = x_data.clone().requires_grad_(True)
+    y = y_data.clone().requires_grad_(True)
+    actual = norm_criterion(x, y)
+    actual.sum().backward()
+
+    x_ref = x_data.clone().requires_grad_(True)
+    y_ref = y_data.clone().requires_grad_(True)
+    expected = raw_criterion(x_ref, y_ref) - 0.5 * (raw_criterion(x_ref, x_ref) + raw_criterion(y_ref, y_ref))
+    expected.sum().backward()
+
+    torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+    assert x.grad is not None and y.grad is not None
+    torch.testing.assert_close(x.grad, x_ref.grad, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(y.grad, y_ref.grad, atol=1e-5, rtol=1e-5)

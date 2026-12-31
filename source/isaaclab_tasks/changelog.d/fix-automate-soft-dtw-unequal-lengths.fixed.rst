@@ -1,0 +1,1 @@
+* Fixed ``SoftDTW.forward`` with ``normalize=True`` to compute ``D(X, Y)``, ``D(X, X)``, and ``D(Y, Y)`` separately when inputs have unequal sequence lengths or broadcastable batch sizes instead of failing in the batched ``torch.cat`` path.
