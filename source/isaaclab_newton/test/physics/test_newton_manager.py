@@ -66,7 +66,7 @@ from isaaclab.managers import (
     RewardManager,
     RewardTermCfg,
 )
-from isaaclab.physics import PhysicsEvent
+from isaaclab.physics import PhysicsEvent, step_checks
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg, ImuCfg, JointWrenchSensorCfg, PvaCfg, RayCasterCfg
@@ -874,8 +874,10 @@ def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, capl
                 graph = manager.capture(lambda: sim.step(visualize=False))
                 assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
                 assert not any("nconmax" in record.getMessage() for record in caplog.records)
-                wp.capture_launch(graph)
-                sim.after_replay(1)
+                with step_checks.defer(backend.monitors[0]):
+                    wp.capture_launch(graph)
+                    sim.after_replay(1)
+                    assert not any("nconmax" in record.getMessage() for record in caplog.records)
             else:
                 sim.step(visualize=False)
             assert any("nconmax" in record.getMessage() for record in caplog.records)

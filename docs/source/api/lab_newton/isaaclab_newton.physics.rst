@@ -244,5 +244,32 @@ Solver Monitors
   :show-inheritance:
   :exclude-members: __init__
 
+.. autoclass:: SteelOverflowMonitorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+Steel samples constraint capacity flags after each substep on the device.
+A solver reset preserves samples already held by the monitor. An uncleared
+solver flag can trigger successive reports. Use the native Steel status
+check for rejected inputs.
+
+For a fixed cadence, set the monitor's reporting interval. For a variable
+number of replays, set ``interval=1`` and select the live monitor instance
+in a host scope. The example assumes that each replay runs the usual
+post-replay hooks.
+
+.. code-block:: python
+
+    from isaaclab.physics import step_checks
+
+    with step_checks.defer(monitor):
+        for _ in range(num_replays):
+            replay_and_report()
+
+The scope delays only due reports. The next interval starts at the last
+reported step. Explicit ``flush()`` remains immediate. Use this only when
+later replays are safe and the whole group can be discarded on failure.
+
 .. autoclass:: isaaclab_newton.physics.monitors.NewtonMonitor
   :members:

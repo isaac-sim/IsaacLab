@@ -14,9 +14,11 @@ from typing import ClassVar
 import numpy as np
 import warp as wp
 from newton import Contacts, State
-from newton.solvers import SolverBase, SolverMuJoCo
+from newton.solvers import SolverBase, SolverMuJoCo, SolverSteel
 
-from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+from isaaclab.physics import step_checks
+
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg, SteelOverflowMonitorCfg
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ _OVERFLOW_LABELS = {
 
 
 class NewtonMonitor:
-    """Accumulate one per-world ``int32`` measurement on the device and report it from the host.
+    """Accumulate one per-world measurement on the device and report it from the host.
 
     The backend builds each monitor with ``(cfg, solver, observables, step)`` before graph capture, where
     ``observables`` holds the :attr:`observable_kinds` it requested and ``step`` is the completed physics-step
@@ -39,9 +41,9 @@ class NewtonMonitor:
     """Solver outputs the monitor reads, allocated alongside every other consumer's."""
 
     accumulate: ClassVar[Callable]
-    """Warp builtin folding each world's latest value into the accumulated value, such as :func:`warp.bit_or`.
+    """Warp function folding each world's latest value into the accumulated value, such as :func:`warp.bit_or`.
 
-    The accumulator starts and restarts at zero, so zero must be the builtin's identity."""
+    The accumulator starts and restarts at zero, so zero must be the function's identity."""
 
     def __init__(self, cfg: NewtonMonitorCfg, source: wp.array, step: int) -> None:
         self.cfg = cfg
@@ -56,10 +58,14 @@ class NewtonMonitor:
         wp.map(self.accumulate, self._source, self.accumulated, out=self.accumulated)
 
     def report(self, step: int) -> None:
-        """Consume the batch once it is due; see :meth:`flush`."""
+        """Schedule a due flush. An explicit reporting scope may combine several due batches."""
         if step < self.next_report_step:
             return
-        self.next_report_step = step + self.cfg.interval
+        self._due_step = step
+        step_checks.run_once(self, self._report_due)
+
+    def _report_due(self) -> None:
+        self.next_report_step = self._due_step + self.cfg.interval
         self.flush()
 
     def flush(self) -> None:
@@ -103,4 +109,28 @@ class MJWarpOverflowMonitor(NewtonMonitor):
             f"MJWarp capacity overflow: {', '.join(buffers)} ({np.count_nonzero(masks[:-1] & reported)} local worlds;"
             f" global world: {bool(masks[-1] & reported)}). Increase the named capacity; dropped contacts or"
             " constraints invalidate the simulation."
+        )
+
+
+@wp.func
+def _any_overflow(current: wp.bool, previous: wp.bool) -> wp.bool:
+    return current or previous
+
+
+class SteelOverflowMonitor(NewtonMonitor):
+    """Preserve capacity flags across masked world resets until the next report."""
+
+    accumulate: ClassVar[Callable] = _any_overflow
+
+    def __init__(
+        self, cfg: SteelOverflowMonitorCfg, solver: SolverSteel, observables: SolverBase.Observables | None, step: int
+    ) -> None:
+        super().__init__(cfg, solver.constraint_overflow, step)
+
+    def message(self, values: np.ndarray) -> str | None:
+        if not values.any():
+            return None
+        return (
+            f"Steel constraint capacity exceeded ({np.count_nonzero(values[:-1])} local worlds,"
+            f" global world: {bool(values[-1])}). Discard affected outputs and increase the solver capacity."
         )

@@ -34,12 +34,14 @@ from isaaclab_newton.physics import (
     MPMSolverCfg,
     NewtonCfg,
     NewtonManager,
+    SteelOverflowMonitorCfg,
+    SteelSolver,
     SteelSolverCfg,
     VBDSolver,
     VBDSolverCfg,
     XPBDSolverCfg,
 )
-from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
+from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor, SteelOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -47,6 +49,7 @@ from isaaclab_newton.test.fixtures.mock_newton import solver_driver
 from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
+from isaaclab.physics import step_checks
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 
@@ -96,6 +99,48 @@ def test_solver_registers_only_its_builder_attributes(solver_cfg, active, inacti
     assert all(not builder.has_custom_attribute(name) for name in inactive)
     if isinstance(solver_cfg, MJWarpSolverCfg):
         assert {"mujoco:actuator", "mujoco:tendon"} <= set(builder.custom_frequencies)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_steel_constraint_reporting_across_replays(device):
+    """An earlier capacity failure survives a solver reset and a clean replay."""
+    cfg = SteelSolverCfg(free_body_constraint_max=1, contact_torsion=False)
+    builder = ModelBuilder()
+    register_builder_attributes(builder, cfg)
+    body = builder.add_body(xform=wp.transform((0.0, 0.0, 0.095), wp.quat_identity()))
+    builder.add_shape_box(body, hx=0.1, hy=0.1, hz=0.1)
+    builder.add_ground_plane()
+    model = builder.finalize(device=device)
+    driver = SteelSolver(cfg, model, wp.DeterministicMode.RUN_TO_RUN)
+    solver = driver.native
+    pipeline = newton.CollisionPipeline(model)
+    contacts = pipeline.contacts()
+    start, end, control = model.state(), model.state(), model.control()
+    pipeline.collide(start, contacts)
+    solver.step(start, end, control, contacts, 1.0 / 240.0)
+    monitor = SteelOverflowMonitor(SteelOverflowMonitorCfg(interval=1, action="raise"), solver, None, 0)
+    monitor.sample(None, None, None, 0.0)
+    with pytest.raises(RuntimeError, match="Steel constraint capacity"):
+        monitor.report(1)
+    solver.reset(end)
+
+    with wp.ScopedCapture(device=device) as capture:
+        solver.step(start, end, control, contacts, 1.0 / 240.0)
+        monitor.sample(None, None, None, 0.0)
+    completed = False
+    with pytest.raises(RuntimeError, match="Steel constraint capacity"):
+        with step_checks.defer(monitor):
+            wp.capture_launch(capture.graph)
+            monitor.report(2)
+            solver.reset(end)
+            contacts.rigid_contact_count.zero_()
+            wp.capture_launch(capture.graph)
+            monitor.report(3)
+            solver.check_constraint_capacity()
+            completed = True
+    assert completed
+    wp.capture_launch(capture.graph)
+    monitor.report(4)
 
 
 # ----- USD import --------------------------------------------------------------------------
@@ -259,6 +304,7 @@ def test_monitor_configs_validate_policies_and_translate_debug_mode():
         MJWarpOverflowMonitorCfg(interval=0),
         MJWarpOverflowMonitorCfg(action="ignore"),
         NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[MJWarpOverflowMonitorCfg()]),
+        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[SteelOverflowMonitorCfg()]),
         NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_cpu=True), monitors=[MJWarpOverflowMonitorCfg()]),
     ):
         with pytest.raises(ValueError):
@@ -325,6 +371,28 @@ def test_raising_monitor_reports_on_its_interval_and_when_flushed() -> None:
     monitor.report(22)
     with pytest.raises(RuntimeError, match="nconmax"):
         monitor.flush()
+
+    # A scope cannot force a report early. A due report must remember
+    # an earlier failure until the scope exits.
+    monitor.report(23)
+    monitor.sample(None, None, None, 0.01)
+    with step_checks.defer(monitor):
+        monitor.report(24)
+    finished = False
+    with pytest.raises(RuntimeError, match="nconmax"):
+        with step_checks.defer(monitor):
+            monitor.report(25)
+            masks.zero_()
+            monitor.sample(None, None, None, 0.01)
+            monitor.report(27)
+            monitor.report(28)
+            finished = True
+    assert finished
+    masks.fill_(nconmax)
+    monitor.sample(None, None, None, 0.01)
+    monitor.report(29)
+    with pytest.raises(RuntimeError, match="nconmax"):
+        monitor.report(30)
 
 
 # ----- Kamino ------------------------------------------------------------------------------

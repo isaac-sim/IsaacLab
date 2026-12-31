@@ -16,7 +16,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_newton.physics.newton_collision_cfg import NewtonCollisionPipelineCfg
 
-from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
+from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg, SteelOverflowMonitorCfg
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager, NewtonSolver
@@ -300,6 +300,7 @@ class NewtonCfg(PhysicsCfg):
     def validate_config(self) -> None:
         """Translate the deprecated :attr:`debug_mode` and check that the solver produces each monitor's data."""
         from .mjwarp_solver_cfg import MJWarpSolverCfg
+        from .steel_solver_cfg import SteelSolverCfg
 
         mjwarp_gpu = isinstance(self.solver_cfg, MJWarpSolverCfg) and not self.solver_cfg.use_mujoco_cpu
         if self.debug_mode:
@@ -310,3 +311,7 @@ class NewtonCfg(PhysicsCfg):
                 self.monitors = [MJWarpOverflowMonitorCfg()]
         if not mjwarp_gpu and any(isinstance(cfg, MJWarpOverflowMonitorCfg) for cfg in self.monitors):
             raise ValueError("MJWarp monitors require MJWarpSolverCfg with use_mujoco_cpu=False.")
+        if not isinstance(self.solver_cfg, SteelSolverCfg) and any(
+            isinstance(cfg, SteelOverflowMonitorCfg) for cfg in self.monitors
+        ):
+            raise ValueError("Steel monitors require SteelSolverCfg.")
