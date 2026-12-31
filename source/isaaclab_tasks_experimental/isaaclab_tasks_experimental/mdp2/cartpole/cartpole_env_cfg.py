@@ -92,7 +92,7 @@ class EventsCfg:
 
 @configclass
 class QuantitiesCfg:
-    success_rate = mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True)
+    success_rate = mdp.survival(record=True)
 
 
 @configclass

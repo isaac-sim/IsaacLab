@@ -23,12 +23,7 @@ class CommandsCfg:
 
 @configclass
 class RewardsCfg(shared.RewardsCfg):
-    base_height_l2 = mdp2.Reward(
-        mdp.base_height_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w},
-        params={"target_height": 0.4},
-        weight=-30.0,
-    )
+    base_height_l2 = mdp.base_height_l2(robot, target_height=0.4, weight=-30.0)
 
 
 @configclass
@@ -60,11 +55,7 @@ class StandCommandsCfg:
 class StandRewardsCfg(RewardsCfg):
     flat_orientation_l2 = replace(TASK.rewards.flat_orientation_l2, weight=-5.0)
     feet_air_time = None
-    joint_deviation_l1 = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={"joint_pos": robot.joint_pos, "default_joint_pos": robot.default_joint_pos, "joint_ids": joints},
-        weight=-0.5,
-    )
+    joint_deviation_l1 = mdp.joint_deviation_l1(joints, weight=-0.5)
 
 
 @configclass

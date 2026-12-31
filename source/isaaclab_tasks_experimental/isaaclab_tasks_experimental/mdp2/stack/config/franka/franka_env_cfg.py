@@ -164,28 +164,19 @@ SETTLE_STEPS = 8
 
 
 def on_table(name: str) -> mdp2.Event:
-    entity = CUBES[name]
     x, y, _ = CUBE_CONFIGS[name].init_state.pos
     (x_min, x_max), (y_min, y_max) = WORKSPACE
-    return mdp2.Event(
-        mdp.reset_root_state_uniform,
-        inputs={
-            "default_root_pose": entity.default_root_pose,
-            "default_root_vel": entity.default_root_vel,
-            "env_origins": scene.env_origins,
-        },
-        outputs={"root_link_pose_w": entity.root_link_pose_w, "root_com_vel_w": entity.root_com_vel_w},
-        params={
-            "pose_range": (
-                (x_min - x, x_max - x),
-                (y_min - y, y_max - y),
-                (0.0, 0.0),
-                (0.0, 0.0),
-                (0.0, 0.0),
-                (-0.785, 0.785),
-            ),
-            "velocity_range": ((0.0, 0.0),) * 6,
-        },
+    return mdp.reset_root_state_uniform(
+        CUBES[name],
+        pose_range=(
+            (x_min - x, x_max - x),
+            (y_min - y, y_max - y),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (-0.785, 0.785),
+        ),
+        velocity_range=((0.0, 0.0),) * 6,
     )
 
 
@@ -209,16 +200,15 @@ def hold(joints: mdp2.SubsetSelector, offset: float = 0.0) -> mdp2.Event:
 
 
 def reset_to(source: mdp.FromTask | mdp.FromSources, **params) -> mdp2.Event:
-    return mdp2.Event(
-        mdp.reset_to_states,
-        inputs={
-            "succeeded": mdp2.progress.done,
-            "terminated": mdp2.terminated,
-            "time_out": mdp2.time_out,
-            "env_origins": scene.env_origins,
-        },
-        outputs=STATE,
-        params={"source": source, "shared": True, **params},
+    return mdp.reset_to_states(
+        STATE,
+        source,
+        succeeded=mdp2.progress.done,
+        env_origins=scene.env_origins,
+        terminated=mdp2.terminated,
+        time_out=mdp2.time_out,
+        shared=True,
+        **params,
     )
 
 
@@ -442,13 +432,9 @@ class QuantitiesCfg:
 
 @configclass
 class PolicyCfg:
-    joint_pos = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos, "joint_ids": arm})
-    joint_vel = mdp2.Observation(mdp.joint_vel, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm})
-    gripper = mdp2.Observation(
-        mdp.joint_pos_normalized,
-        inputs={"joint_pos": robot.joint_pos, "joint_ids": gripper},
-        params={"zero": GRIPPER_OPEN, "one": 0.0},
-    )
+    joint_pos = mdp.joint_pos(arm)
+    joint_vel = mdp.joint_vel(arm)
+    gripper = mdp.joint_pos_normalized(gripper, zero=GRIPPER_OPEN, one=0.0)
     hand_pose_b = mdp2.Observation(
         lift.body_state_b,
         inputs={
@@ -468,7 +454,7 @@ class PolicyCfg:
     next_to_base = mdp2.Observation(
         stack.cube_offset, inputs=STACK, params={"role": ROLES["next"], "base_role": ROLES["base"]}
     )
-    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+    actions = mdp.last_action()
 
 
 @configclass
@@ -479,22 +465,22 @@ class ObservationsCfg:
 @configclass
 class RewardsCfg:
     success = mdp2.Reward(mdp.is_terminated, inputs={"terminated": mdp2.progress.done}, weight=100.0)
-    action = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2)
-    action_rate = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2)
-    joint_vel = mdp2.Reward(mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm}, weight=-1e-3)
+    action = mdp.action_l2(weight=-1e-2)
+    action_rate = mdp.action_rate_l2(weight=-1e-2)
+    joint_vel = mdp.joint_vel_l2(arm, weight=-1e-3)
 
 
 @configclass
 class TerminationsCfg:
     time_out = mdp2.TimeLimit(episode_length_s=10.0)
-    success = mdp2.Termination(mdp.is_true, inputs={"value": mdp2.progress.done})
+    success = mdp.is_true(mdp2.progress.done)
     cube_out_of_workspace = mdp2.Termination(
         stack.out_of_workspace,
         inputs={**POSES, "env_origins": scene.env_origins},
         params={"workspace": ((0.1, 0.9), (-0.5, 0.5), (-0.05, 0.6))},
         time_out=True,
     )
-    abnormal_robot = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot})
+    abnormal_robot = mdp.is_positive(mdp2.quantities.abnormal_robot)
 
 
 @configclass

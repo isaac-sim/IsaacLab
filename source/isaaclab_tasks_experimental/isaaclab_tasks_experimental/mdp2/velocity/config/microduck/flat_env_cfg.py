@@ -40,8 +40,6 @@ command_inputs = {"steps": mdp2.steps}
 base = VELOCITY_TASK.events
 trunk = robot.bodies("trunk_base")
 feet = robot.bodies("ankle_left", "ankle_right")
-root = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
-gravity = {"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w}
 
 
 def _vector(fn, width, init=None, **kwargs):
@@ -112,7 +110,7 @@ IMU = _vector(
         "previous": mdp2.State(("worlds", 2, 3)),
     },
 )
-ACTIONS = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+ACTIONS = mdp.last_action()
 POSE = {
     "head_pose_commands": _read(mdp2.commands.head_pose, 4),
     "body_pose_commands": _read(mdp2.commands.body_pose, 6),
@@ -139,9 +137,9 @@ POLICY = {
     **POSE,
 }
 CRITIC = {
-    "base_lin_vel": mdp2.Observation(mdp.base_lin_vel, inputs=root),
-    "base_ang_vel": mdp2.Observation(mdp.base_ang_vel, inputs=root),
-    "projected_gravity": mdp2.Observation(mdp.projected_gravity, inputs=gravity),
+    "base_lin_vel": mdp.base_lin_vel(robot),
+    "base_ang_vel": mdp.base_ang_vel(robot),
+    "projected_gravity": mdp.projected_gravity(robot),
     "joint_pos": _read(q.position, 14),
     "joint_vel": mdp2.Observation(_vector(microduck.velocity, 14, microduck.servos), inputs={"robot": robot}),
     "actions": ACTIONS,
@@ -156,27 +154,14 @@ REWARDS = {
     "track_lin_vel": mdp2.Reward(
         mdp2.Term(torch=microduck.track_xy), inputs={"command": velocity, "robot": robot}, weight=4.0
     ),
-    "track_ang_vel": mdp2.Reward(
-        mdp.track_ang_vel_z_world_exp,
-        inputs={"command": velocity, "root_com_vel_w": robot.root_com_vel_w},
-        params={"std": 0.35},
-        weight=4.0,
-    ),
+    "track_ang_vel": mdp.track_ang_vel_z_world_exp(robot, velocity, std=0.35, weight=4.0),
     "upright": mdp2.Reward(mdp2.Term(torch=microduck.upright), inputs={"robot": robot}, weight=2.0),
     "pose": mdp2.Reward(
         mdp2.Term(torch=microduck.pose, init=microduck.pose_scales),
         inputs={"command": velocity, "position": q.position},
     ),
-    "body_ang_vel": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root, weight=-0.05),
-    "dof_pos_limits": mdp2.Reward(
-        mdp.joint_pos_limits,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "joint_ids": robot.joints(".*"),
-        },
-        weight=-1.0,
-    ),
+    "body_ang_vel": mdp.ang_vel_xy_l2(robot, weight=-0.05),
+    "dof_pos_limits": mdp.joint_pos_limits(robot, weight=-1.0),
     "action_rate_l2": mdp2.Reward(
         mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1.0, scale=q.action_penalty
     ),
@@ -213,17 +198,11 @@ EVENTS = {
         ),
         mode=mdp2.EventMode.STARTUP,
     ),
-    "foot_friction": mdp2.Event(
-        mdp.randomize_rigid_body_material,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": feet},
-        params={"friction_range": (0.7, 1.3), "restitution_range": (0.0, 0.0), "num_buckets": 64},
+    "foot_friction": mdp.randomize_rigid_body_material(
+        feet, friction_range=(0.7, 1.3), restitution_range=(0.0, 0.0), num_buckets=64, mode=mdp2.EventMode.STARTUP
     ),
-    "mass_inertia": mdp2.Event(
-        mdp.randomize_rigid_body_mass,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": trunk},
-        params={"mass_distribution_params": (0.95, 1.05), "operation": "scale"},
+    "mass_inertia": mdp.randomize_rigid_body_mass(
+        trunk, mass_distribution_params=(0.95, 1.05), operation="scale", mode=mdp2.EventMode.STARTUP
     ),
     "reset_base": replace(
         base.reset_base,
@@ -236,10 +215,8 @@ EVENTS = {
     "randomize_com": _com(trunk, max_offset=0.015),
     "randomize_head_com": _com(robot.bodies("neck", "neck_pitch(_[0-9]+)?", "yaw_roll_motion", "jaw_soft")),
     "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=microduck.friction, random=True), inputs={"robot": robot}),
-    "randomize_armature": mdp2.Event(
-        mdp.randomize_joint_parameters,
-        inputs={"asset": robot, "joint_ids": robot.joints(".*")},
-        params={"armature_distribution_params": (0.9, 1.1), "operation": "scale"},
+    "randomize_armature": mdp.randomize_joint_parameters(
+        robot, armature_distribution_params=(0.9, 1.1), operation="scale"
     ),
     "push_robot": replace(
         base.push_robot,
@@ -262,7 +239,7 @@ TASK = mdp2.TaskCfg(
     events=EVENTS,
     terminations={
         "time_out": mdp2.TimeLimit(episode_length_s=20.0),
-        "fell_over": mdp2.Termination(mdp.bad_orientation, inputs=gravity, params={"limit_angle": math.radians(70.0)}),
+        "fell_over": mdp.bad_orientation(robot, limit_angle=math.radians(70.0)),
         "nan_state": mdp2.Termination(
             mdp2.Term(torch=microduck.nan_state),
             inputs={

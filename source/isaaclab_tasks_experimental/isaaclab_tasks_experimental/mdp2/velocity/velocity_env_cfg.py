@@ -90,13 +90,6 @@ def _without_pushes(task: mdp2.TaskCfg) -> mdp2.TaskCfg:
     return replace(task, events=events, subtasks=subtasks)
 
 
-VELOCITY_ERROR_INPUTS = {
-    "command": mdp2.commands.base_velocity,
-    "root_link_pose_w": robot.root_link_pose_w,
-    "root_com_vel_w": robot.root_com_vel_w,
-}
-
-
 @configclass
 class ActionsCfg:
     joint_pos = mdp2.DirectAction(robot.joint_pos_target, scale=0.25, offset=robot.default_joint_pos)
@@ -104,65 +97,39 @@ class ActionsCfg:
 
 @configclass
 class CommandsCfg:
-    base_velocity = mdp2.Command(
-        mdp.heading_velocity_command_steered_on_resample,
-        inputs={"root_link_pose_w": robot.root_link_pose_w},
+    base_velocity = mdp.heading_velocity_command_steered_on_resample(
+        robot,
+        lin_vel_x=(-1.0, 1.0),
+        lin_vel_y=(-1.0, 1.0),
+        ang_vel_z=(-1.0, 1.0),
+        heading=(-math.pi, math.pi),
+        rel_standing_envs=0.02,
+        rel_heading_envs=1.0,
+        heading_control_stiffness=0.5,
         resampling_time_range=(10.0, 10.0),
-        params={
-            "lin_vel_x": (-1.0, 1.0),
-            "lin_vel_y": (-1.0, 1.0),
-            "ang_vel_z": (-1.0, 1.0),
-            "heading": (-math.pi, math.pi),
-            "rel_standing_envs": 0.02,
-            "rel_heading_envs": 1.0,
-            "heading_control_stiffness": 0.5,
-        },
     )
 
 
 @configclass
 class QuantitiesCfg:
-    lin_vel_xy_error = mdp2.Quantity(mdp.lin_vel_xy_command_error, inputs=VELOCITY_ERROR_INPUTS)
-    ang_vel_z_error = mdp2.Quantity(mdp.ang_vel_z_command_error, inputs=VELOCITY_ERROR_INPUTS)
-    error_vel_xy = mdp2.Quantity(
-        mdp.episode_mean,
-        inputs={"value": mdp2.quantities.lin_vel_xy_error},
-        record="Metrics/base_velocity/error_vel_xy",
-    )
-    error_vel_yaw = mdp2.Quantity(
-        mdp.episode_mean,
-        inputs={"value": mdp2.quantities.ang_vel_z_error},
-        record="Metrics/base_velocity/error_vel_yaw",
-    )
-    success_rate = mdp2.Quantity(
-        mdp.below,
-        inputs={"first": mdp2.quantities.error_vel_xy, "second": mdp2.quantities.error_vel_yaw},
-        params={"first_max": 0.5, "second_max": 0.4},
-        record=True,
+    lin_vel_xy_error = mdp.lin_vel_xy_command_error(robot, mdp2.commands.base_velocity)
+    ang_vel_z_error = mdp.ang_vel_z_command_error(robot, mdp2.commands.base_velocity)
+    error_vel_xy = mdp.episode_mean(mdp2.quantities.lin_vel_xy_error, record="Metrics/base_velocity/error_vel_xy")
+    error_vel_yaw = mdp.episode_mean(mdp2.quantities.ang_vel_z_error, record="Metrics/base_velocity/error_vel_yaw")
+    success_rate = mdp.below(
+        mdp2.quantities.error_vel_xy, mdp2.quantities.error_vel_yaw, first_max=0.5, second_max=0.4, record=True
     )
 
 
 @configclass
 class PolicyCfg:
-    base_lin_vel = mdp2.Observation(
-        mdp.base_lin_vel,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        noise=mdp2.UniformNoise(-0.1, 0.1),
-    )
-    base_ang_vel = mdp2.Observation(
-        mdp.base_ang_vel,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        noise=mdp2.UniformNoise(-0.2, 0.2),
-    )
-    projected_gravity = mdp2.Observation(
-        mdp.projected_gravity,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
-        noise=mdp2.UniformNoise(-0.05, 0.05),
-    )
-    velocity_commands = mdp2.Observation(mdp.generated_commands, inputs={"command": mdp2.commands.base_velocity})
+    base_lin_vel = mdp.base_lin_vel(robot, noise=mdp2.UniformNoise(-0.1, 0.1))
+    base_ang_vel = mdp.base_ang_vel(robot, noise=mdp2.UniformNoise(-0.2, 0.2))
+    projected_gravity = mdp.projected_gravity(robot, noise=mdp2.UniformNoise(-0.05, 0.05))
+    velocity_commands = mdp.generated_commands(mdp2.commands.base_velocity)
     joint_pos = mdp.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
     joint_vel = mdp.joint_vel_rel(joints, noise=mdp2.UniformNoise(-1.5, 1.5))
-    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+    actions = mdp.last_action()
 
 
 @configclass
@@ -172,118 +139,48 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    track_lin_vel_xy_exp = mdp2.Reward(
-        mdp.track_lin_vel_xy_exp,
-        inputs={
-            "root_link_pose_w": robot.root_link_pose_w,
-            "root_com_vel_w": robot.root_com_vel_w,
-            "command": mdp2.commands.base_velocity,
-        },
-        params={"std": math.sqrt(0.25)},
-        weight=1.5,
-    )
-    track_ang_vel_z_exp = mdp2.Reward(
-        mdp.track_ang_vel_z_exp,
-        inputs={
-            "root_link_pose_w": robot.root_link_pose_w,
-            "root_com_vel_w": robot.root_com_vel_w,
-            "command": mdp2.commands.base_velocity,
-        },
-        params={"std": math.sqrt(0.25)},
-        weight=0.75,
-    )
-    lin_vel_z_l2 = mdp2.Reward(
-        mdp.lin_vel_z_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        weight=-2.0,
-    )
-    ang_vel_xy_l2 = mdp2.Reward(
-        mdp.ang_vel_xy_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        weight=-0.05,
-    )
-    dof_torques_l2 = mdp2.Reward(
-        mdp.joint_torques_l2, inputs={"applied_effort": robot.applied_effort, "joint_ids": joints}, weight=-2.0e-4
-    )
-    dof_acc_l2 = mdp2.Reward(
-        mdp.joint_acc_l2, inputs={"joint_acc": robot.joint_acc, "joint_ids": joints}, weight=-2.5e-7
-    )
-    action_rate_l2 = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-0.005)
-    feet_air_time = mdp2.Reward(
-        mdp.feet_air_time,
-        inputs={
-            "current_contact_time": contact_forces.current_contact_time,
-            "last_air_time": contact_forces.last_air_time,
-            "command": mdp2.commands.base_velocity,
-            "body_ids": feet,
-        },
-        params={"threshold": 0.5, "step_dt": mdp2.step_dt},
-        weight=0.25,
-    )
-    flat_orientation_l2 = mdp2.Reward(
-        mdp.flat_orientation_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
-        weight=-2.5,
-    )
+    track_lin_vel_xy_exp = mdp.track_lin_vel_xy_exp(robot, mdp2.commands.base_velocity, std=math.sqrt(0.25), weight=1.5)
+    track_ang_vel_z_exp = mdp.track_ang_vel_z_exp(robot, mdp2.commands.base_velocity, std=math.sqrt(0.25), weight=0.75)
+    lin_vel_z_l2 = mdp.lin_vel_z_l2(robot, weight=-2.0)
+    ang_vel_xy_l2 = mdp.ang_vel_xy_l2(robot, weight=-0.05)
+    dof_torques_l2 = mdp.joint_torques_l2(joints, weight=-2.0e-4)
+    dof_acc_l2 = mdp.joint_acc_l2(joints, weight=-2.5e-7)
+    action_rate_l2 = mdp.action_rate_l2(weight=-0.005)
+    feet_air_time = mdp.feet_air_time(feet, mdp2.commands.base_velocity, threshold=0.5, weight=0.25)
+    flat_orientation_l2 = mdp.flat_orientation_l2(robot, weight=-2.5)
 
 
 @configclass
 class TerminationsCfg:
     time_out = mdp2.TimeLimit(episode_length_s=20.0)
-    base_contact = mdp2.Termination(
-        mdp.illegal_contact,
-        inputs={
-            "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
-            "body_ids": base_contact,
-        },
-        params={"threshold": 1.0},
-    )
+    base_contact = mdp.illegal_contact(base_contact, threshold=1.0)
 
 
 @configclass
 class EventsCfg:
-    physics_material = mdp2.Event(
-        mdp.randomize_rigid_body_material,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": bodies},
-        params={"friction_range": (0.8, 0.8), "restitution_range": (0.0, 0.0), "num_buckets": 64},
+    physics_material = mdp.randomize_rigid_body_material(
+        bodies, friction_range=(0.8, 0.8), restitution_range=(0.0, 0.0), num_buckets=64, mode=mdp2.EventMode.STARTUP
     )
-    add_base_mass = mdp2.Event(
-        mdp.randomize_rigid_body_mass,
+    add_base_mass = mdp.randomize_rigid_body_mass(
+        base,
+        mass_distribution_params=(1 / 1.25, 1.25),
+        operation="scale",
+        distribution="log_uniform",
         mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": base},
-        params={
-            "mass_distribution_params": (1 / 1.25, 1.25),
-            "operation": "scale",
-            "distribution": "log_uniform",
-        },
     )
-    base_com = mdp2.Event(
-        mdp.randomize_rigid_body_com,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": base},
-        params={"com_range": ((-0.05, 0.05), (-0.05, 0.05), (-0.01, 0.01))},
+    base_com = mdp.randomize_rigid_body_com(
+        base, com_range=((-0.05, 0.05), (-0.05, 0.05), (-0.01, 0.01)), mode=mdp2.EventMode.STARTUP
     )
-    reset_base = mdp2.Event(
-        mdp.reset_root_state_uniform,
-        inputs={
-            "default_root_pose": robot.default_root_pose,
-            "default_root_vel": robot.default_root_vel,
-            "env_origins": scene.env_origins,
-        },
-        outputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        params={
-            "pose_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-3.14, 3.14)),
-            "velocity_range": ((-0.5, 0.5),) * 6,
-        },
+    reset_base = mdp.reset_root_state_uniform(
+        robot,
+        pose_range=((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-3.14, 3.14)),
+        velocity_range=((-0.5, 0.5),) * 6,
     )
     reset_robot_joints = mdp.reset_joints(joints, scale=((0.5, 1.5), (0.0, 0.0)))
-    push_robot = mdp2.Event(
-        mdp.push_by_setting_velocity,
-        outputs={"root_com_vel_w": robot.root_com_vel_w},
-        mode=mdp2.EventMode.INTERVAL,
+    push_robot = mdp.push_by_setting_velocity(
+        robot,
+        velocity_range=((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
         interval_range_s=(10.0, 15.0),
-        params={"velocity_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))},
     )
 
 

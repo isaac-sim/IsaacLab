@@ -168,13 +168,10 @@ GENERATOR = GeneratorTaskCfg()
 
 @configclass
 class CommandsCfg:
-    object_pose = mdp2.Command(
-        mdp.uniform_pose_command,
+    object_pose = mdp.uniform_pose_command(
+        pose_range=(*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
+        make_quat_unique=False,
         resampling_time_range=(4.0, 6.0),
-        params={
-            "pose_range": (*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
-            "make_quat_unique": False,
-        },
     )
 
 
@@ -261,15 +258,12 @@ class EventsCfg(shared.EventsCfg):
         params={"inertia_distribution_params": (0.01, 0.01), "operation": "add", "diagonal_only": True},
     )
     reset = reset_bank(GENERATOR)
-    finger_closing_speed = mdp2.Event(
-        mdp.randomize_joint_parameters,
+    finger_closing_speed = mdp.randomize_joint_parameters(
+        robot.joints("(index|middle|ring|thumb)_joint_(0|1|2|3)"),
+        armature_distribution_params=(0.1, 1.0),
+        operation="scale",
+        distribution="log_uniform",
         mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "joint_ids": robot.joints("(index|middle|ring|thumb)_joint_(0|1|2|3)")},
-        params={
-            "armature_distribution_params": (0.1, 1.0),
-            "operation": "scale",
-            "distribution": "log_uniform",
-        },
     )
 
 

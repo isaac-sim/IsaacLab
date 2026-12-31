@@ -66,20 +66,9 @@ class ActionsCfg:
 
 @configclass
 class PolicyCfg(shared.PolicyCfg):
-    base_ang_vel = mdp2.Observation(
-        mdp.base_ang_vel,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-    )
+    base_ang_vel = mdp.base_ang_vel(robot)
     joint_vel_rel = mdp.joint_vel_rel(joints, scale=0.2)
-    feet_body_forces = mdp2.Observation(
-        mdp.body_incoming_wrench,
-        inputs={
-            "force": joint_wrench.force,
-            "torque": joint_wrench.torque,
-            "body_ids": joint_wrench.bodies(*FEET_BODY_NAMES),
-        },
-        scale=0.1,
-    )
+    feet_body_forces = mdp.body_incoming_wrench(joint_wrench.bodies(*FEET_BODY_NAMES), scale=0.1)
 
 
 @configclass
@@ -90,7 +79,7 @@ class ObservationsCfg:
 @configclass
 class RewardsCfg(shared.RewardsCfg):
     alive = mdp.is_alive(weight=0.5)
-    action_l2 = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005)
+    action_l2 = mdp.action_l2(weight=-0.005)
     energy = mdp2.Reward(
         locomotion.power_consumption,
         inputs={"actions": mdp2.last_action, "joint_vel": robot.joint_vel, "joint_ids": joints},
@@ -118,11 +107,7 @@ class RewardsCfg(shared.RewardsCfg):
 @configclass
 class TerminationsCfg:
     time_out = mdp2.TimeLimit(16.0)
-    torso_height = mdp2.Termination(
-        mdp.root_height_below_minimum,
-        inputs={"root_link_pose_w": robot.root_link_pose_w},
-        params={"minimum_height": 0.31},
-    )
+    torso_height = mdp.root_height_below_minimum(robot, minimum_height=0.31)
 
 
 @configclass

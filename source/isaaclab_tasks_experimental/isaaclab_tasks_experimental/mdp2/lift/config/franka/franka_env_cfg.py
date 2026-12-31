@@ -138,13 +138,10 @@ GENERATOR = GeneratorTaskCfg()
 
 @configclass
 class CommandsCfg:
-    object_pose = mdp2.Command(
-        mdp.uniform_pose_command,
+    object_pose = mdp.uniform_pose_command(
+        pose_range=(*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
+        make_quat_unique=False,
         resampling_time_range=(4.0, 6.0),
-        params={
-            "pose_range": (*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
-            "make_quat_unique": False,
-        },
     )
 
 
@@ -163,12 +160,7 @@ class QuantitiesCfg(shared.QuantitiesCfg):
         inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
         params={"factor": 2.0},
     )
-    motion_penalty_scale = mdp2.Quantity(
-        mdp.interpolate,
-        inputs={"fraction": fraction},
-        params={"initial": 1e-3, "final": 1.0},
-        record="Curriculum/motion_penalty_scale",
-    )
+    motion_penalty_scale = mdp.interpolate(fraction, initial=1e-3, final=1.0, record="Curriculum/motion_penalty_scale")
 
 
 @configclass
@@ -217,18 +209,15 @@ class EventsCfg(shared.EventsCfg):
     joint_stiffness_and_damping = replace(
         LIFT_TASK.events.joint_stiffness_and_damping, inputs={"asset": robot, "joint_ids": arm}
     )
-    finger_closing_speed = mdp2.Event(
-        mdp.randomize_actuator_gains,
+    finger_closing_speed = mdp.randomize_actuator_gains(
+        robot.joints("panda_finger_joint1"),
+        damping_distribution_params=(
+            0.0,
+            FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
+            - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
+        ),
+        operation="add",
         mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "joint_ids": robot.joints("panda_finger_joint1")},
-        params={
-            "damping_distribution_params": (
-                0.0,
-                FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
-                - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
-            ),
-            "operation": "add",
-        },
     )
     reset = reset_bank(GENERATOR)
 
