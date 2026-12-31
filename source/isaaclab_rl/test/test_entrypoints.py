@@ -743,26 +743,26 @@ def test_pbt_restart_repeats_the_original_launch(tmp_path, monkeypatch) -> None:
     command: list[str] = []
 
     class ReplacedPolicyRunner:
-        """Stands in for the RL-Games runner of a policy that population-based training replaces."""
-
-        def __init__(self, observer):
+        def __init__(self, observer) -> None:
             self.pbt = observer.observers[1]
 
-        def load(self, _agent_cfg):
+        def load(self, _agent_cfg) -> None:
             self.pbt.algo = mock.Mock()
 
-        def reset(self):
+        def reset(self) -> None:
             self.pbt.new_params = {"agent.params.config.gamma": 0.9}
             self.pbt.restart_from_checkpoint = "/leader.pth"
             self.pbt.restart_flag[0] = 1
 
-        def run(self, _run_args):
+        def run(self, _run_args) -> None:
             self.pbt.after_steps()
 
     for name in (
         "launch_simulation",
         "show_run_summary",
         "apply_env_overrides",
+        "pre_launch_video_config",
+        "apply_video_recording",
         "dump_train_configs",
         "create_isaaclab_env",
         "wrap_sensor_capture",
@@ -774,7 +774,8 @@ def test_pbt_restart_repeats_the_original_launch(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(train_rl_games, "Runner", ReplacedPolicyRunner)
     monkeypatch.setattr(os, "execv", lambda _path, args: command.extend(args))
     monkeypatch.chdir(tmp_path)
-    options = ["--task", "Isaac-Cartpole", "--max_iterations", "7", "--checkpoint", "/start.pth"]
+    options = ["--task", "Isaac-Cartpole", "--max_iterations", "7", "--video", "sensor:camera"]
+    options += ["--checkpoint", "/checkpoints/lr=0.1.pth"]
     overrides = ["physics=newton_mjwarp", "agent.params.config.gamma=0.95"]
     monkeypatch.setattr(train_rl_games, "retrieve_file_path", lambda path: path)
     monkeypatch.setattr(sys, "argv", ["isaaclab", "train", "--rl_library", "rl_games", *options, *overrides])
@@ -791,7 +792,10 @@ def test_pbt_restart_repeats_the_original_launch(tmp_path, monkeypatch) -> None:
     assert module == train_rl_games.__name__
     args = train_rl_games._parse_args(argv)
     assert (args.task, args.max_iterations, args.num_envs) == ("Isaac-Cartpole", 7, None)
+    assert (args.video, args.video_length) == ("sensor:camera", None)
     assert args.checkpoint == "/leader.pth"
+    # Options that a restart repeats would pile up over a long training.
+    assert sum(arg.split("=")[0] == "--task" for arg in argv) == 1
     assert sys.argv[1:] == ["physics=newton_mjwarp", "agent.params.config.gamma=0.9"]
 
 

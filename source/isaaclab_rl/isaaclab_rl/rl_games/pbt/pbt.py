@@ -25,13 +25,14 @@ _UNINITIALIZED_VALUE = float(-1e9)
 class PbtAlgoObserver(AlgoObserver):
     """rl_games observer that implements Population-Based Training for a single policy process."""
 
-    def __init__(self, params, args_cli, launch_args=None):
+    def __init__(self, params, args_cli, launch_args: list[str] | None = None):
         """Initialize observer, print the mutation table, and allocate the restart flag.
 
         Args:
             params (dict): Full agent/task params (Hydra style).
             args_cli: Parsed CLI args used to reconstruct a restart command.
-            launch_args (list[str] | None): Script and arguments that a restart runs again. Defaults to ``sys.argv``.
+            launch_args: Script and arguments that a restart runs again. If None, a restart uses ``sys.argv`` and
+                adds the options from ``args_cli``.
         """
         super().__init__()
         self.printer = pbt_utils.PbtTablePrinter()
@@ -178,15 +179,14 @@ class PbtAlgoObserver(AlgoObserver):
         cli_args = self.launch_args or sys.argv
         print(f"previous command line args: {cli_args}")
 
-        SKIP = ["checkpoint"]
-        is_hydra = lambda arg: (  # noqa: E731
-            (name := arg.split("=", 1)[0]) not in new_params and not any(k in name for k in SKIP)
-        )
-        modified_args = [cli_args[0]] + [arg for arg in cli_args[1:] if "=" not in arg or is_hydra(arg)]
+        # an original "--checkpoint <path>" can stay, because the last checkpoint counts
+        replaced = {"--checkpoint", *new_params}
+        modified_args = [arg for arg in cli_args if "=" not in arg or arg.split("=", 1)[0] not in replaced]
 
         modified_args.append(f"--checkpoint={restart_from_checkpoint}")
-        modified_args.extend(self.wandb_args.get_args_list())
-        modified_args.extend(self.rendering_args.get_args_list())
+        if self.launch_args is None:
+            modified_args.extend(self.wandb_args.get_args_list())
+            modified_args.extend(self.rendering_args.get_args_list())
 
         # add all of the new (possibly mutated) parameters
         for param, value in new_params.items():
@@ -210,9 +210,10 @@ class PbtAlgoObserver(AlgoObserver):
             self.distributed_args.master_port = str(pbt_utils.find_free_port())
             command.extend(self.distributed_args.get_args_list())
         command += [modified_args[0]]
-        command.extend(self.env_args.get_args_list())
+        if self.launch_args is None:
+            command.extend(self.env_args.get_args_list())
         command += modified_args[1:]
-        if self.distributed_args.distributed:
+        if self.launch_args is None and self.distributed_args.distributed:
             command += ["--distributed"]
 
         print("Running command:", command, flush=True)
