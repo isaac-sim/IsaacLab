@@ -399,6 +399,36 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
         _TestManager._deprecated_active("Data()")
 
 
+@pytest.mark.parametrize("body,cleanup", [(KeyboardInterrupt, RuntimeError), (ValueError, KeyboardInterrupt)])
+def test_launch_leaves_simulations_created_by_other_workers_open(monkeypatch, body, cleanup):
+    """An interrupted launch releases its own simulation and leaves the worker running."""
+    from isaaclab.app import launch_simulation
+    from isaaclab.sim import SimulationCfg, SimulationContext
+
+    with (
+        ThreadPoolExecutor(1) as worker,
+        pytest.raises(KeyboardInterrupt) as interrupted,
+        launch_simulation(SimulationCfg(device="cpu")) as cfg,
+    ):
+        local = SimulationContext(cfg)
+        other = worker.submit(SimulationContext, SimulationCfg(device="cpu")).result()
+        close = local.close
+
+        def fail_close():
+            close()
+            raise cleanup("close failed")
+
+        monkeypatch.setattr(local, "close", fail_close)
+        raise body("body failed")
+    try:
+        assert not local.stage
+        if body is KeyboardInterrupt:
+            assert any("close failed" in note for note in interrupted.value.__notes__)
+        assert SimulationContext.from_stage(other.stage) is other
+    finally:
+        other.close()
+
+
 def test_simulations_coexist_and_close_on_their_own():
     """Each simulation owns a stage, which finds it on any thread, and one closes while another stays open."""
     from pxr import UsdUtils

@@ -120,7 +120,6 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
 
     from isaaclab.app import launch_simulation
     from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
 
     env, xr = Mock(), Mock()
     interface = SimpleNamespace(session_cleanup_failed=True)
@@ -128,12 +127,8 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
     if ovxr:
         presentation = entry_namespace["OvxrPresentation"](xr)
         presentation.input_device = interface
-    previous, current = Mock(), Mock()
-    simulations = [previous]
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
 
     def run(*_args, **_kwargs):
-        simulations.append(current)
         runtime_namespace["close_teleop_resources"](env, presentation, {}, interface)
 
     monkeypatch.setattr(agent, "_resolve_env_cfg", lambda: (None, None, True, ()))
@@ -146,8 +141,6 @@ def test_input_cleanup_failure_leaves_the_xr_session_open(monkeypatch, entry_nam
         xr.request_shutdown.assert_called_once_with()
         xr.close.assert_not_called()
     env.close.assert_called_once_with()
-    current.close.assert_called_once_with()
-    previous.close.assert_not_called()
 
 
 @pytest.mark.parametrize(
