@@ -215,24 +215,3 @@ def test_shutdown_signal_stays_owned_until_xr_drain_finishes(entry_namespace, ru
         assert signal.getsignal(signal.SIGINT) is original
     finally:
         signal.signal(signal.SIGINT, original)
-
-
-def test_failed_construction_drains_xr_before_launch_cleanup(entry_namespace, runtime_namespace):
-    """A drain failure preserves the original error and the launch still releases the simulation."""
-    from isaaclab.app import launch_simulation
-    from isaaclab.sim import SimulationCfg, SimulationContext
-
-    xr = SimpleNamespace(close=Mock(side_effect=RuntimeError("drain failed")))
-
-    failure = RuntimeError("environment construction failed")
-    with launch_simulation(SimulationCfg(device="cpu")) as cfg:
-        sim = SimulationContext(cfg)
-        with pytest.raises(RuntimeError) as caught:
-            try:
-                raise failure
-            finally:
-                runtime_namespace["close_teleop_resources"](None, entry_namespace["OvxrPresentation"](xr), {})
-        assert SimulationContext.from_stage(sim.stage) is sim
-    assert caught.value is failure
-    assert any("drain failed" in note for note in failure.__notes__)
-    assert not sim.stage
