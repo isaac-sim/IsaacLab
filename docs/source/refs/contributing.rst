@@ -750,9 +750,9 @@ examples of both patterns.
 Configuration Operations
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Keep configuration classes declarative. Cross-config default merging and runtime wiring belong
-in launch preparation or construction code, not methods on config objects. Validation hooks may
-check a configuration's own fields.
+Keep configuration classes declarative. Limit custom methods to ``__post_init__`` for initialization
+and ``validate_config`` for checking the configuration's own fields. Compose shared settings where
+presets are declared. Resolve runtime requirements in launch preparation or in the component that uses them.
 When changing ownership, use explicit declarations; do not add deprecated-selector translation
 or discover unselected scene entities to preserve earlier routing.
 

@@ -29,10 +29,8 @@ from .contact_sensor_kernels import (
 )
 
 if TYPE_CHECKING:
-    from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
+    from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg
     from isaaclab.sim import SimulationContext
-
-    from .contact_sensor_cfg import ContactSensorCfg
 
 logger = logging.getLogger(__name__)
 
@@ -54,28 +52,22 @@ class ContactSensor(BaseContactSensor):
     .. _Newton SensorContact: https://newton-physics.github.io/newton/api/_generated/newton.sensors.SensorContact.html
     """
 
-    cfg: ContactSensorCfg
-    """The configuration parameters."""
-
-    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg, sim: SimulationContext):
+    def __init__(self, cfg: ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
             sim: The simulation the sensor belongs to.
         """
-        from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
-
-        from .contact_sensor_cfg import ContactSensorCfg
-
-        if isinstance(cfg, ContactSensorCfg):
-            pass
-        elif isinstance(cfg, BaseContactSensorCfg):
-            cfg = ContactSensorCfg.from_base_cfg(cfg)
-        else:
-            raise TypeError(f"Invalid config: {cfg}")
-
         super().__init__(cfg, sim)
+        if self.cfg.max_contact_data_count_per_prim is not None:
+            warnings.warn("'max_contact_data_count_per_prim' is ignored by the Newton backend.", stacklevel=2)
+        if self.cfg.track_pose:
+            warnings.warn(
+                "'track_pose' is not supported by the Newton backend. Reading 'pos_w', 'quat_w' or 'pose_w' raises"
+                " NotImplementedError.",
+                stacklevel=2,
+            )
 
         # Create empty variables for storing output data
         self._data: ContactSensorData = ContactSensorData()
@@ -303,8 +295,6 @@ class ContactSensor(BaseContactSensor):
         if self.cfg.force_threshold is None:
             self.cfg.force_threshold = 0.0
 
-        self._generate_force_matrix = bool(self.cfg.filter_prim_paths_expr or self.cfg.filter_shape_prim_expr)
-
         try:
             self._contact_view = self._backend_manager.add_contact_sensor(
                 body_names_expr=self.cfg.prim_path if not self.cfg.sensor_shape_prim_expr else None,
@@ -352,19 +342,17 @@ class ContactSensor(BaseContactSensor):
             s_labels = model.shape_label
         else:
             raise RuntimeError(f"Unexpected Newton sensing_type {s_kind!r}; expected 'body' or 'shape'.")
-        self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
-        # Assumes the environments are processed in order.
-        self._sensor_names = self._sensor_names[: self._num_sensors]
+        sensors = self.contact_view.sensing_indices[: self._num_sensors]
+        self._sensor_names = [s_labels[i].split("/")[-1] for i in sensors]
         if s_kind == "body":
-            bodies = [
-                self.stage.GetPrimAtPath(s_labels[i]) for i in self.contact_view.sensing_indices[: self._num_sensors]
-            ]
+            bodies = [self.stage.GetPrimAtPath(s_labels[i]) for i in sensors]
             self._warn_bodies_without_colliders([body for body in bodies if body])
 
+        has_filters = bool(self.cfg.filter_prim_paths_expr or self.cfg.filter_shape_prim_expr)
         c_kind = self.contact_view.counterpart_type
         c_idx_per_sensor = self.contact_view.counterpart_indices
         if c_kind is None:
-            if self._generate_force_matrix:
+            if has_filters:
                 raise RuntimeError("Filter expressions were configured but Newton reports no counterpart type.")
             self._filter_object_names = []
         else:
@@ -377,7 +365,7 @@ class ContactSensor(BaseContactSensor):
             # Envs are homogeneous: every sensor row sees the same counterpart list. Take row 0.
             row0 = c_idx_per_sensor[0] if c_idx_per_sensor else []
             self._filter_object_names = [c_labels[i].split("/")[-1] for i in row0]
-            if self._generate_force_matrix and not self._filter_object_names:
+            if has_filters and not self._filter_object_names:
                 logger.warning("Filter expressions matched zero counterpart objects; force matrix will be empty.")
 
         force_matrix = self.contact_view.force_matrix
@@ -419,14 +407,14 @@ class ContactSensor(BaseContactSensor):
             self._newton_force_matrix_friction_view = None
 
         # Contact positions are only reported per counterpart, so they require filter objects.
-        self._track_contact_points = self.cfg.track_contact_points and self._num_filter_objects > 0
-        if self.cfg.track_contact_points and not self._track_contact_points:
-            logger.warning(
-                f"'track_contact_points' was requested for contact sensor '{self.cfg.prim_path}' but the filter"
-                " expressions resolved to zero counterpart objects. Contact positions will not be tracked and"
-                " 'contact_pos_w' will be None."
+        track_contact_points = self.cfg.track_contact_points and self._num_filter_objects > 0
+        if self.cfg.track_contact_points and not track_contact_points:
+            warnings.warn(
+                f"'track_contact_points' requires filter objects on the Newton backend. No objects matched for"
+                f" '{self.cfg.prim_path}', so 'contact_pos_w' will be None.",
+                stacklevel=2,
             )
-        if self._track_contact_points:
+        if track_contact_points:
             position_matrix = getattr(self.contact_view, "position_matrix", None)
             if position_matrix is None:
                 raise RuntimeError(
@@ -437,25 +425,17 @@ class ContactSensor(BaseContactSensor):
         else:
             self._newton_position_matrix_view = None
 
-        # prepare data buffers
-        logger.info(
-            f"Creating buffers for contact sensor data with num_envs: {self._num_envs}, num_sensors:"
-            f" {self._num_sensors}, num_filter_objects: {self._num_filter_objects}, history_length:"
-            f" {self.cfg.history_length}, generate_force_matrix: {self._generate_force_matrix},"
-            f" track_contact_points: {self._track_contact_points}, track_air_time: {self.cfg.track_air_time},"
-            f" track_pose: {self.cfg.track_pose}, device: {self._device}"
-        )
         self._data._body_names = self.sensor_names
         self._data.create_buffers(
             self._num_envs,
             self._num_sensors,
             self._num_filter_objects,
             self.cfg.history_length,
-            self._generate_force_matrix,
+            has_filters,
             self.cfg.track_air_time,
             self.cfg.track_pose,
             self._device,
-            track_contact_points=self._track_contact_points,
+            track_contact_points=track_contact_points,
             track_friction_forces=self.cfg.track_friction_forces,
         )
 

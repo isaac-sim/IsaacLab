@@ -20,7 +20,8 @@ import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import ovrtx_launch
-from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg, declare_viewer_camera
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
+from isaaclab_visualizers.newton.newton_launch import declare_viewer_camera
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 

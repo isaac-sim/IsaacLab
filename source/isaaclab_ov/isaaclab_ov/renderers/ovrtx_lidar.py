@@ -37,90 +37,29 @@ def _lidar_model_prefix() -> str:
     return "omni:sensor:lidar:generic:wpm" if uses_ovrtx_08() else "omni:sensor:LidarWpm"
 
 
-def _tiled_subsampling_name() -> str:
-    """Return the tiled-subsampling attribute name for the installed OVRTX version."""
-    return "tiledSubsampling" if uses_ovrtx_08() else "tiledSubSampling"
-
-
 def _prim_attr(prim: Usd.Prim, name: str, default):
     """Return one authored lidar attribute, or ``default`` when it is absent."""
     value = prim.GetAttribute(name).Get()
     return value if value is not None else default
 
 
-def _get_receivers_per_tile(prim: Usd.Prim) -> int:
-    """Return ``receiversPerTile`` for one lidar prim.
-
-    ``receiversPerTile`` is the number of emitter rows one sensor keeps after subsampling.
-    It is the same for every tile.
-
-    The schedule builds one transmitter/receiver pair per emitter row, then keeps:
-    - a solid-state scan: floor(rows in that pattern / factor) for each firing pattern, summed
-    - a rotary scan: floor(rows in the whole sweep / factor)
-
-    factor is max(tiledSubSampling, 1), so 0 and 1 keep every row.
-
-    Args:
-        prim: Lidar prim to read.
-
-    Returns:
-        Compact receiver count for one tile. Each selected firing-pattern row is one receiver.
-    """
+def lidar_scan_shape(prim: Usd.Prim) -> tuple[int, int]:
+    """Return the number of receivers per tile and echoes per receiver for an authored WPM scan."""
     prefix = _lidar_model_prefix()
-
-    # Only single firing pattern is supported for now.
-    num_rows = len(_prim_attr(prim, f"{prefix}:firingPattern:p001:azimuthDeg", []))
-
-    ticks = 1
-
-    if str(_prim_attr(prim, f"{prefix}:scanType", "rotary")) == "rotary":
-        start_azimuth_deg = float(_prim_attr(prim, f"{prefix}:validStartAzimuthDeg", 0.0))
-        end_azimuth_deg = float(_prim_attr(prim, f"{prefix}:validEndAzimuthDeg", 360.0))
-        firing_res_deg = float(_prim_attr(prim, f"{prefix}:rotPatternFiringResDeg", 0.1))
-
-        span = end_azimuth_deg - start_azimuth_deg
+    rows = len(_prim_attr(prim, f"{prefix}:firingPattern:p001:azimuthDeg", []))
+    if _prim_attr(prim, f"{prefix}:scanType", "rotary") == "rotary":
+        start = _prim_attr(prim, f"{prefix}:validStartAzimuthDeg", 0.0)
+        end = _prim_attr(prim, f"{prefix}:validEndAzimuthDeg", 360.0)
+        step = _prim_attr(prim, f"{prefix}:rotPatternFiringResDeg", 0.1)
+        span = end - start
         if span <= 0.0:
             span += 360.0
+        rows *= math.ceil(span / step)
 
-        ticks = math.ceil(span / firing_res_deg)
-
-    receivers_per_tile = ticks * num_rows
-
-    subsampling = int(_prim_attr(prim, f"{prefix}:{_tiled_subsampling_name()}", 0))
-    if subsampling > 1:
-        receivers_per_tile //= subsampling
-
-    return receivers_per_tile
-
-
-def _get_max_returns(prim: Usd.Prim) -> int:
-    """Return ``maxReturns`` authored on one lidar prim.
-
-    Args:
-        prim: Lidar prim to read.
-
-    Returns:
-        Number of echoes stored for each receiver.
-    """
-    prefix = _lidar_model_prefix()
-    return max(int(_prim_attr(prim, f"{prefix}:maxReturns", 2)), 0)
-
-
-def _get_return_processing_mode(prim: Usd.Prim) -> str:
-    """Return the return processing mode authored on a lidar prim.
-
-    Args:
-        prim: Lidar prim to read.
-
-    Returns:
-        ``waveform``, ``directDetector``, or ``directMaterial``.
-
-    Raises:
-        RuntimeError: If ``prim`` is invalid.
-    """
-    prefix = _lidar_model_prefix()
-    attr_value = prim.GetAttribute(f"{prefix}:returnProcessingMode").Get()
-    return str(attr_value) if attr_value else "waveform"
+    # Subsampling drops incomplete groups of receivers before each receiver produces its echoes.
+    stride_attr = "tiledSubsampling" if uses_ovrtx_08() else "tiledSubSampling"
+    stride = max(1, _prim_attr(prim, f"{prefix}:{stride_attr}", 0))
+    return rows // stride, _prim_attr(prim, f"{prefix}:maxReturns", 2)
 
 
 def resolve_lidar_tile_budget(
@@ -145,9 +84,8 @@ def resolve_lidar_tile_budget(
         Lidar-tile count of one render product. ``num_envs`` covers every environment.
     """
     if max_lidars_per_render_product == "auto":
-        receivers_per_tile = _get_receivers_per_tile(prim)
-        max_returns = _get_max_returns(prim)
-        return_processing_mode = _get_return_processing_mode(prim)
+        receivers_per_tile, max_returns = lidar_scan_shape(prim)
+        return_processing_mode = _prim_attr(prim, f"{_lidar_model_prefix()}:returnProcessingMode", "waveform")
 
         # Peak records are 80 bytes per echo. A waveform histogram is 16 sparse range bins of 128 bytes,
         # and the larger of the two buffers limits the tile.

@@ -24,8 +24,8 @@ class ContactSensorCfg(SensorBaseCfg):
     Sensing bodies are selected via :attr:`SensorBaseCfg.prim_path`. Filter bodies for
     per-partner force reporting are selected via :attr:`filter_prim_paths_expr`.
 
-    Only body-level sensing and filtering are supported. For shape-level granularity,
-    see ``NewtonContactSensorCfg`` in ``isaaclab_newton``.
+    Newton also supports shape-level sensing and filtering through :attr:`sensor_shape_prim_expr`
+    and :attr:`filter_shape_prim_expr`.
     """
 
     class_type: type["ContactSensor"] | str = "{DIR}.contact_sensor:ContactSensor"
@@ -95,8 +95,6 @@ class ContactSensorCfg(SensorBaseCfg):
     are resolved from their source instance; the selected bodies must exist in each target instance.
     Combining an explicit ``env_0`` selector with an ``{ENV_REGEX_NS}`` selector for the same body
     gives two columns that both report that body in environment 0.
-
-    For shape-level filtering, see ``NewtonContactSensorCfg`` in ``isaaclab_newton``.
 
     .. note::
         Expressions can contain the environment namespace regex ``{ENV_REGEX_NS}``, which

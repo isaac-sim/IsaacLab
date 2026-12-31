@@ -9,6 +9,7 @@ import argparse
 import sys
 import types
 
+import pyglet
 import pytest
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.renderers import RtxRenderSettingsCfg
@@ -21,37 +22,28 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import ImageViewCfg, VisualizerCfg, WindowCfg
 
 
-def _fake_display(monkeypatch: pytest.MonkeyPatch, width: int = 1920, height: int = 1080) -> None:
-    """Make the launcher see an X display of the given size, whatever the host."""
-    screen = types.SimpleNamespace(width=width, height=height)
+@pytest.mark.parametrize(
+    ("size", "has_display", "expected"),
+    [((2000, 1000), True, (920, 460)), ((800, 450), True, (800, 450)), ((1600, 900), False, (1600, 900))],
+)
+def test_rtx_camera_matches_the_window_at_launch(monkeypatch, size, has_display, expected):
+    monkeypatch.setattr(sys, "platform", "linux")
+    if has_display:
+        monkeypatch.setenv("DISPLAY", ":0")
+    else:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    screen = types.SimpleNamespace(width=1000, height=750)
     display = types.SimpleNamespace(get_default_screen=lambda: screen)
-    monkeypatch.setitem(
-        sys.modules, "pyglet", types.SimpleNamespace(display=types.SimpleNamespace(get_display=lambda: display))
-    )
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(pyglet, "display", types.SimpleNamespace(get_display=lambda: display))
 
-
-def test_oversized_window_shrinks_to_fit_the_display_keeping_its_aspect(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake_display(monkeypatch)
-
-    width, height = WindowCfg(size=(1920, 1080)).fit_to_display()
-
-    assert width <= 0.92 * 1920 and height <= 0.92 * 1080
-    assert abs(width / height - 1920 / 1080) < 0.01
-
-
-def test_window_that_already_fits_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake_display(monkeypatch)
-
-    assert WindowCfg(size=(1280, 720)).fit_to_display() == (1280, 720)
-
-
-def test_window_size_is_unchanged_without_a_display_to_query(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.delenv("DISPLAY", raising=False)
-
-    assert WindowCfg(size=(1920, 1080)).fit_to_display() == (1920, 1080)
+    viewer = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"), window=WindowCfg(size=size))
+    scene = InteractiveSceneCfg(num_envs=2, env_spacing=4.0)
+    sim = SimulationCfg(visualizer_cfgs=[viewer])
+    configs = validate_launch((sim, scene))
+    assert sim.visualizer_cfgs[0].window.size == size
+    camera = next(node for node in configs if isinstance(node, CameraCfg))
+    active = next(node for node in configs if isinstance(node, VisualizerCfg))
+    assert active.window.size == (camera.width, camera.height) == expected
 
 
 @pytest.mark.parametrize(

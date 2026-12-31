@@ -151,6 +151,7 @@ def test_sensor_init(create_dummy_sensor, device, planned):
     if planned:
         sim.set_clone_plan(make_clone_plan((sensor_cfg,), ((0,),), 5))
     sensor = DummySensor(cfg=sensor_cfg, sim=sim)
+    assert sensor_cfg.prim_path == "{ENV_REGEX_NS}/Cube/dummy_sensor"
     global_sensor = DummySensor(cfg=sensor_cfg.replace(prim_path="/World/Light/dummy_sensor"), sim=sim)
 
     # Play sim

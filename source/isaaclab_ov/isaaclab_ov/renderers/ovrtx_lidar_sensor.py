@@ -24,6 +24,7 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
+import isaaclab.sim as sim_utils
 from isaaclab.renderers import SensorRenderSpec
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
@@ -32,6 +33,7 @@ from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 from .ovrtx_compat import uses_ovrtx_08
+from .ovrtx_lidar import lidar_scan_shape
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -189,8 +191,6 @@ class OVRTXLidar(SensorBase):
         self._fallback_quat: torch.Tensor | None = None
         self._force_capture = False
 
-        from isaaclab import sim as sim_utils
-
         spawn = self.cfg.spawn
         if spawn is None:
             if not sim_utils.find_matching_prims(self.cfg.prim_path):
@@ -225,6 +225,11 @@ class OVRTXLidar(SensorBase):
         """Latest lidar returns. Reading this captures the sensor when its buffers are due."""
         self._update_outdated_buffers()
         return self._data
+
+    @property
+    def num_rays(self) -> int:
+        """Number of point slots per environment in a full scan, including misses and multiple returns."""
+        return self._data.points.warp.shape[1]
 
     def update(self, dt: float, force_recompute: bool = False):
         """Advance the sensor clock.
@@ -261,7 +266,7 @@ class OVRTXLidar(SensorBase):
 
         wp.launch(
             _clear_lidar_returns_kernel,
-            dim=(self._num_envs, self._data.points.warp.shape[1]),
+            dim=(self._num_envs, self.num_rays),
             inputs=[reset_mask, self._data.points.warp, self._data.intensity.warp, self._data.valid.warp],
             device=self._device,
         )
@@ -270,32 +275,30 @@ class OVRTXLidar(SensorBase):
         """Allocate the return buffers and register the tiled lidar product."""
         super()._initialize_impl()
 
-        from isaaclab import sim as sim_utils
-
-        num_rays = self.cfg.num_rays()
-        self._data = LidarData(self._num_envs, num_rays, self._device)
         self._pos_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.vec3f, device=self._device))
         self._quat_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.quatf, device=self._device))
         self._bind_parent_pose()
 
         provider = self._sim.get_scene_data_provider()
         self._sim.render_context.ensure_prepare_stage(self.stage, provider.num_envs)
-        lidar_paths = [str(prim.GetPath()) for prim in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage)]
-        if not lidar_paths:
+        lidars = sim_utils.find_matching_prims(self.cfg.prim_path, self.stage)
+        if not lidars:
             raise RuntimeError(f"Lidar prim '{self.cfg.prim_path}' was not found after the scene was cloned.")
 
+        receivers, returns = lidar_scan_shape(lidars[0])
+        self._data = LidarData(self._num_envs, receivers * returns, self._device)
         spec = SensorRenderSpec(
             cfg=self.cfg,
             device=self._device,
             num_instances=self._num_envs,
-            prim_paths=tuple(lidar_paths),
+            prim_paths=tuple(str(prim.GetPath()) for prim in lidars),
             view_count=self._num_envs,
         )
         data_path = f"/LidarSensor/rp_{uuid.uuid4().hex}"
         self._renderer.create_render_data(spec, data_path=data_path)
         self._data_path = data_path
         if self.cfg.spawn is None:
-            positions, rotations = self._read_authored_mounts(lidar_paths)
+            positions, rotations = self._read_authored_mounts(lidars)
         else:
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
         self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
@@ -341,14 +344,14 @@ class OVRTXLidar(SensorBase):
         self._write_world_poses()
         self._renderer.update_sensor_pose(self._data_path, self._pos_w, self._quat_w)
 
-    def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
+    def _read_authored_mounts(self, lidars: list[Usd.Prim]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""
         mounts = {}
-        for path in authored_paths:
+        for prim in lidars:
             # OmniLidar may be unregistered in host USD. XformCache then skips its authored xform ops.
-            transform = Gf.Transform(UsdGeom.Xformable(self.stage.GetPrimAtPath(path)).GetLocalTransformation())
+            transform = Gf.Transform(UsdGeom.Xformable(prim).GetLocalTransformation())
             rotation = transform.GetRotation().GetQuat()
-            mounts[Sdf.Path(path)] = (tuple(transform.GetTranslation()), (*rotation.imaginary, rotation.real))
+            mounts[prim.GetPath()] = (tuple(transform.GetTranslation()), (*rotation.imaginary, rotation.real))
 
         if len(mounts) == 1:
             pos, rot = next(iter(mounts.values()))
@@ -401,8 +404,6 @@ class OVRTXLidar(SensorBase):
 
     def _bind_parent_pose(self) -> None:
         """Track the parent prim, or cache fixed origins when that prim is not an xform."""
-        from isaaclab import sim as sim_utils
-
         parent_expr = "/".join(sim_utils.split_path_expr(self.cfg.prim_path)[:-1])
         parents = list(sim_utils.find_matching_prims(parent_expr, self.stage)) if parent_expr else []
         if parents and all(prim.IsA(UsdGeom.Xformable) for prim in parents):
