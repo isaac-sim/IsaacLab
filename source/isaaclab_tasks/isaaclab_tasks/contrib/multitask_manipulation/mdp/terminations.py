@@ -48,7 +48,7 @@ def lift_object_out_of_bounds(
     lower = position.new_tensor([axis[0] for axis in bounds])
     upper = position.new_tensor([axis[1] for axis in bounds])
     outside = torch.any((position < lower) | (position > upper), dim=-1)
-    return object_asset.scatter_to_envs(outside)
+    return outside.new_zeros(env.num_envs).index_copy_(0, object_asset.env_ids, outside)
 
 
 def lift_object_dropped(
@@ -59,7 +59,8 @@ def lift_object_dropped(
     """Terminate lift environments whose object falls below a local height [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
     height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[object_asset.env_ids, 2]
-    return object_asset.scatter_to_envs(height < minimum_height)
+    dropped = height < minimum_height
+    return dropped.new_zeros(env.num_envs).index_copy_(0, object_asset.env_ids, dropped)
 
 
 def articulation_state_invalid(
@@ -86,7 +87,7 @@ def articulation_state_invalid(
         (joint_pos < limits[..., 0] - joint_position_margin) | (joint_pos > limits[..., 1] + joint_position_margin),
         dim=-1,
     )
-    return asset.scatter_to_envs(invalid)
+    return invalid.new_zeros(env.num_envs).index_copy_(0, asset.env_ids, invalid)
 
 
 def task_time_out(

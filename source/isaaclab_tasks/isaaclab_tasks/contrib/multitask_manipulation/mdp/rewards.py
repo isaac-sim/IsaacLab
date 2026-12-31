@@ -65,14 +65,16 @@ def lift_ee_object_distance(
     robot = env.scene[robot_cfg.name]
     object_ids = object_asset.instance_ids_for(robot)
     distance = torch.linalg.norm(object_asset.data.root_pos_w.torch[object_ids] - tcp_pos_w, dim=-1)
-    return robot.scatter_to_envs(1.0 - torch.tanh(distance / std))
+    reward = 1.0 - torch.tanh(distance / std)
+    return reward.new_zeros(env.num_envs).index_copy_(0, robot.env_ids, reward)
 
 
 def lift_object_height(env: ManagerBasedRLEnv, object_cfg: SceneEntityCfg, minimum_height: float) -> torch.Tensor:
     """Reward lift environments whose object rises above an environment-frame height [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
     height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[object_asset.env_ids, 2]
-    return object_asset.scatter_to_envs((height > minimum_height).float())
+    reward = (height > minimum_height).float()
+    return reward.new_zeros(env.num_envs).index_copy_(0, object_asset.env_ids, reward)
 
 
 def lift_goal_tracking(
@@ -88,7 +90,7 @@ def lift_goal_tracking(
     object_asset: RigidObject = env.scene[object_cfg.name]
     height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[env_ids, 2]
     reward = (height > minimum_height) * (1.0 - torch.tanh(error / std))
-    return object_asset.scatter_to_envs(reward)
+    return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 class _LiftSuccessTerm(ManagerTermBase):
@@ -129,7 +131,7 @@ class LiftGoalTracking(_LiftSuccessTerm):
         is_lifted = height > minimum_height
         self.succeeded[env_ids] |= is_lifted & (error < success_threshold)
         reward = is_lifted * (1.0 - torch.tanh(error / std))
-        return object_asset.scatter_to_envs(reward)
+        return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 class LiftSuccess(_LiftSuccessTerm):
@@ -147,7 +149,8 @@ class LiftSuccess(_LiftSuccessTerm):
         env_ids, error = _lift_goal_error(env, robot_cfg, object_cfg, command_name)
         succeeded = error < threshold
         self.succeeded[env_ids] |= succeeded
-        return env.scene[object_cfg.name].scatter_to_envs(succeeded.float())
+        reward = succeeded.float()
+        return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def _cabinet_frames(
@@ -175,7 +178,8 @@ def cabinet_approach_ee_handle(
     distance = torch.linalg.norm(handle_pos - ee_pos, dim=-1)
     reward = torch.square(1.0 / (1.0 + distance**2))
     reward = torch.where(distance <= threshold, 2.0 * reward, reward)
-    return env.scene[robot_cfg.name].scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    reward.nan_to_num_(posinf=0.0, neginf=0.0)
+    return reward.new_zeros(env.num_envs).index_copy_(0, env.scene[robot_cfg.name].env_ids, reward)
 
 
 def cabinet_align_ee_handle(
@@ -190,7 +194,8 @@ def cabinet_align_ee_handle(
     align_z = torch.sum(ee_rot[..., 2] * -handle_rot[..., 0], dim=-1)
     align_x = torch.sum(ee_rot[..., 0] * -handle_rot[..., 1], dim=-1)
     reward = 0.5 * (torch.sign(align_z) * align_z**2 + torch.sign(align_x) * align_x**2)
-    return env.scene[robot_cfg.name].scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    reward.nan_to_num_(posinf=0.0, neginf=0.0)
+    return reward.new_zeros(env.num_envs).index_copy_(0, env.scene[robot_cfg.name].env_ids, reward)
 
 
 def _cabinet_grasp_alignment(
@@ -211,7 +216,8 @@ def cabinet_align_grasp(
 ) -> torch.Tensor:
     """Reward cabinet environments when the fingers straddle the drawer handle."""
     graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-    return env.scene[robot_cfg.name].scatter_to_envs(graspable.float())
+    reward = graspable.float()
+    return reward.new_zeros(env.num_envs).index_copy_(0, env.scene[robot_cfg.name].env_ids, reward)
 
 
 def cabinet_approach_gripper(
@@ -224,7 +230,8 @@ def cabinet_approach_gripper(
     graspable, handle_pos, fingertips = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
     distances = torch.abs(fingertips[..., 2] - handle_pos[:, None, 2])
     reward = graspable * torch.sum(offset - distances, dim=-1)
-    return env.scene[robot_cfg.name].scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    reward.nan_to_num_(posinf=0.0, neginf=0.0)
+    return reward.new_zeros(env.num_envs).index_copy_(0, env.scene[robot_cfg.name].env_ids, reward)
 
 
 def cabinet_grasp_handle(
@@ -241,7 +248,8 @@ def cabinet_grasp_handle(
     reward = (distance <= threshold) * torch.sum(
         open_joint_pos - robot.data.joint_pos.torch[:, robot_cfg.joint_ids], dim=-1
     )
-    return robot.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    reward.nan_to_num_(posinf=0.0, neginf=0.0)
+    return reward.new_zeros(env.num_envs).index_copy_(0, robot.env_ids, reward)
 
 
 class CabinetOpenDrawerBonus(ManagerTermBase):
@@ -283,7 +291,8 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
         env_ids = robot.env_ids
         self.succeeded[env_ids] |= drawer_pos > success_threshold
         self.best_drawer_pos[env_ids] = torch.maximum(self.best_drawer_pos[env_ids], drawer_pos)
-        return robot.scatter_to_envs((graspable.float() + 1.0) * drawer_pos)
+        reward = (graspable.float() + 1.0) * drawer_pos
+        return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def cabinet_multi_stage_open(
@@ -299,7 +308,7 @@ def cabinet_multi_stage_open(
     reward = (drawer_pos > 0.01) * 0.5
     reward += (drawer_pos > 0.2) * graspable
     reward += (drawer_pos > 0.3) * graspable
-    return cabinet.scatter_to_envs(reward)
+    return reward.new_zeros(env.num_envs).index_copy_(0, cabinet.env_ids, reward)
 
 
 def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
@@ -310,7 +319,7 @@ def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, comm
         robot.data.root_pos_w.torch, robot.data.root_quat_w.torch, command[:, :3]
     )
     error = torch.linalg.norm(robot.data.body_pos_w.torch[:, robot_cfg.body_ids][:, 0] - goal_pos_w, dim=-1)
-    return robot.scatter_to_envs(error)
+    return error.new_zeros(env.num_envs).index_copy_(0, robot.env_ids, error)
 
 
 def reach_orientation_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
@@ -319,7 +328,7 @@ def reach_orientation_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, c
     command = env.command_manager.get_command(command_name)[robot.env_ids]
     goal_quat_w = math_utils.quat_mul(robot.data.root_quat_w.torch, command[:, 3:7])
     error = math_utils.quat_error_magnitude(robot.data.body_quat_w.torch[:, robot_cfg.body_ids][:, 0], goal_quat_w)
-    return robot.scatter_to_envs(error)
+    return error.new_zeros(env.num_envs).index_copy_(0, robot.env_ids, error)
 
 
 def selected_action_l2(
@@ -361,4 +370,4 @@ def selected_joint_vel_l2(
     if max_velocity is not None:
         joint_vel = joint_vel.clamp(-max_velocity, max_velocity)
     values = torch.sum(torch.square(joint_vel), dim=-1)
-    return asset.scatter_to_envs(values)
+    return values.new_zeros(env.num_envs).index_copy_(0, asset.env_ids, values)

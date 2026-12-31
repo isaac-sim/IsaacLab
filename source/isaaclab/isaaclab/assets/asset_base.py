@@ -197,13 +197,6 @@ class AssetBase(Asset, ABC):
         instances = instances[instances >= 0]
         return instances, self.env_ids[instances]
 
-    def scatter_to_envs(self, values: torch.Tensor) -> torch.Tensor:
-        """Return per-instance values in scene order, with zeros for absent instances."""
-        if self._env_index is None:
-            return values
-        result = values.new_zeros((len(self._env_index.mask), *values.shape[1:]))
-        return result.index_copy_(0, self.env_ids, values)
-
     def set_debug_vis(self, debug_vis: bool) -> bool:
         """Sets whether to visualize the asset data.
 

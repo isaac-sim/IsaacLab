@@ -52,7 +52,7 @@ def _find(asset: _TestAsset, indices, *, domain: str = "joint", as_proxy: bool =
 
 
 def test_partial_asset_environment_order():
-    """Selections skip absent instances and scatter observations in global environment order."""
+    """Selections skip absent instances and align assets with different instance orders."""
     robot, cube = _make_asset(), _make_asset()
     all_ids = torch.arange(5)
     robot._env_index = _EnvironmentIndex([4, 1], all_ids)
@@ -60,9 +60,8 @@ def test_partial_asset_environment_order():
     instances, env_ids = robot.select_envs([1, 3, 4])
     assert instances.tolist() == [1, 0]
     assert env_ids.tolist() == [1, 4]
-    values = torch.tensor([40, 10])
-    assert robot.scatter_to_envs(values).tolist() == [0, 10, 0, 0, 40]
-    assert values[robot.instance_ids_for(cube)].tolist() == [10, 40]
+    assert robot.env_mask.tolist() == [False, True, False, False, True]
+    assert robot.instance_ids_for(cube).tolist() == [1, 0]
     cube._env_index = _EnvironmentIndex([1, 3], all_ids)
     with pytest.raises(ValueError, match="required environments"):
         robot.instance_ids_for(cube)

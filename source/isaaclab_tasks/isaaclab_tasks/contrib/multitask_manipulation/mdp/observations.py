@@ -35,7 +35,7 @@ def selected_joint_pos_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_pos.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_pos.torch[:, asset_cfg.joint_ids]
     )
-    return asset.scatter_to_envs(values)
+    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, asset.env_ids, values)
 
 
 def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -44,7 +44,7 @@ def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_vel.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_vel.torch[:, asset_cfg.joint_ids]
     )
-    return asset.scatter_to_envs(values)
+    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, asset.env_ids, values)
 
 
 def lift_object_pose_b(
@@ -62,7 +62,10 @@ def lift_object_pose_b(
         object_asset.data.root_pos_w.torch,
         object_asset.data.root_quat_w.torch,
     )
-    return object_asset.scatter_to_envs(torch.cat((pos_b, quat_b), dim=-1))
+    pose = pos_b.new_zeros((env.num_envs, 7))
+    pose[object_asset.env_ids, :3] = pos_b
+    pose[object_asset.env_ids, 3:] = quat_b
+    return pose
 
 
 def lift_object_position_b(
@@ -79,20 +82,16 @@ def lift_object_position_b(
         robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
     )
-    return object_asset.scatter_to_envs(pos_b)
+    return pos_b.new_zeros((env.num_envs, 3)).index_copy_(0, object_asset.env_ids, pos_b)
 
 
 def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntityCfg) -> torch.Tensor:
     """Return top-drawer position and velocity in global environment order."""
     cabinet: Articulation = env.scene[cabinet_cfg.name]
-    values = torch.cat(
-        (
-            cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids],
-            cabinet.data.joint_vel.torch[:, cabinet_cfg.joint_ids],
-        ),
-        dim=-1,
-    )
-    return cabinet.scatter_to_envs(values)
+    position = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids]
+    velocity = cabinet.data.joint_vel.torch[:, cabinet_cfg.joint_ids]
+    state = torch.cat((position, velocity), dim=-1)
+    return state.new_zeros((env.num_envs, state.shape[1])).index_copy_(0, cabinet.env_ids, state)
 
 
 def cabinet_ee_to_handle(
@@ -105,4 +104,5 @@ def cabinet_ee_to_handle(
     handle_pos_w, _ = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
     robot = env.scene[robot_cfg.name]
     cabinet = env.scene[cabinet_cfg.name]
-    return robot.scatter_to_envs(handle_pos_w[cabinet.instance_ids_for(robot)] - ee_pos_w)
+    offset = handle_pos_w[cabinet.instance_ids_for(robot)] - ee_pos_w
+    return offset.new_zeros((env.num_envs, 3)).index_copy_(0, robot.env_ids, offset)
