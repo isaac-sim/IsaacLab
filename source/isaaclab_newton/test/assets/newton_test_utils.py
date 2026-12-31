@@ -20,7 +20,7 @@ from typing import Any
 import torch
 import warp as wp
 from isaaclab_newton.assets import Articulation, RigidObject, RigidObjectCollection
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonSolverCfg
 from newton import ModelFlags
 
 import isaaclab.sim as sim_utils
@@ -63,10 +63,10 @@ def newton_sim_cfg(
     gravity: Vec3 = (0.0, 0.0, 0.0),
     use_newton_actuators: bool = True,
     newton_contacts: bool = False,
-    solver_cfg: MJWarpSolverCfg | None = None,
+    solver_cfg: NewtonSolverCfg | None = None,
     **newton_kwargs: Any,
 ) -> SimulationCfg:
-    """Return an MJWarp simulation configuration, without CUDA-graph capture unless requested.
+    """Return a Newton simulation configuration, without CUDA-graph capture unless requested.
 
     Args:
         device: Simulation device.

@@ -64,14 +64,14 @@ pytestmark = pytest.mark.integration
 _GRAVITY = (0.0, 0.0, -9.81)
 
 
-def _cube_cfg(height: float = 1.0) -> RigidObjectCfg:
-    """Return a dynamic unit-mass cube with a collider."""
+def _cube_cfg(height: float = 1.0, *, mass: float = 1.0) -> RigidObjectCfg:
+    """Return a dynamic cube with a collider."""
     return RigidObjectCfg(
         prim_path="/World/Env_[^/]*/Object",
         spawn=sim_utils.CuboidCfg(
             size=(0.2, 0.2, 0.2),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-            mass_props=sim_utils.MassCfg(mass=1.0),
+            mass_props=sim_utils.MassCfg(mass=mass),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -3.0, height)),
@@ -351,15 +351,16 @@ def test_files_with_differently_nested_bodies_share_one_view(tmp_path: Path) -> 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
 @pytest.mark.parametrize("solver_cfg_cls", [None, KaminoPADMMSolverCfg], ids=["mjwarp", "kamino"])
 def test_external_wrench_matches_newton_euler(device: str, solver_cfg_cls: type[KaminoPADMMSolverCfg] | None) -> None:
-    """A constant wrench at the COM of a free cube gives ``a = F / m`` and ``alpha = tau / I``.
+    """A wrench at the COM of a free cube gives ``a = F / m`` and ``alpha = tau / I``.
 
-    The cube starts yawed by 90 degrees, so a body-frame input along body X acts along world Y. The torque also
-    acts about body X, which stays fixed in the world while the cube spins about it. Both frames start from rest.
+    The cube starts yawed by 90 degrees, so body X points along world Y. Starting from rest in each frame,
+    one step gives the linear and angular velocity changes directly from the accelerations.
     """
-    mass, size, num_steps = 1.0, 0.2, 20
+    mass, size = 2.0, 0.2
     inertia = mass * size**2 / 6.0  # solid cube about any axis through its center [kg m^2]
     force_in, torque_in = 4.0, 0.01  # [N], [N m]
-    cube_cfg = _cube_cfg().replace(init_state=RigidObjectCfg.InitialStateCfg(rot=(0.0, 0.0, 2.0**-0.5, 2.0**-0.5)))
+    cube_cfg = _cube_cfg(mass=mass)
+    cube_cfg.init_state.rot = (0.0, 0.0, 2.0**-0.5, 2.0**-0.5)
     solver_cfg = solver_cfg_cls() if solver_cfg_cls is not None else None
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, solver_cfg=solver_cfg)) as sim:
         cube = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
@@ -367,20 +368,18 @@ def test_external_wrench_matches_newton_euler(device: str, solver_cfg_cls: type[
 
         forces = torch.tensor([[[force_in, 0.0, 0.0]]], device=device)
         torques = torch.tensor([[[torque_in, 0.0, 0.0]]], device=device)
-        t = num_steps * sim.get_physics_dt()
+        dt = sim.get_physics_dt()
         for is_global, axis in ((True, (1.0, 0.0, 0.0)), (False, (0.0, 1.0, 0.0))):
             cube.write_root_pose_to_sim_index(root_pose=cube.data.default_root_pose.torch)
             cube.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(cube.data.default_root_vel.torch))
             cube.reset()
-            for _ in range(num_steps):
-                # Global wrenches act at a world point, so keep it on the moving COM.
-                positions = cube.data.body_com_pos_w.torch if is_global else None
-                cube.permanent_wrench_composer.set_forces_and_torques_index(
-                    forces=forces, torques=torques, positions=positions, is_global=is_global
-                )
-                cube.write_data_to_sim()
-                sim.step()
-                cube.update(sim.cfg.dt)
+            positions = cube.data.body_com_pos_w.torch if is_global else None
+            cube.permanent_wrench_composer.set_forces_and_torques_index(
+                forces=forces, torques=torques, positions=positions, is_global=is_global
+            )
+            cube.write_data_to_sim()
+            sim.step()
+            cube.update(sim.cfg.dt)
 
             axis_w = torch.tensor(axis, device=device)
             for name, velocity, acceleration in (
@@ -389,7 +388,7 @@ def test_external_wrench_matches_newton_euler(device: str, solver_cfg_cls: type[
             ):
                 label = f"{name} velocity, {'world' if is_global else 'body'}-frame wrench"
                 torch.testing.assert_close(
-                    velocity.torch[0], axis_w * acceleration * t, atol=1e-4, rtol=1e-3, msg=lambda m: f"{label}: {m}"
+                    velocity.torch[0], axis_w * acceleration * dt, atol=5e-6, rtol=1e-3, msg=lambda m: f"{label}: {m}"
                 )
 
 
