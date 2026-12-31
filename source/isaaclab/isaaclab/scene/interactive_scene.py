@@ -31,6 +31,7 @@ from ..assets import (
     Articulation,
     ArticulationCfg,
     Asset,
+    AssetBase,
     AssetBaseCfg,
     CableObject,
     CableObjectCfg,
@@ -45,6 +46,7 @@ from ..assets import (
     VisualMaterial,
     VisualMaterialCfg,
 )
+from ..assets.asset_base import _EnvironmentIndex
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
 from ..physics import PhysicsEvent
 from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
@@ -59,37 +61,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class EntityRows:
-    """Mapping between a partial physics view and global environments, in backend row order."""
-
-    def __init__(self, env_ids: Sequence[int], num_envs: int, device: str):
-        self._members = frozenset(env_ids)
-        if len(self._members) != len(env_ids) or any(i < 0 or i >= num_envs for i in env_ids):
-            raise ValueError("A partial view must have at most one row per environment.")
-        self.env_ids = torch.tensor(env_ids, device=device, dtype=torch.long)
-        self.instance_ids = torch.full((num_envs,), -1, device=device, dtype=torch.long)
-        self.instance_ids[self.env_ids] = torch.arange(len(env_ids), device=device)
-
-    def indices_for(self, other: EntityRows) -> slice | torch.Tensor:
-        """Index this asset in the row order of a required peer."""
-        if self is other:
-            return slice(None)
-        if not other._members <= self._members:
-            raise ValueError("The selected assets do not share all required environments.")
-        return self.instance_ids[other.env_ids]
-
-    def select(self, env_ids: Sequence[int] | slice | torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return matching view rows and environment IDs in request order."""
-        rows = self.instance_ids[env_ids, ...]
-        rows = rows[rows >= 0]
-        return rows, self.env_ids[rows]
-
-    def scatter(self, values: torch.Tensor) -> torch.Tensor:
-        """Write per-instance results in global order, with zeros for absent instances."""
-        result = values.new_zeros((len(self.instance_ids), *values.shape[1:]))
-        return result.index_copy_(0, self.env_ids, values)
-
-
 class InteractiveScene:
     """A scene that contains entities added to the simulation.
 
@@ -100,9 +71,9 @@ class InteractiveScene:
     declared through :attr:`~isaaclab.scene.InteractiveSceneCfg.clone_cfg` and
     :attr:`~isaaclab.cloner.CloneCfg.clone_combinations`.
 
-    For clone combinations, ``entity_rows[name]`` maps partial or reordered articulation and rigid
-    object views to global environments. Assets with one row per environment in scene order use
-    global IDs directly and have no entry. The scene rebuilds the mapping when physics becomes ready.
+    For clone combinations, ``scene["robot"].env_ids`` gives the global environment IDs in the
+    robot's physics view order. The scene binds these IDs when physics becomes ready and uses
+    them to translate partial resets. Managers continue to use global environment IDs.
 
     Each entity is registered to scene based on its name in the configuration class. For example, if the user
     specifies a robot in the configuration class as follows:
@@ -189,11 +160,10 @@ class InteractiveScene:
             positions = cloner.grid_transforms(self.num_envs, self.cfg.env_spacing)[0]
             # Direct tasks may use regex spawners before declaring their clone plan.
             self.stage.DefinePrim(self.env_prim_paths[0], "Xform")
-        self.entity_rows: dict[str, EntityRows] = {}
         if clone_cfg.clone_combinations:
             # Assets bind views at order 10. Managers start consuming their rows at order 20.
             sim.backend_manager.register_callback(
-                self._bind_entity_rows, PhysicsEvent.PHYSICS_READY, order=15, owner=self
+                self._bind_asset_envs, PhysicsEvent.PHYSICS_READY, order=15, owner=self
             )
         self._env_origins = positions
         self._env_origins_plan = self.sim.get_clone_plan()
@@ -209,19 +179,22 @@ class InteractiveScene:
             # A stopped simulation loads the stage again when it is ready.
             self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
 
-    def _bind_entity_rows(self, event) -> None:
-        """Read actual view order once. Clone membership alone does not specify backend row order."""
-        self.entity_rows.clear()
-        views = {}
-        for name, asset in (*self._articulations.items(), *self._rigid_objects.items()):
+    def _bind_asset_envs(self, event) -> None:
+        """Bind global environment IDs in the order of each live physics view."""
+        layouts = {}
+        for asset in (*self._articulations.values(), *self._rigid_objects.values()):
             if cloner.path.match(asset.cfg.prim_path, self._env_fmt) is None:
                 continue
-            paths = asset.root_view.prim_paths[: asset.num_instances]
-            ids = tuple(int(cloner.path.match(path, self._env_fmt).instance) for path in paths)
-            if len(ids) != self.num_envs or any(i != row for row, i in enumerate(ids)):
-                if ids not in views:
-                    views[ids] = EntityRows(ids, self.num_envs, self.device)
-                self.entity_rows[name] = views[ids]
+            view = asset.root_view
+            if hasattr(view, "world_ids"):
+                ids = tuple(view.world_ids.numpy().tolist())
+            else:
+                paths = view.prim_paths[: asset.num_instances]
+                ids = tuple(int(cloner.path.match(path, self._env_fmt).instance) for path in paths)
+            if ids not in layouts:
+                dense = len(ids) == self.num_envs and all(i == env_id for i, env_id in enumerate(ids))
+                layouts[ids] = None if dense else _EnvironmentIndex(ids, self._ALL_INDICES)
+            asset._env_index = layouts[ids]
 
     def _clear_usd_export_base(self, event) -> None:
         """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
@@ -556,14 +529,13 @@ class InteractiveScene:
             self._rigid_object_collections,
             self._sensors,
         ):
-            for name, entity in entities.items():
-                rows = self.entity_rows.get(name)
-                if rows is None or reset_all:
+            for entity in entities.values():
+                if reset_all or not isinstance(entity, AssetBase) or entity._env_index is None:
                     entity.reset(env_ids=env_ids, env_mask=env_mask)
                 elif env_mask is not None:
-                    entity.reset(env_mask=wp.from_torch(wp.to_torch(env_mask)[rows.env_ids]))
+                    entity.reset(env_mask=wp.from_torch(wp.to_torch(env_mask)[entity.env_ids]))
                 else:
-                    indices, _ = rows.select(env_ids)
+                    indices, _ = entity.select_envs(env_ids)
                     if indices.numel():
                         entity.reset(env_ids=indices)
 

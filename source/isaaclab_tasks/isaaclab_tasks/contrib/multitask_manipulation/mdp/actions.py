@@ -78,8 +78,7 @@ class SelectedJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Scale global actions and align them with the articulation physics view."""
         self._raw_actions[:] = actions
-        env_ids = self._env.scene.entity_rows[self.cfg.asset_name].env_ids
-        self._processed_actions = actions[env_ids] * self.cfg.scale
+        self._processed_actions = actions[self._asset.env_ids] * self.cfg.scale
         if not self.cfg.relative:
             self._processed_actions += self._asset.data.default_joint_pos.torch[:, self._joint_ids]
 
@@ -117,8 +116,9 @@ class SelectedBinaryJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Choose open or closed targets from the sign of selected actions."""
         self._raw_actions[:] = actions
-        env_ids = self._env.scene.entity_rows[self.cfg.asset_name].env_ids
-        self._processed_actions = torch.where(actions[env_ids] < 0.0, self._close_command, self._open_command)
+        self._processed_actions = torch.where(
+            actions[self._asset.env_ids] < 0.0, self._close_command, self._open_command
+        )
 
     def apply_actions(self) -> None:
         """Write selected binary joint targets."""

@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import torch
 
-from isaaclab.assets.asset_base import AssetBase
+from isaaclab.assets.asset_base import AssetBase, _EnvironmentIndex
 from isaaclab.utils.warp import ProxyArray
 
 
@@ -48,6 +49,23 @@ def _find(asset: _TestAsset, indices, *, domain: str = "joint", as_proxy: bool =
         as_proxy=as_proxy,
         legacy_type="list",
     )
+
+
+def test_partial_asset_environment_order():
+    """Selections skip absent instances and scatter observations in global environment order."""
+    robot, cube = _make_asset(), _make_asset()
+    all_ids = torch.arange(5)
+    robot._env_index = _EnvironmentIndex([4, 1], all_ids)
+    cube._env_index = _EnvironmentIndex([1, 4], all_ids)
+    instances, env_ids = robot.select_envs([1, 3, 4])
+    assert instances.tolist() == [1, 0]
+    assert env_ids.tolist() == [1, 4]
+    values = torch.tensor([40, 10])
+    assert robot.scatter_to_envs(values).tolist() == [0, 10, 0, 0, 40]
+    assert values[robot.instance_ids_for(cube)].tolist() == [10, 40]
+    cube._env_index = _EnvironmentIndex([1, 3], all_ids)
+    with pytest.raises(ValueError, match="required environments"):
+        robot.instance_ids_for(cube)
 
 
 def test_equivalent_indices_reuse_proxy_and_storage():

@@ -25,7 +25,7 @@ def task_encoding(env: ManagerBasedRLEnv, task_asset_cfgs: tuple[SceneEntityCfg,
     """Return a one-hot identity for the selected manipulation task."""
     encoding = torch.zeros(env.num_envs, len(task_asset_cfgs), device=env.device)
     for task_id, asset_cfg in enumerate(task_asset_cfgs):
-        encoding[env.scene.entity_rows[asset_cfg.name].env_ids, task_id] = 1.0
+        encoding[env.scene[asset_cfg.name].env_ids, task_id] = 1.0
     return encoding
 
 
@@ -35,7 +35,7 @@ def selected_joint_pos_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_pos.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_pos.torch[:, asset_cfg.joint_ids]
     )
-    return env.scene.entity_rows[asset_cfg.name].scatter(values)
+    return asset.scatter_to_envs(values)
 
 
 def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -44,7 +44,7 @@ def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_vel.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_vel.torch[:, asset_cfg.joint_ids]
     )
-    return env.scene.entity_rows[asset_cfg.name].scatter(values)
+    return asset.scatter_to_envs(values)
 
 
 def lift_object_pose_b(
@@ -55,15 +55,14 @@ def lift_object_pose_b(
     """Return the lift object's pose in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    rows = env.scene.entity_rows[object_cfg.name]
-    robot_rows = env.scene.entity_rows[robot_cfg.name].indices_for(rows)
+    robot_ids = robot.instance_ids_for(object_asset)
     pos_b, quat_b = math_utils.subtract_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows],
-        robot.data.root_quat_w.torch[robot_rows],
+        robot.data.root_pos_w.torch[robot_ids],
+        robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
         object_asset.data.root_quat_w.torch,
     )
-    return rows.scatter(torch.cat((pos_b, quat_b), dim=-1))
+    return object_asset.scatter_to_envs(torch.cat((pos_b, quat_b), dim=-1))
 
 
 def lift_object_position_b(
@@ -74,14 +73,13 @@ def lift_object_position_b(
     """Return the lift object's position [m] in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    rows = env.scene.entity_rows[object_cfg.name]
-    robot_rows = env.scene.entity_rows[robot_cfg.name].indices_for(rows)
+    robot_ids = robot.instance_ids_for(object_asset)
     pos_b, _ = math_utils.subtract_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows],
-        robot.data.root_quat_w.torch[robot_rows],
+        robot.data.root_pos_w.torch[robot_ids],
+        robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
     )
-    return rows.scatter(pos_b)
+    return object_asset.scatter_to_envs(pos_b)
 
 
 def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -94,7 +92,7 @@ def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntityCfg) ->
         ),
         dim=-1,
     )
-    return env.scene.entity_rows[cabinet_cfg.name].scatter(values)
+    return cabinet.scatter_to_envs(values)
 
 
 def cabinet_ee_to_handle(
@@ -105,6 +103,6 @@ def cabinet_ee_to_handle(
     """Return the vector [m] from the cabinet Franka TCP to the drawer handle."""
     ee_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
     handle_pos_w, _ = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
-    rows = env.scene.entity_rows[robot_cfg.name]
-    handle_rows = env.scene.entity_rows[cabinet_cfg.name].indices_for(rows)
-    return rows.scatter(handle_pos_w[handle_rows] - ee_pos_w)
+    robot = env.scene[robot_cfg.name]
+    cabinet = env.scene[cabinet_cfg.name]
+    return robot.scatter_to_envs(handle_pos_w[cabinet.instance_ids_for(robot)] - ee_pos_w)

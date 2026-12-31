@@ -21,7 +21,6 @@ from isaaclab.cloner import CloneCfg
 from isaaclab.envs.mdp.events import reset_scene_to_default
 from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
 from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg
-from isaaclab.scene.interactive_scene import EntityRows
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass, instantiate, replace, validate
@@ -40,19 +39,6 @@ def _default_ovphysx_cfg(monkeypatch):
         "isaaclab.sim.simulation_context.SimulationCfg",
         functools.partial(SimulationCfg, physics=OvPhysxCfg()),
     )
-
-
-def test_partial_view_reset_and_observation_order():
-    """A reset skips absent assets and writes observations back in scene order."""
-    view = EntityRows([4, 1], 5, "cpu")
-    rows, env_ids = view.select(torch.tensor([1, 3, 4]))
-    values = torch.zeros(2)
-    values[rows] = env_ids.float()
-    assert values.tolist() == [4, 1]
-    assert view.scatter(values).tolist() == [0, 1, 0, 0, 4]
-    assert values[view.indices_for(EntityRows([1, 4], 5, "cpu"))].tolist() == [1, 4]
-    with pytest.raises(ValueError, match="required environments"):
-        view.indices_for(EntityRows([1, 3], 5, "cpu"))
 
 
 @configclass

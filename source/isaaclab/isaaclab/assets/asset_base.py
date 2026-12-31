@@ -49,6 +49,19 @@ class _AssetSelectorCache:
         self._entries.clear()
 
 
+class _EnvironmentIndex:
+    """Read-only mapping shared by assets with the same ordered set of environments."""
+
+    def __init__(self, ids: Sequence[int], all_ids: torch.Tensor):
+        self.members = frozenset(ids)
+        if len(self.members) != len(ids) or any(i < 0 or i >= len(all_ids) for i in ids):
+            raise ValueError("A partial view must have at most one instance per environment.")
+        self.env_ids = torch.tensor(ids, device=all_ids.device, dtype=torch.long)
+        self.instance_ids = torch.full_like(all_ids, -1)
+        self.instance_ids[self.env_ids] = all_ids[: len(ids)]
+        self.mask = self.instance_ids >= 0
+
+
 class AssetBase(Asset, ABC):
     """The base interface class for assets.
 
@@ -79,6 +92,9 @@ class AssetBase(Asset, ABC):
 
     is_graphable: ClassVar[bool] = False
     """Whether :meth:`write_data_to_sim` can be recorded into a CUDA graph."""
+
+    _env_index: _EnvironmentIndex | None = None
+    _all_env_ids: torch.Tensor | None = None
 
     def __init__(self, cfg: AssetBaseCfg, sim: SimulationContext):
         """Initialize the asset base.
@@ -123,6 +139,22 @@ class AssetBase(Asset, ABC):
         raise NotImplementedError
 
     @property
+    def env_ids(self) -> torch.Tensor:
+        """Global environment ID of each instance in physics view order. Treat the tensor as read-only."""
+        if self._env_index is not None:
+            return self._env_index.env_ids
+        if self._all_env_ids is None:
+            self._all_env_ids = torch.arange(self.num_instances, device=self.device)
+        return self._all_env_ids
+
+    @property
+    def env_mask(self) -> torch.Tensor:
+        """Boolean mask of the environments containing this asset."""
+        if self._env_index is None:
+            return torch.ones(self.num_instances, dtype=torch.bool, device=self.device)
+        return self._env_index.mask
+
+    @property
     def device(self) -> str:
         """Memory device for computation."""
         return self._device
@@ -143,6 +175,34 @@ class AssetBase(Asset, ABC):
     """
     Operations.
     """
+
+    def instance_ids_for(self, other: AssetBase) -> slice | torch.Tensor:
+        """Index this asset in another asset's environment order. Every requested instance must exist."""
+        index = self._env_index
+        if index is other._env_index:
+            return slice(None)
+        if index is None:
+            return other.env_ids
+        required = other._env_index.members if other._env_index is not None else range(other.num_instances)
+        if not index.members.issuperset(required):
+            raise ValueError("The selected assets do not share all required environments.")
+        return index.instance_ids[other.env_ids]
+
+    def select_envs(self, env_ids: Sequence[int] | slice | torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return matching local instance IDs and global environment IDs in request order."""
+        if self._env_index is None:
+            ids = self.env_ids[env_ids, ...]
+            return ids, ids
+        instances = self._env_index.instance_ids[env_ids, ...]
+        instances = instances[instances >= 0]
+        return instances, self.env_ids[instances]
+
+    def scatter_to_envs(self, values: torch.Tensor) -> torch.Tensor:
+        """Return per-instance values in scene order, with zeros for absent instances."""
+        if self._env_index is None:
+            return values
+        result = values.new_zeros((len(self._env_index.mask), *values.shape[1:]))
+        return result.index_copy_(0, self.env_ids, values)
 
     def set_debug_vis(self, debug_vis: bool) -> bool:
         """Sets whether to visualize the asset data.
@@ -375,6 +435,7 @@ class AssetBase(Asset, ABC):
     def _invalidate_initialize_callback(self, event):
         """Invalidates the scene elements."""
         self._is_initialized = False
+        self._env_index = self._all_env_ids = None
         self._clear_selector_cache()
         self._clear_debug_vis_callback()
 
