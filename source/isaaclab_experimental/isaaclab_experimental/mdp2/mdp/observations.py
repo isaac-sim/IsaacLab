@@ -16,8 +16,7 @@ import warp as wp
 
 from isaaclab.utils import math as math_utils
 
-from ..config import Entity, Observation, SubsetSelector, UniformNoise, typed_term
-from ..terms import Term
+from ..config import Entity, FieldSelector, Observation, Quantity, SubsetSelector, UniformNoise, typed_term
 
 # Joint state.
 
@@ -200,17 +199,19 @@ def _root_pos_w(
     return wp.transform_get_translation(root_link_pose_w[world])[axis] - env_origins[world][axis]
 
 
-root_pos_w = Term(
+@typed_term(
     torch=lambda root_link_pose_w, env_origins: root_link_pose_w[:, :3] - env_origins,
     warp=_root_pos_w,
     shape=("worlds", 3),
 )
-"""Root position [m] relative to the environment origin.
+def root_pos_w(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+    """Root position [m] relative to the environment origin.
 
-Args:
-    root_link_pose_w: Root link pose in the world frame.
-    env_origins: Origins of the environments, ``scene.env_origins``.
-"""
+    Args:
+        entity: The entity whose root to observe.
+        noise: Noise added to the observation [m].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -221,16 +222,17 @@ def _distance_from_origin(
     return wp.length(wp.vec2f(position[0] - origin[0], position[1] - origin[1]))
 
 
-distance_from_origin = Term(
+@typed_term(
     torch=lambda root_link_pose_w, env_origins: (root_link_pose_w[:, :2] - env_origins[:, :2]).norm(dim=1),
     warp=_distance_from_origin,
 )
-"""Horizontal distance [m] of the root from the environment origin.
+def distance_from_origin(entity: Entity, *, record: bool | str = False) -> Quantity:
+    """Horizontal distance [m] of the root from the environment origin.
 
-Args:
-    root_link_pose_w: Root link pose in the world frame.
-    env_origins: Origins of the environments, ``scene.env_origins``.
-"""
+    Args:
+        entity: The entity whose root to measure.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -335,13 +337,15 @@ def _projected_gravity(
     return projected_gravity_b(world, root_link_pose_w, gravity_w)[axis]
 
 
-projected_gravity = Term(torch=projected_gravity_torch, warp=_projected_gravity, shape=("worlds", 3))
-"""Direction of gravity in the root frame.
+@typed_term(torch=projected_gravity_torch, warp=_projected_gravity, shape=("worlds", 3))
+def projected_gravity(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+    """Direction of gravity in the root frame.
 
-Args:
-    root_link_pose_w: Root link pose in the world frame.
-    gravity_w: Gravity in the world frame, ``scene.gravity_w``.
-"""
+    Args:
+        entity: The entity whose root to observe.
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 # Sensors.
@@ -418,12 +422,14 @@ def _last_action(world: int, action: int, actions: wp.array2d(dtype=float)) -> f
     return actions[world, action]
 
 
-last_action = Term(torch=lambda actions: actions, warp=_last_action, shape=("worlds", "actions"))
-"""The last actions.
+@typed_term(torch=lambda actions: actions, warp=_last_action, shape=("worlds", "actions"))
+def last_action(*, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+    """The last actions.
 
-Args:
-    actions: The actions, ``mdp2.last_action``.
-"""
+    Args:
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 # Commands.
@@ -434,12 +440,17 @@ def _generated_commands(world: int, element: int, command: wp.array2d(dtype=floa
     return command[world, element]
 
 
-generated_commands = Term(torch=lambda command: command, warp=_generated_commands, shape=("worlds", "command"))
-"""The value of a command.
+@typed_term(torch=lambda command: command, warp=_generated_commands, shape=("worlds", "command"))
+def generated_commands(
+    command: FieldSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """The value of a command.
 
-Args:
-    command: The command, ``mdp2.commands.<name>``.
-"""
+    Args:
+        command: The command, ``mdp2.commands.<name>``.
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 # Progress.
@@ -454,13 +465,14 @@ def _one_hot_torch(value: torch.Tensor, *, size: int) -> torch.Tensor:
     return (value[:, None] == torch.arange(size, device=value.device)).float()
 
 
-one_hot = Term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
-"""One-hot encoding of an integer per world, all zeros for a value outside ``[0, size)``.
+@typed_term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
+def one_hot(value: FieldSelector, size: int) -> Observation:
+    """One-hot encoding of an integer per world, all zeros for a value outside ``[0, size)``.
 
-Args:
-    value: The integer, such as the subtask that a sequence runs, ``mdp2.progress.stage``.
-    size: Number of columns.
-"""
+    Args:
+        value: The integer, such as the subtask that a sequence runs, ``mdp2.progress.stage``.
+        size: Number of columns.
+    """
 
 
 # Cameras.
@@ -484,18 +496,18 @@ def _image_rgb_torch(image: torch.Tensor, *, mean: tuple[float, ...], std: tuple
     return torch.stack([(image[:, channel] - mean[channel]) / std[channel] for channel in range(3)], dim=1)
 
 
-image_rgb = Term(
-    torch=_image_rgb_torch,
-    warp=_image_rgb,
-    shape=("worlds", "rgb_channels", "height", "width"),
-    params={"mean": (0.0, 0.0, 0.0), "std": (1.0, 1.0, 1.0)},
-)
-"""A camera's color image as ``(3, height, width)``, scaled to [0, 1] and then normalized per channel.
+@typed_term(torch=_image_rgb_torch, warp=_image_rgb, shape=("worlds", "rgb_channels", "height", "width"))
+def image_rgb(
+    image: FieldSelector,
+    mean: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    std: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> Observation:
+    """A camera's color image as ``(3, height, width)``, scaled to [0, 1] and then normalized per channel.
 
-A concatenated group with ``shape=(3 * frames, height, width)`` and ``history_length=frames`` stacks the last frames.
+    A concatenated group with ``shape=(3 * frames, height, width)`` and ``history_length=frames`` stacks the last ones.
 
-Args:
-    image: The image, ``camera.rgb``.
-    mean: Mean subtracted from each channel.
-    std: Standard deviation that divides each channel.
-"""
+    Args:
+        image: The image, ``camera.rgb``.
+        mean: Mean subtracted from each channel.
+        std: Standard deviation that divides each channel.
+    """

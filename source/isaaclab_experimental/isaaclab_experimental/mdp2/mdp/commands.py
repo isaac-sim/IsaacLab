@@ -17,8 +17,9 @@ import warp as wp
 
 from isaaclab.utils import math as math_utils
 
+from ..config import Command, Entity, typed_term
 from ..rng import uniform
-from ..terms import Implementation, State, Term
+from ..terms import Implementation, State
 
 # Velocity.
 
@@ -89,17 +90,24 @@ def _uniform_velocity_command_torch(
     command.copy_(torch.where(mask[:, None], velocity, command))
 
 
-uniform_velocity_command = Term(
-    torch=_uniform_velocity_command_torch, warp=_uniform_velocity_command, shape=("worlds", 3), random=True
-)
-"""Base velocity ``(lin_vel_x, lin_vel_y, ang_vel_z)`` drawn uniformly.
+@typed_term(torch=_uniform_velocity_command_torch, warp=_uniform_velocity_command, shape=("worlds", 3), random=True)
+def uniform_velocity_command(
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
+    rel_standing_envs: float,
+    *,
+    resampling_time_range: tuple[float, float] | None = None,
+) -> Command:
+    """Base velocity ``(lin_vel_x, lin_vel_y, ang_vel_z)`` drawn uniformly.
 
-Args:
-    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
-    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
-    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate.
-    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
-"""
+    Args:
+        lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+        lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+        ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate.
+        rel_standing_envs: Fraction of the samples that stand, with zero velocity.
+        resampling_time_range: Range ``(low, high)`` [s] of the time between resamples, or None for only on reset.
+    """
 
 
 @wp.func
@@ -183,27 +191,40 @@ def _steer_to_heading_torch(
     command[:, 2] = torch.where(steered, angular, command[:, 2])
 
 
-heading_velocity_command = Term(
+@typed_term(
     torch=Implementation(compute=_heading_velocity_command_torch, update=_steer_to_heading_torch),
     warp=Implementation(compute=_heading_velocity_command, update=_steer_to_heading),
     shape=("worlds", 3),
     state={"heading_target": State(initial=float("nan"))},
     random=True,
 )
-"""Base velocity drawn uniformly, whose yaw rate steers to a target heading every step.
+def heading_velocity_command(
+    entity: Entity,
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
+    heading: tuple[float, float],
+    rel_standing_envs: float,
+    rel_heading_envs: float,
+    heading_control_stiffness: float,
+    *,
+    resampling_time_range: tuple[float, float] | None = None,
+) -> Command:
+    """Base velocity drawn uniformly, whose yaw rate steers to a target heading every step.
 
-MDP1's ``UniformVelocityCommand`` with ``heading_command``.
+    MDP1's ``UniformVelocityCommand`` with ``heading_command``.
 
-Args:
-    root_link_pose_w: Root link pose of the robot in the world frame.
-    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
-    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
-    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
-    heading: Range ``(low, high)`` [rad] of the target heading.
-    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
-    rel_heading_envs: Fraction of the moving samples that steer to a target heading.
-    heading_control_stiffness: Yaw rate per heading error [1/s].
-"""
+    Args:
+        entity: The robot.
+        lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+        lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+        ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
+        heading: Range ``(low, high)`` [rad] of the target heading.
+        rel_standing_envs: Fraction of the samples that stand, with zero velocity.
+        rel_heading_envs: Fraction of the moving samples that steer to a target heading.
+        heading_control_stiffness: Yaw rate per heading error [1/s].
+        resampling_time_range: Range ``(low, high)`` [s] of the time between resamples, or None for only on reset.
+    """
 
 
 @wp.func
@@ -273,27 +294,40 @@ def _heading_velocity_command_steered_on_resample_torch(
     )
 
 
-heading_velocity_command_steered_on_resample = Term(
+@typed_term(
     torch=Implementation(compute=_heading_velocity_command_steered_on_resample_torch, update=_steer_to_heading_torch),
     warp=Implementation(compute=_heading_velocity_command_steered_on_resample, update=_steer_to_heading),
     shape=("worlds", 3),
     state={"heading_target": State(initial=float("nan"))},
     random=True,
 )
-"""Like :data:`heading_velocity_command`, but a resample also steers the yaw rate to the new target at once.
+def heading_velocity_command_steered_on_resample(
+    entity: Entity,
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
+    heading: tuple[float, float],
+    rel_standing_envs: float,
+    rel_heading_envs: float,
+    heading_control_stiffness: float,
+    *,
+    resampling_time_range: tuple[float, float] | None = None,
+) -> Command:
+    """Like :func:`heading_velocity_command`, but a resample also steers the yaw rate to the new target at once.
 
-The first observation after a reset then has the steered yaw rate, as in MDP1, rather than the drawn one.
+    The first observation after a reset then has the steered yaw rate, as in MDP1, rather than the drawn one.
 
-Args:
-    root_link_pose_w: Root link pose of the robot in the world frame.
-    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
-    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
-    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
-    heading: Range ``(low, high)`` [rad] of the target heading.
-    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
-    rel_heading_envs: Fraction of the moving samples that steer to a target heading.
-    heading_control_stiffness: Yaw rate per heading error [1/s].
-"""
+    Args:
+        entity: The robot.
+        lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+        lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+        ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
+        heading: Range ``(low, high)`` [rad] of the target heading.
+        rel_standing_envs: Fraction of the samples that stand, with zero velocity.
+        rel_heading_envs: Fraction of the moving samples that steer to a target heading.
+        heading_control_stiffness: Yaw rate per heading error [1/s].
+        resampling_time_range: Range ``(low, high)`` [s] of the time between resamples, or None for only on reset.
+    """
 
 
 # Pose.
@@ -336,12 +370,17 @@ def _uniform_pose_command_torch(
     command.copy_(torch.where(mask[:, None], pose, command))
 
 
-uniform_pose_command = Term(
-    torch=_uniform_pose_command_torch, warp=_uniform_pose_command, shape=("worlds", 7), random=True
-)
-"""Pose ``(x, y, z, qx, qy, qz, qw)`` in the robot's root frame, drawn uniformly.
+@typed_term(torch=_uniform_pose_command_torch, warp=_uniform_pose_command, shape=("worlds", 7), random=True)
+def uniform_pose_command(
+    pose_range: tuple[tuple[float, float], ...],
+    make_quat_unique: bool,
+    *,
+    resampling_time_range: tuple[float, float] | None = None,
+) -> Command:
+    """Pose ``(x, y, z, qx, qy, qz, qw)`` in the robot's root frame, drawn uniformly.
 
-Args:
-    pose_range: Six ranges ``(low, high)`` [m, rad], in the order x, y, z, roll, pitch, yaw.
-    make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
-"""
+    Args:
+        pose_range: Six ranges ``(low, high)`` [m, rad], in the order x, y, z, roll, pitch, yaw.
+        make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
+        resampling_time_range: Range ``(low, high)`` [s] of the time between resamples, or None for only on reset.
+    """

@@ -13,8 +13,7 @@ from __future__ import annotations
 import torch
 import warp as wp
 
-from ..config import Entity, SubsetSelector, Termination, typed_term
-from ..terms import Term
+from ..config import Entity, FieldSelector, SubsetSelector, Termination, typed_term
 from .observations import projected_gravity_b, projected_gravity_torch
 from .rewards import contact_count, contact_mask_torch
 
@@ -30,12 +29,13 @@ def _is_positive_torch(value: torch.Tensor) -> torch.Tensor:
     return value > 0.0
 
 
-is_positive = Term(torch=_is_positive_torch, warp=_is_positive)
-"""Whether a value per world is positive.
+@typed_term(torch=_is_positive_torch, warp=_is_positive)
+def is_positive(value: FieldSelector) -> Termination:
+    """Whether a value per world is positive.
 
-Args:
-    value: The value, such as a quantity.
-"""
+    Args:
+        value: The value, such as a quantity.
+    """
 
 
 @wp.func
@@ -47,12 +47,13 @@ def _is_true_torch(value: torch.Tensor) -> torch.Tensor:
     return value
 
 
-is_true = Term(torch=_is_true_torch, warp=_is_true)
-"""One flag per world, passed through as the termination.
+@typed_term(torch=_is_true_torch, warp=_is_true)
+def is_true(value: FieldSelector) -> Termination:
+    """One flag per world, passed through as the termination.
 
-Args:
-    value: The flag, such as whether the task is done, ``mdp2.progress.done``.
-"""
+    Args:
+        value: The flag, such as whether the task is done, ``mdp2.progress.done``.
+    """
 
 
 # Joint state.
@@ -157,14 +158,14 @@ def _bad_orientation_torch(
     return torch.acos((-gravity[:, 2]).clamp(-1.0, 1.0)) > limit_angle
 
 
-bad_orientation = Term(torch=_bad_orientation_torch, warp=_bad_orientation)
-"""Whether the root is tilted too far from upright.
+@typed_term(torch=_bad_orientation_torch, warp=_bad_orientation)
+def bad_orientation(entity: Entity, limit_angle: float) -> Termination:
+    """Whether the root is tilted too far from upright.
 
-Args:
-    root_link_pose_w: Root link pose in the world frame.
-    gravity_w: Gravity in the world frame, ``scene.gravity_w``.
-    limit_angle: Largest tilt [rad] allowed.
-"""
+    Args:
+        entity: The entity whose root to check.
+        limit_angle: Largest tilt [rad] allowed.
+    """
 
 
 # Contacts.
@@ -207,17 +208,23 @@ def _pose_command_success(
     return position_error[world] < position_threshold and orientation_error[world] < orientation_threshold
 
 
-pose_command_success = Term(
+@typed_term(
     torch=lambda position_error, orientation_error, *, position_threshold, orientation_threshold: (
         (position_error < position_threshold) & (orientation_error < orientation_threshold)
     ),
     warp=_pose_command_success,
 )
-"""Whether the position and orientation errors are both below their thresholds.
+def pose_command_success(
+    position_error: FieldSelector,
+    orientation_error: FieldSelector,
+    position_threshold: float,
+    orientation_threshold: float,
+) -> Termination:
+    """Whether the position and orientation errors are both below their thresholds.
 
-Args:
-    position_error: Position error [m], such as a :data:`position_command_error` quantity.
-    orientation_error: Orientation error [rad], such as an :data:`orientation_command_error` quantity.
-    position_threshold: Position error [m] to stay below.
-    orientation_threshold: Orientation error [rad] to stay below.
-"""
+    Args:
+        position_error: Position error [m], such as a :func:`position_command_error` quantity.
+        orientation_error: Orientation error [rad], such as an :func:`orientation_command_error` quantity.
+        position_threshold: Position error [m] to stay below.
+        orientation_threshold: Orientation error [rad] to stay below.
+    """

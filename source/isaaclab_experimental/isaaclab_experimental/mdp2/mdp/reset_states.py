@@ -47,11 +47,11 @@ from isaaclab.utils.warp import ProxyArray
 
 from ..builder import MDPBuilder
 from ..compiled import MDPState
-from ..config import TaskCfg
+from ..config import Event, FieldSelector, TaskCfg, typed_term
 from ..eager import TermContext
 from ..plan import Call
 from ..runtime import actions_capturable, apply_actions, process_actions, startup
-from ..terms import Implementation, Term
+from ..terms import Implementation
 
 
 @dataclass
@@ -835,30 +835,50 @@ def _step(
 
 
 _hooks = Implementation(compute=_restore, update=_step, reset=_restore_commands)
-reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init, init_after_startup=True)
-"""Reset the worlds to reset states drawn from a stored set, as MDP1's lift ``conditional_reset``.
 
-Bind the state to restore as the use's outputs, and place it after the other reset events, which it overwrites. Its
-commands are restored after the commands resample, so that they stand. The states and their statistics persist across
-episodes; :func:`get_reset_states` returns them.
 
-Args:
-    succeeded: The ended episode's success, credited to the slot it started from. Samplers with scores require it.
-    env_origins: Origins of the environments, to store world-frame poses, fields named ``*_w``, relative to them.
-    terminated: Whether the episode terminated, ``mdp2.terminated``, required to credit or record.
-    time_out: Whether the episode timed out, ``mdp2.time_out``, required to credit or record.
-    record_if: Quantity above 0.5 where a state may be recorded.
-    source: Callable that returns the states, such as :class:`FromTask` or :class:`FromFile`.
-    sampler: Weighs the states by their recent success, or None to draw uniformly.
-    shared: Whether every world draws from one set of states, which must then fit every world's assets.
-    groups: Callable that returns each world's group, such as :func:`prototype_groups`. The worlds of a group share
-        their states and statistics. None gives each world its own.
-    default_reset_probability: Fraction of resets that keep what the earlier reset events wrote. Their
-        episodes are not credited to any slot.
-    record: Stores states visited during training, or None.
-    strata: For shared states, outputs that sort them into strata, with their numbers of categories. The sampler
-        draws the categories of each output equally often, see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
-"""
+@typed_term(torch=_hooks, warp=_hooks, random=True, init=_init, init_after_startup=True)
+def reset_to_states(
+    outputs: dict[str, FieldSelector],
+    source: Callable[[TermContext, torch.Tensor | None], dict[str, torch.Tensor]],
+    *,
+    succeeded: FieldSelector | None = None,
+    env_origins: FieldSelector | None = None,
+    terminated: FieldSelector | None = None,
+    time_out: FieldSelector | None = None,
+    record_if: FieldSelector | None = None,
+    sampler: ResetStateSamplerCfg | None = None,
+    shared: bool = False,
+    groups: Callable[[TermContext], torch.Tensor] | None = None,
+    default_reset_probability: float = 0.0,
+    record: RecordVisited | None = None,
+    strata: Mapping[str, int] | None = None,
+) -> Event:
+    """Reset the worlds to reset states drawn from a stored set, as MDP1's lift ``conditional_reset``.
+
+    Place it after the other reset events, which it overwrites. Its commands are restored after the
+    commands resample, so that they stand. The states and their statistics persist across episodes;
+    :func:`get_reset_states` returns them.
+
+    Args:
+        outputs: The state to restore, by names that the source's states use: any writable fields and commands.
+        source: Callable that returns the states, such as :class:`FromTask` or :class:`FromFile`.
+        succeeded: The ended episode's success, credited to the slot it started from. Samplers with scores require it.
+        env_origins: Origins of the environments, to store world-frame poses, fields named ``*_w``, relative to
+            them, ``scene.env_origins``.
+        terminated: Whether the episode terminated, ``mdp2.terminated``, required to credit or record.
+        time_out: Whether the episode timed out, ``mdp2.time_out``, required to credit or record.
+        record_if: Quantity above 0.5 where a state may be recorded.
+        sampler: Weighs the states by their recent success, or None to draw uniformly.
+        shared: Whether every world draws from one set of states, which must then fit every world's assets.
+        groups: Callable that returns each world's group, such as :func:`prototype_groups`. The worlds of a group share
+            their states and statistics. None gives each world its own.
+        default_reset_probability: Fraction of resets that keep what the earlier reset events wrote. Their
+            episodes are not credited to any slot.
+        record: Stores states visited during training, or None.
+        strata: For shared states, outputs that sort them into strata, with their numbers of categories. The sampler
+            draws the categories of each output equally often, see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
+    """
 
 
 @wp.kernel

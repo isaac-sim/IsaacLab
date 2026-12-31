@@ -2104,11 +2104,54 @@ def test_declarative_task_observation_layout():
             mdp2.mdp.survival(record="success"),
             mdp2.Quantity(mdp2.mdp.survival, inputs={"time_out": mdp2.time_out}, record="success"),
         ),
+        (
+            mdp2.mdp.feet_slide(
+                robot.bodies("foot"),
+                mdp2.Entity("contact_forces").bodies("foot"),
+                mdp2.Entity("contact_forces").net_normal_forces_w_history,
+            ),
+            mdp2.Reward(
+                mdp2.mdp.feet_slide,
+                inputs={
+                    "body_com_vel_w": robot.body_com_vel_w,
+                    "net_normal_forces_w_history": mdp2.Entity("contact_forces").net_normal_forces_w_history,
+                    "body_ids": robot.bodies("foot"),
+                    "sensor_ids": mdp2.Entity("contact_forces").bodies("foot"),
+                },
+            ),
+        ),
+        (
+            mdp2.mdp.terrain_levels(mdp2.quantities.walked, mdp2.quantities.commanded, 4.0),
+            mdp2.Event(
+                mdp2.mdp.terrain_levels,
+                inputs={
+                    "distance": mdp2.quantities.walked,
+                    "demote_distance": mdp2.quantities.commanded,
+                    "level_origins": mdp2.Entity("scene").level_origins,
+                },
+                outputs={"env_origins": mdp2.Entity("scene").env_origins},
+                params={"promote_distance": 4.0},
+            ),
+        ),
+        (
+            mdp2.mdp.randomize_actuator_gains(robot, (0.5, 2.0), operation="scale", mode=mdp2.EventMode.STARTUP),
+            mdp2.Event(
+                mdp2.mdp.randomize_actuator_gains,
+                inputs={"asset": robot, "joint_ids": robot.joints(".*")},
+                params={
+                    "stiffness_distribution_params": (0.5, 2.0),
+                    "operation": "scale",
+                    "distribution": "uniform",
+                },
+                mode=mdp2.EventMode.STARTUP,
+            ),
+        ),
     ],
 )
 def test_typed_terms_bind_as_explicit_uses(use, explicit):
     """Calling a typed term gives the use that binds its inputs explicitly: an entity selects all of its joints, MDP
-    fields bind by name, other arguments set the use or the term's params, and an event writes its outputs."""
+    and scene fields bind by name, fields and ``*_ids`` subsets of others by their arguments' names, other arguments
+    set the use or the term's params, one left at None stays unset, and an event writes its outputs."""
     assert use == explicit
 
 

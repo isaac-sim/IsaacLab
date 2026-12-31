@@ -22,10 +22,10 @@ from isaaclab.actuators import ActuatorBase
 from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains, get_backend_events
 from isaaclab.utils import math as math_utils
 
-from ..config import Entity, Event, SubsetSelector, typed_term
+from ..config import Entity, Event, EventMode, SubsetSelector, typed_term
 from ..eager import TermContext
 from ..rng import uniform
-from ..terms import State, Term
+from ..terms import State
 
 # Joint state.
 
@@ -175,18 +175,22 @@ def _reset_root_state_uniform_torch(
     root_com_vel_w.copy_(torch.where(mask[:, None], velocity, root_com_vel_w))
 
 
-reset_root_state_uniform = Term(torch=_reset_root_state_uniform_torch, warp=_reset_root_state_uniform, random=True)
-"""Set the root pose and velocity of a floating base to their defaults plus uniform samples.
+@typed_term(
+    torch=_reset_root_state_uniform_torch,
+    warp=_reset_root_state_uniform,
+    random=True,
+    outputs=("root_link_pose_w", "root_com_vel_w"),
+)
+def reset_root_state_uniform(
+    entity: Entity, pose_range: tuple[tuple[float, float], ...], velocity_range: tuple[tuple[float, float], ...]
+) -> Event:
+    """Set the root pose and velocity of a floating base to their defaults plus uniform samples.
 
-Args:
-    root_link_pose_w: Root link pose in the world frame, bound as an output.
-    root_com_vel_w: Root center of mass velocity in the world frame, bound as an output.
-    default_root_pose: Default root pose, relative to the environment origin.
-    default_root_vel: Default root velocity.
-    env_origins: Origins of the environments, ``scene.env_origins``.
-    pose_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the pose offset [m, rad].
-    velocity_range: Six ranges in the same order of the velocity offset [m/s, rad/s].
-"""
+    Args:
+        entity: The entity to reset.
+        pose_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the pose offset [m, rad].
+        velocity_range: Six ranges in the same order of the velocity offset [m/s, rad/s].
+    """
 
 
 @wp.func
@@ -210,13 +214,24 @@ def _push_by_setting_velocity_torch(
     root_com_vel_w.copy_(torch.where(mask[:, None], velocity, root_com_vel_w))
 
 
-push_by_setting_velocity = Term(torch=_push_by_setting_velocity_torch, warp=_push_by_setting_velocity, random=True)
-"""Add uniform samples to the root velocity of a floating base.
+@typed_term(
+    torch=_push_by_setting_velocity_torch, warp=_push_by_setting_velocity, random=True, outputs=("root_com_vel_w",)
+)
+def push_by_setting_velocity(
+    entity: Entity,
+    velocity_range: tuple[tuple[float, float], ...],
+    interval_range_s: tuple[float, float] | None = None,
+    *,
+    mode: EventMode = EventMode.INTERVAL,
+) -> Event:
+    """Add uniform samples to the root velocity of a floating base.
 
-Args:
-    root_com_vel_w: Root center of mass velocity in the world frame, bound as an output.
-    velocity_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the velocity change [m/s, rad/s].
-"""
+    Args:
+        entity: The entity to push.
+        velocity_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the velocity change [m/s, rad/s].
+        interval_range_s: Range ``(low, high)`` [s] of the time between pushes, which interval events need.
+        mode: When the event runs.
+    """
 
 
 # Physical properties. These events change the physics model through the asset, bound as the ``asset`` input. Like
@@ -322,22 +337,31 @@ def _randomize_rigid_body_mass(
         asset.set_inertias_mask(inertias=inertias, body_mask=body_mask, env_mask=env_mask)
 
 
-randomize_rigid_body_mass = Term(
+@typed_term(
     torch=_randomize_rigid_body_mass,
     init=_init_body_defaults,
     state={**_BODY_DEFAULTS, "captured": State(persistent=True)},
     random=True,
 )
-"""Randomize the masses of bodies from their values at startup, one sample per world and body.
+def randomize_rigid_body_mass(
+    bodies: Entity | SubsetSelector,
+    mass_distribution_params: tuple[float, float],
+    operation: str,
+    distribution: str = "uniform",
+    recompute_inertia: bool = True,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the masses of bodies from their values at startup, one sample per world and body.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    body_ids: The bodies to randomize, selected from the asset.
-    mass_distribution_params: Mass range ``(low, high)`` or Gaussian ``(mean, std)``, in kg or as a factor.
-    operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
-    distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
-    recompute_inertia: Whether to scale the inertias, as they were at the event's first call, with the masses.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        mass_distribution_params: Mass range ``(low, high)`` or Gaussian ``(mean, std)``, in kg or as a factor.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        recompute_inertia: Whether to scale the inertias, as they were at the event's first call, with the masses.
+        mode: When the event runs.
+    """
 
 
 def _randomize_rigid_body_inertia(
@@ -364,19 +388,26 @@ def _randomize_rigid_body_inertia(
     asset.set_inertias_mask(inertias=inertias, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
-randomize_rigid_body_inertia = Term(
-    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True
-)
-"""Randomize the inertias of bodies from their values at startup, one sample per world and body.
+@typed_term(torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True)
+def randomize_rigid_body_inertia(
+    bodies: Entity | SubsetSelector,
+    inertia_distribution_params: tuple[float, float],
+    operation: str = "add",
+    distribution: str = "uniform",
+    diagonal_only: bool = True,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the inertias of bodies from their values at startup, one sample per world and body.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    body_ids: The bodies to randomize, selected from the asset.
-    inertia_distribution_params: Inertia range ``(low, high)`` or Gaussian ``(mean, std)``, in kg·m² or as a factor.
-    operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
-    distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
-    diagonal_only: Whether to change only Ixx, Iyy, and Izz.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        inertia_distribution_params: Inertia range ``(low, high)`` or Gaussian ``(mean, std)``, in kg·m² or as a factor.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        diagonal_only: Whether to change only Ixx, Iyy, and Izz.
+        mode: When the event runs.
+    """
 
 
 def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distribution: str = "uniform", **params) -> None:
@@ -464,7 +495,7 @@ def _write_group_gains(
             write_group_parameter(collection, name, "drive", attr, updated, joint_ids=columns)
 
 
-randomize_actuator_gains = Term(
+@typed_term(
     torch=_randomize_actuator_gains,
     init=_init_actuator_gains,
     state={
@@ -473,18 +504,27 @@ randomize_actuator_gains = Term(
     },
     random=True,
 )
-"""Randomize the stiffness and damping of joints from their values at startup, one sample per world and joint.
+def randomize_actuator_gains(
+    joints: Entity | SubsetSelector,
+    stiffness_distribution_params: tuple[float, float] | None = None,
+    damping_distribution_params: tuple[float, float] | None = None,
+    operation: str = "abs",
+    distribution: str = "uniform",
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the stiffness and damping of joints from their values at startup, one sample per world and joint.
 
-The joints of actuators without PD gains, such as actuator networks, are left unchanged, as in MDP1.
+    The joints of actuators without PD gains, such as actuator networks, are left unchanged, as in MDP1.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    joint_ids: The joints to randomize, selected from the asset.
-    stiffness_distribution_params: Stiffness range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
-    damping_distribution_params: Damping range, likewise.
-    operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
-    distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
-"""
+    Args:
+        joints: The joints to randomize, or an entity for all of its joints.
+        stiffness_distribution_params: Stiffness range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
+        damping_distribution_params: Damping range, likewise.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        mode: When the event runs.
+    """
 
 
 def _init_joint_parameters(
@@ -534,7 +574,7 @@ def _randomize_joint_parameters(
         asset.write_joint_armature_to_sim_mask(armature=values, env_mask=env_mask)
 
 
-randomize_joint_parameters = Term(
+@typed_term(
     torch=_randomize_joint_parameters,
     init=_init_joint_parameters,
     state={
@@ -543,19 +583,28 @@ randomize_joint_parameters = Term(
     },
     random=True,
 )
-"""Randomize the friction coefficients and armatures of joints from their values at startup.
+def randomize_joint_parameters(
+    joints: Entity | SubsetSelector,
+    friction_distribution_params: tuple[float, float] | None = None,
+    armature_distribution_params: tuple[float, float] | None = None,
+    operation: str = "abs",
+    distribution: str = "uniform",
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the friction coefficients and armatures of joints from their values at startup.
 
-Each world and joint gets one sample. Friction coefficients stay non-negative. MDP1's joint position limit
-randomization is not supported.
+    Each world and joint gets one sample. Friction coefficients stay non-negative. MDP1's joint position limit
+    randomization is not supported.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    joint_ids: The joints to randomize, selected from the asset.
-    friction_distribution_params: Friction range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
-    armature_distribution_params: Armature range, likewise.
-    operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
-    distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
-"""
+    Args:
+        joints: The joints to randomize, or an entity for all of its joints.
+        friction_distribution_params: Friction range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
+        armature_distribution_params: Armature range, likewise.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        mode: When the event runs.
+    """
 
 
 def _init_rigid_body_com(ctx: TermContext, **params) -> None:
@@ -584,19 +633,22 @@ def _randomize_rigid_body_com(
     asset.set_coms_mask(coms=coms, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
-randomize_rigid_body_com = Term(
+@typed_term(
     torch=_randomize_rigid_body_com,
     init=_init_rigid_body_com,
     state={"com": State(shape=("worlds", "body_ids", 7), persistent=True)},
     random=True,
 )
-"""Offset the centers of mass of bodies from their positions at startup, by one uniform sample per world.
+def randomize_rigid_body_com(
+    bodies: Entity | SubsetSelector, com_range: tuple[tuple[float, float], ...], *, mode: EventMode = EventMode.RESET
+) -> Event:
+    """Offset the centers of mass of bodies from their positions at startup, by one uniform sample per world.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    body_ids: The bodies to randomize, selected from the asset.
-    com_range: Three ranges ``(low, high)`` [m] of the offset, in the order x, y, z, where MDP1 takes a dict.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        com_range: Three ranges ``(low, high)`` [m] of the offset, in the order x, y, z, where MDP1 takes a dict.
+        mode: When the event runs.
+    """
 
 
 def _init_rigid_body_material(ctx: TermContext, **params) -> None:
@@ -636,17 +688,25 @@ def _material_samples(
     return low + (high - low) * (bucket + 0.5) / num_buckets
 
 
-randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
-"""Randomize the friction and restitution of the collision shapes of bodies, one uniform sample per world and shape.
+@typed_term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
+def randomize_rigid_body_material(
+    bodies: Entity | SubsetSelector,
+    friction_range: tuple[float, float],
+    restitution_range: tuple[float, float],
+    num_buckets: int | None = None,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the friction and restitution of the collision shapes of bodies, one uniform sample per world and shape.
 
-On PhysX, it sets the materials of all bodies only. Solvers that share materials across worlds, like Kamino's own
-collision detection, are not supported.
+    On PhysX, it sets the materials of all bodies only. Solvers that share materials across worlds, like Kamino's own
+    collision detection, are not supported.
 
-Args:
-    asset: The articulation or rigid object itself, such as ``robot``.
-    body_ids: The bodies to randomize, selected from the asset.
-    friction_range: Range ``(low, high)`` of the friction coefficient, both static and dynamic.
-    restitution_range: Range ``(low, high)`` of the restitution.
-    num_buckets: Number of evenly spaced values to draw from in each range, or None for the whole range. PhysX, which
-        holds at most 64000 materials, creates up to this number squared.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        friction_range: Range ``(low, high)`` of the friction coefficient, both static and dynamic.
+        restitution_range: Range ``(low, high)`` of the restitution.
+        num_buckets: Number of evenly spaced values to draw from in each range, or None for the whole range. PhysX,
+            which holds at most 64000 materials, creates up to this number squared.
+        mode: When the event runs.
+    """
