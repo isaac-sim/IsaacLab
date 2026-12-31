@@ -183,6 +183,7 @@ Guidelines for modifications:
 * Mihir Kulkarni
 * Mingxue Gu
 * Mingyu Lee
+* minijinx
 * Muhong Guo
 * Narendra Dahile
 * Neel Anand Jawale
