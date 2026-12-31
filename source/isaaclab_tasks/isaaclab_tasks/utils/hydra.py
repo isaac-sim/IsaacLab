@@ -33,7 +33,6 @@ import sys
 import warnings
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from functools import singledispatch
 from itertools import product
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -42,7 +41,6 @@ from hydra.core.config_store import ConfigStore
 from omegaconf import OmegaConf
 
 from isaaclab.app import validate_launch
-from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.spaces import replace_env_cfg_spaces_with_strings, replace_strings_with_env_cfg_spaces
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers.renderer_cfg import RendererCfg
@@ -248,8 +246,8 @@ def preset(**options) -> PresetCfg:
 
     A convenience factory that dynamically builds a ``PresetCfg`` subclass
     with one field per keyword argument, then returns an instance of it.
-    The caller **must** supply a ``default`` key. The optional ``play`` value replaces it
-    during playback only. Explicit selections still win.
+    The caller **must** supply a ``default`` key. With only ``default`` and ``play``,
+    the ``play`` value becomes the default during playback.
 
     Example::
 
@@ -405,9 +403,7 @@ class PresetSelection:
                 f"PresetCfg {type(preset_obj).__name__} at '{path}' has no 'default' field "
                 f"and none of the selected presets {self.names} match its fields {set(field_names)}."
             )
-        if match is not None:
-            return fields[match]
-        return fields["default"]
+        return fields[match] if match is not None else fields["default"]
 
     def resolve(self, value, path=""):
         """Apply choices in place to a freshly loaded configuration."""
@@ -425,30 +421,6 @@ class PresetSelection:
         resolved = map_config_children(value, lambda v, k: self.resolve(v, f"{path}.{k}" if path else str(k)))
         self.active.remove(id(value))
         return resolved
-
-
-@singledispatch
-def apply_play_defaults(cfg: object) -> None:
-    """Apply environment-specific playback defaults after resolving task and viewer selections."""
-    # External task configurations can still provide the legacy hook during migration.
-    if hasattr(cfg, "play_mode"):
-        cfg.play_mode()
-        return
-    if not isinstance(cfg, (DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg)):
-        return
-    cfg.scene.num_envs = cfg.play_num_envs or min(cfg.scene.num_envs, 50)
-    if isinstance(cfg, ManagerBasedRLEnvCfg):
-        for _, group in config_items(cfg.observations):
-            if hasattr(group, "enable_corruption"):
-                group.enable_corruption = False
-    else:
-        cfg.observation_noise_model = None
-    view = cfg.play_view
-    if view is not None:
-        viewers = cfg.sim.visualizer_cfgs
-        for viewer in viewers if isinstance(viewers, list) else [viewers]:
-            viewer.eye, viewer.lookat, viewer.focal_length = view.eye, view.lookat, view.focal_length
-            viewer.cameras = [camera.replace() for camera in view.cameras]
 
 
 def resolve_presets(
@@ -471,7 +443,7 @@ def resolve_presets(
         cfg: A configclass, dict, or PresetCfg to resolve in-place.
         selected: Set of preset names chosen by the user (e.g. from CLI
             ``presets=peg_insert_4mm,eval``).
-        play_mode: Select playback values and apply playback defaults to the active environment.
+        play_mode: Select playback values, then call the environment's ``play_mode()`` hook if present.
         overrides: Path-specific choices. A list of names selects a list of configurations.
 
     Returns:
@@ -480,11 +452,11 @@ def resolve_presets(
     """
     selection = PresetSelection(selected, overrides, play_mode=play_mode)
     cfg = selection.resolve(cfg)
-    if play_mode:
-        apply_play_defaults(cfg)
     missing = sorted(selection.overrides.keys() - selection.used)
     if missing:
         raise ValueError(f"Unknown or inactive preset group(s): {', '.join(missing)}")
+    if play_mode and hasattr(cfg, "play_mode"):
+        cfg.play_mode()
     return cfg
 
 
@@ -655,8 +627,8 @@ def register_task(
 
     # apply play-mode overrides after preset resolution so they act on the resolved
     # config, and before scalar overrides so explicit user values still win
-    if play_mode:
-        apply_play_defaults(env_cfg)
+    if play_mode and hasattr(env_cfg, "play_mode"):
+        env_cfg.play_mode()
 
     for key, value, arg in override_items:
         if key in selection.used and isinstance(value, str):

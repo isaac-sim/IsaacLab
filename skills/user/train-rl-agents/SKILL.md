@@ -25,7 +25,7 @@ Do not use this skill to design environment observations, rewards, or resets fro
 6. From the Isaac Lab checkout, use `uv run isaaclab train` and `uv run isaaclab play` rather than the deprecated per-library scripts under `scripts/reinforcement_learning/`.
    If `--rl_library` is omitted, the command loads the task's registered `default_agent`; pass `--rl_library` to select a different library.
    To drive train/play from Python instead, use the `train`/`play` functions with `TrainingRequest`/`PlaybackRequest` from `isaaclab_rl` (see [Examples](examples.md)).
-   `play` selects playback defaults, normally up to 50 environments with observation noise disabled. Set `play_num_envs` or use `preset(default=..., play=...)` on a task field to customize playback.
+   `play` selects playback defaults, normally up to 50 environments with observation noise disabled. Customize playback with `preset(default=..., play=...)`, a `play_mode()` override, or both. Call `super().play_mode()` to keep inherited defaults.
 7. Omit visualizer flags for fastest headless training. Use `--viz` only when an explicit visualizer is needed.
 8. Run a small smoke training job before scaling environment count, horizon, network size, or logging integrations.
 9. For visual observations, confirm the sensor pipeline and renderer requirements before enabling large environment counts.

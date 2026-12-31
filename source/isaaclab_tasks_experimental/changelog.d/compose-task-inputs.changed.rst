@@ -1,1 +1,1 @@
-* **Breaking:** Replaced MDP2 playback methods with defaults selected by ``resolve_presets(cfg, play_mode=True)``.
+* Declared MDP2 playback defaults alongside training values while preserving the ``play_mode()`` hook.

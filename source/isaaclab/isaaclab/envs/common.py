@@ -10,13 +10,16 @@ import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, fields
-from typing import Dict, Literal, TypeVar  # noqa: UP035
+from typing import TYPE_CHECKING, Dict, Literal, TypeVar  # noqa: UP035
 
 import gymnasium as gym
 import torch
 
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
+
+if TYPE_CHECKING:
+    from . import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 
 _DEFAULT_GC_THRESHOLDS = (700, 10, 10)  # CPython 3.12 exposes only the current thresholds.
 
@@ -106,6 +109,17 @@ class ViewerCfg:
                     stacklevel=2,
                 )
                 break
+
+
+def configure_play_scene(cfg: DirectMARLEnvCfg | DirectRLEnvCfg | ManagerBasedRLEnvCfg) -> None:
+    """Size the playback scene and frame each selected viewer without changing its backend."""
+    cfg.scene.num_envs = cfg.play_num_envs or min(cfg.scene.num_envs, 50)
+    view = cfg.play_view
+    if view is not None:
+        viewers = cfg.sim.visualizer_cfgs
+        for viewer in viewers if isinstance(viewers, list) else [viewers]:
+            viewer.eye, viewer.lookat, viewer.focal_length = view.eye, view.lookat, view.focal_length
+            viewer.cameras = [camera.replace() for camera in view.cameras]
 
 
 def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:

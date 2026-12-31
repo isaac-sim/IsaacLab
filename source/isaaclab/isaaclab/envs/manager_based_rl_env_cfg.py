@@ -9,7 +9,9 @@ from dataclasses import MISSING
 from typing import ClassVar
 
 from ..utils import configclass
+from ..utils.configclass import config_items
 from ..visualizers.visualizer_cfg import VisualizerCfg
+from .common import configure_play_scene
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 
 
@@ -102,3 +104,10 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
 
     play_view: ClassVar[VisualizerCfg | None] = None
     """Camera framing for each selected viewer during playback."""
+
+    def play_mode(self) -> None:
+        """Apply playback scene defaults and disable observation noise."""
+        configure_play_scene(self)
+        for _, group in config_items(self.observations):
+            if hasattr(group, "enable_corruption"):
+                group.enable_corruption = False

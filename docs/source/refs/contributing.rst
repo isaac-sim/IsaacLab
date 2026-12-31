@@ -750,9 +750,10 @@ examples of both patterns.
 Configuration Operations
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Keep configuration classes declarative. Limit custom methods to ``__post_init__`` for initialization
-and ``validate_config`` for checking the configuration's own fields. Compose shared settings where
-presets are declared. Resolve runtime requirements in launch preparation or in the component that uses them.
+Keep configuration classes declarative. Use ``__post_init__`` for initialization and ``validate_config``
+to check the configuration's own fields. RL environment configs also support ``play_mode()`` to customize
+playback after preset selection. Compose shared settings where presets are declared. Resolve runtime
+requirements in launch preparation or in the component that uses them.
 When changing ownership, use explicit declarations; do not add deprecated-selector translation
 or discover unselected scene entities to preserve earlier routing.
 

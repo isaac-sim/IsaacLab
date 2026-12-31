@@ -17,7 +17,7 @@ from ..scene import InteractiveSceneCfg
 from ..sim import SimulationCfg
 from ..utils import configclass
 from ..utils.noise import NoiseModelCfg
-from .common import AgentID, SpaceType, ViewerCfg
+from .common import AgentID, SpaceType, ViewerCfg, configure_play_scene
 from .utils.video_recorder_cfg import VideoRecorderCfg
 
 
@@ -259,3 +259,8 @@ class DirectMARLEnvCfg:
 
     play_view: ClassVar[VisualizerCfg | None] = None
     """Camera framing for each selected viewer during playback."""
+
+    def play_mode(self) -> None:
+        """Apply playback scene defaults and disable observation noise."""
+        configure_play_scene(self)
+        self.observation_noise_model = None
