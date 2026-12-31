@@ -33,6 +33,7 @@ import pytest
 _MODULES_TO_STUB = [
     "isaacteleop",
     "isaacteleop.cloudxr",
+    "isaacteleop.cloudxr.runtime",
     "isaacteleop.oxr",
     "isaacteleop.retargeting_engine",
     "isaacteleop.retargeting_engine.interface",
@@ -464,26 +465,35 @@ class TestEnsureCloudXRRuntime:
 
         assert lifecycle._cloudxr_launcher is sentinel
 
-    def test_launches_with_correct_args(self):
-        """CloudXRLauncher is constructed with hardcoded install_dir/accept_eula and the env file."""
+    @pytest.mark.parametrize("runtime_live", [False, True])
+    def test_launcher_owns_the_runtime_it_starts(self, runtime_live):
+        """The launcher owns a runtime it starts and only attaches to one that is already serving.
+
+        ``stop()`` ends an owned runtime. The launcher's default instead starts a detached service,
+        which outlives the script and makes the next OVXR session fail to start.
+        """
         mock_cls = MagicMock()
         lifecycle = _make_lifecycle(cloudxr_env_file="/etc/cxr.env")
 
         fake_module = MagicMock()
         fake_module.CloudXRLauncher = mock_cls
+        is_runtime_live = MagicMock(return_value=runtime_live)
 
         with (
             patch.dict(os.environ, {}, clear=False),
             patch.dict(sys.modules, {"isaacteleop.cloudxr": fake_module}),
+            patch.object(sys.modules["isaacteleop.cloudxr.runtime"], "is_runtime_live", is_runtime_live),
         ):
             os.environ.pop("ISAACLAB_CXR_SKIP_AUTOLAUNCH", None)
             os.environ.pop("ISAACLAB_CXR_ACCEPT_EULA", None)
             lifecycle._ensure_cloudxr_runtime()
 
+        is_runtime_live.assert_called_once_with(str(Path.home() / ".cloudxr" / "run"))
         mock_cls.assert_called_once_with(
             install_dir=str(Path.home() / ".cloudxr"),
             env_config="/etc/cxr.env",
             accept_eula=False,
+            run_embedded=not runtime_live,
         )
         assert lifecycle._cloudxr_launcher is mock_cls.return_value
 
