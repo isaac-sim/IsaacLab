@@ -1,2 +1,1 @@
-* Fixed ``launch_simulation`` closing simulations created by other workers. Each launch now closes only its own
-  simulations and preserves the original exception if cleanup also fails.
+* Fixed exceptions from simulation cleanup masking the original error in ``launch_simulation`` and ``build_simulation_context``.

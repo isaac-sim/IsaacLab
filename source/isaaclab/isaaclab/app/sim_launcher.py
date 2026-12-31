@@ -12,7 +12,7 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from copy import copy
 from typing import Any, TypeVar
 
@@ -24,6 +24,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
+from .. import sim as sim_utils
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
@@ -320,15 +321,6 @@ def launch_simulation(
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
-    from ..sim.simulation_context import launched_simulations
-
-    with ExitStack() as scope:
+    with sim_utils.SimulationContext.launch_scope() as scope:
         resolved, _ = _resolve_launch(cfg, launcher_args, scope=scope)
-        owned = []
-        token = launched_simulations.set(owned)
-        try:
-            yield resolved
-        finally:
-            launched_simulations.reset(token)
-            for sim in owned:
-                scope.push(sim)
+        yield resolved

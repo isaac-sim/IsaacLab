@@ -10,9 +10,9 @@ import logging
 import re
 import warnings
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from types import EllipsisType
+from types import EllipsisType, TracebackType
 from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 import torch
@@ -50,9 +50,6 @@ from .simulation_cfg import BackendCfg, SimulationCfg, prepare_simulation
 from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
-
-# The innermost launch owns simulations created in its execution context.
-launched_simulations: ContextVar[list[SimulationContext] | None] = ContextVar("launched_simulations", default=None)
 
 
 def _with_free_view(
@@ -95,6 +92,7 @@ class SimulationContext:
     """
 
     _open: ClassVar[list[SimulationContext]] = []
+    _current_launch: ClassVar[ContextVar[ExitStack | None]] = ContextVar("current_launch", default=None)
     _reset_callbacks: ClassVar[dict[str, Callable[[SimulationContext], None]]] = {}
 
     @classmethod
@@ -115,6 +113,20 @@ class SimulationContext:
     def open_simulations(cls) -> tuple[SimulationContext, ...]:
         """Return the simulations that were constructed and not closed yet, oldest first."""
         return tuple(cls._open)
+
+    @classmethod
+    @contextmanager
+    def launch_scope(cls) -> Iterator[ExitStack]:
+        """Close simulations created in this scope before shutting down their runtimes."""
+        with ExitStack() as scope:
+            token = cls._current_launch.set(scope)
+            try:
+                yield scope
+            finally:
+                cls._current_launch.reset(token)
+                for sim in cls.open_simulations():
+                    if sim._launch is scope:
+                        scope.push(sim)
 
     @classmethod
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
@@ -238,15 +250,28 @@ class SimulationContext:
         )
 
         # Configured consumers look up the simulation of their stage when they register their clone requirements.
+        self._launch = self._current_launch.get()
         self._open.append(self)
-        self._launch = launched_simulations.get()
-        if self._launch is not None:
-            self._launch.append(self)
         try:
             self._create_visualizers()
         except BaseException as error:
             self.__exit__(type(error), error, error.__traceback__)
             raise
+
+    def __enter__(self) -> SimulationContext:
+        """Return this simulation and close it when the block exits."""
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
+    ) -> None:
+        """Close the simulation without masking a failure in the body."""
+        try:
+            self.close()
+        except Exception as error:
+            if exc_val is None:
+                raise
+            exc_val.add_note(f"Simulation cleanup also failed: {error!r}")
 
     def _init_usd_physics_scene(self) -> None:
         """Create and configure the USD physics scene."""
@@ -793,19 +818,6 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
-    def __enter__(self) -> SimulationContext:
-        """Return this simulation and close it when the block exits."""
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        """Close the simulation without masking a failure in the body."""
-        try:
-            self.close()
-        except BaseException as error:
-            if exc_val is None:
-                raise
-            exc_val.add_note(f"Simulation cleanup also failed: {error!r}")
-
     def close(self) -> None:
         """Stop this simulation and clean up its resources, including its stage; safe to call twice."""
         if self in self._open:
@@ -855,9 +867,6 @@ class SimulationContext:
             run_cleanup(clear_resolve_matching_names_cache)
         finally:
             self._open.remove(self)
-            if self._launch is not None:
-                self._launch.remove(self)
-                self._launch = None
         return teardown_errors
 
     def clear_stage(self) -> None:
