@@ -786,10 +786,14 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
-    def close(self) -> None:
-        """Stop this simulation and clean up its resources, including its stage; safe to call twice."""
+    def close(self, *, collect: bool = True) -> None:
+        """Stop this simulation and clean up its resources, including its stage; safe to call twice.
+
+        Args:
+            collect: Whether to collect garbage. Otherwise Python does so later.
+        """
         if self in self._open:
-            _raise_teardown_errors(self._release())
+            _raise_teardown_errors(self._release(), collect=collect)
 
     def _release(self) -> list[Exception]:
         """Release the simulation's resources and return the errors that its teardown raised."""
@@ -887,10 +891,11 @@ class SimulationContext:
         self.remove_post_visualization_callback(name)
 
 
-def _raise_teardown_errors(teardown_errors: list[Exception]) -> None:
-    """Collect garbage once a simulation released its resources, and raise the errors of its teardown."""
+def _raise_teardown_errors(teardown_errors: list[Exception], *, collect: bool = True) -> None:
+    """Raise the errors of a simulation's teardown, after collecting garbage with ``collect``."""
     try:
-        gc.collect()
+        if collect:
+            gc.collect()
     except Exception as exc:
         teardown_errors.append(exc)
     logger.info("SimulationContext cleared")
