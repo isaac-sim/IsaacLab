@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import warnings
 
-import numpy as np
 import torch
 import warp as wp
 
@@ -85,25 +84,14 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         # The view owns the fused bindings and the CPU/GPU device policy.
         self._view = root_view
         self.num_bodies = num_bodies
-        self._num_bodies = num_bodies
         # Set initial time stamp
         self._sim_timestamp = 0.0
         self._is_primed = False
-        # Body-major read scratch buffers (keyed by tensor_type). Allocated on the binding's own
-        # device — pinned host for CPU-only bindings, GPU for the rest — so ``binding.read(scratch)``
-        # never crosses devices.
-        self._cpu_staging_buffers: dict[int, wp.array] = {}
-
-        # Read num_instances from the LINK_POSE binding. The native fused multi-prim binding lays
-        # elements out body-major-flat with ``shape == (N * B, 7)`` and ``count == N * B``. The
-        # articulation-mode mock used by iface tests exposes an instance-major view directly with
-        # ``shape == (N, B, 7)`` and ``count == N``. Dispatch via the binding's exposed shape.
-        pose_binding = self._view.binding_for(TT.LINK_POSE)
-        if len(pose_binding.shape) >= 2 and pose_binding.shape[1] == num_bodies:
-            self.num_instances = pose_binding.count
-        else:
-            self.num_instances = pose_binding.count // num_bodies
-        self._num_instances = self.num_instances
+        self._body_major: dict[int, tuple[wp.array, wp.array]] = {}
+        count = self._view.binding_for(TT.LINK_POSE).count
+        if count % num_bodies:
+            raise RuntimeError(f"Fused LINK_POSE binding count {count} is not divisible by {num_bodies} bodies.")
+        self.num_instances = count // num_bodies
 
         if self._backend_manager._sim is not None and hasattr(self._backend_manager._sim, "cfg"):
             gravity = self._backend_manager._sim.cfg.gravity
@@ -152,8 +140,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
-        # Prime the FD-dependent COM acceleration so the first read returns a sensible (zero) value.
-        _ = self.body_com_acc_w
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object collection properties.
@@ -311,7 +297,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         the world. The orientation is provided in (x, y, z, w) format.
         """
         if self._body_link_pose_w.timestamp < self._sim_timestamp:
-            self._read_transform_binding(TT.LINK_POSE, self._body_link_pose_w)
+            self._read_binding(TT.LINK_POSE, self._body_link_pose_w)
             # Invalidate sliced sub-component proxies so they are rebuilt from the
             # updated buffer on next access.
             self._body_link_pos_w_ta = None
@@ -387,7 +373,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         center of mass frame relative to the world.
         """
         if self._body_com_vel_w.timestamp < self._sim_timestamp:
-            self._read_spatial_vector_binding(TT.LINK_VELOCITY, self._body_com_vel_w)
+            self._read_binding(TT.LINK_VELOCITY, self._body_com_vel_w)
             self._body_com_lin_vel_w_ta = None
             self._body_com_ang_vel_w_ta = None
         if self._body_com_vel_w_ta is None:
@@ -401,27 +387,10 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         Shape is (num_instances, num_bodies), dtype = ``wp.spatial_vectorf``.
         In torch this resolves to (num_instances, num_bodies, 6).
         This quantity is the acceleration of the rigid bodies' center of mass frame relative
-        to the world, derived by finite differencing consecutive COM velocities.
+        to the world.
         """
         if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            if self._previous_body_com_vel is None:
-                self._previous_body_com_vel = wp.clone(self.body_com_vel_w.warp)
-            wp.launch(
-                shared_kernels.derive_body_acceleration_from_body_com_velocities,
-                dim=(self.num_instances, self.num_bodies),
-                device=self.device,
-                inputs=[
-                    self.body_com_vel_w.warp,
-                    self._backend_manager.get_physics_dt(),
-                    self._previous_body_com_vel,
-                ],
-                outputs=[
-                    self._body_com_acc_w.data,
-                ],
-            )
-            self._body_com_acc_w.timestamp = self._sim_timestamp
-            self._body_com_lin_acc_w_ta = None
-            self._body_com_ang_acc_w_ta = None
+            self._read_binding(TT.LINK_ACCELERATION, self._body_com_acc_w)
         if self._body_com_acc_w_ta is None:
             self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
         return self._body_com_acc_w_ta
@@ -437,7 +406,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         (x, y, z, w) format.
         """
         if self._body_com_pose_b.timestamp < self._sim_timestamp:
-            self._read_transform_binding(TT.BODY_COM_POSE, self._body_com_pose_b)
+            self._read_binding(TT.BODY_COM_POSE, self._body_com_pose_b)
             self._body_com_pos_b_ta = None
             self._body_com_quat_b_ta = None
         if self._body_com_pose_b_ta is None:
@@ -860,10 +829,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_link_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._body_com_lin_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._body_com_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
-        # -- derived properties (acceleration via finite differencing)
         self._body_com_acc_w = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.spatial_vectorf, device=device))
-        # Holds the previous-step COM velocity for FD; initialised lazily on first access.
-        self._previous_body_com_vel: wp.array | None = None
         # -- derived properties (projected gravity and heading)
         self._projected_gravity_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._heading_w = TimestampedBuffer(wp.empty(body_shape, dtype=wp.float32, device=device))
@@ -873,39 +839,8 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_mass = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.float32, device=device))
         self._body_inertia = TimestampedBuffer(wp.zeros((*body_shape, 9), dtype=wp.float32, device=device))
 
-        # Pinned CPU staging buffers used by mass/com/inertia setters.
-        pinned = device != "cpu"
-        self._cpu_body_mass = wp.zeros(body_shape, dtype=wp.float32, device="cpu", pinned=pinned)
-        self._cpu_body_coms = wp.zeros((*body_shape, 7), dtype=wp.float32, device="cpu", pinned=pinned)
-        self._cpu_body_inertia = wp.zeros((*body_shape, 9), dtype=wp.float32, device="cpu", pinned=pinned)
-
-        # Eagerly read mass and inertia (CPU-only bindings) at construction time.
-        # The native fused binding returns body-major flat data ``(N*B[, D])``;
-        # the articulation-mode mock returns instance-major ``(N, B[, D])``.
-        # In either case we reshape on the CPU into instance-major numpy arrays.
-        def _read_cpu(tensor_type, trailing_dim=None):
-            binding = self._get_binding(tensor_type)
-            if binding is None:
-                return None
-            np_buf = np.zeros(binding.shape, dtype=np.float32)
-            binding.read(np_buf)
-            if binding.count == num_instances:
-                # Mock fast-path: already (N, B[, D]).
-                return np_buf
-            # Native fused path: body-major flat -> instance-major via reshape+transpose.
-            if trailing_dim is None:
-                return np_buf.reshape(num_bodies, num_instances).T.copy()
-            return np_buf.reshape(num_bodies, num_instances, trailing_dim).transpose(1, 0, 2).copy()
-
-        np_mass = _read_cpu(TT.BODY_MASS)
-        if np_mass is not None:
-            wp.copy(self._body_mass.data, wp.from_numpy(np_mass, dtype=wp.float32, device=device))
-            self._body_mass.timestamp = self._sim_timestamp
-
-        np_inertia = _read_cpu(TT.BODY_INERTIA, trailing_dim=9)
-        if np_inertia is not None:
-            wp.copy(self._body_inertia.data, wp.from_numpy(np_inertia, dtype=wp.float32, device=device))
-            self._body_inertia.timestamp = self._sim_timestamp
+        self._read_binding(TT.BODY_MASS, self._body_mass)
+        self._read_binding(TT.BODY_INERTIA, self._body_inertia)
 
         # -- Defaults (allocated here, filled by _process_cfg after __init__).
         # Zero-initialized buffers; populated by RigidObjectCollection._process_cfg.
@@ -961,200 +896,22 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
     Helpers.
     """
 
-    def _get_binding(self, tensor_type: int):
-        """Return the binding for the given tensor type, or None.
+    def _binding_buffers(self, tensor_type: int, data: wp.array) -> tuple[wp.array, wp.array]:
+        """Pair a contiguous native buffer with a body-major view of the persistent asset array."""
+        if tensor_type not in self._body_major:
+            device = "cpu" if tensor_type in TT._CPU_ONLY_TYPES else self.device
+            view = data.transpose((1, 0) if data.ndim == 2 else (1, 0, 2))
+            pinned = device == "cpu" and self.device != "cpu"
+            native = wp.empty(view.shape, dtype=data.dtype, device=device, pinned=pinned)
+            self._body_major[tensor_type] = native, view
+        return self._body_major[tensor_type]
 
-        Args:
-            tensor_type: The TensorType constant identifying which simulation buffer.
-
-        Returns:
-            The cached :class:`TensorBinding`, or ``None`` if not available.
-        """
-        return self._view.try_binding_for(tensor_type)
-
-    def _read_view_scratch(self, tensor_type: int, binding) -> wp.array:
-        """Return a cached body-major scratch float32 buffer matching ``binding.shape``.
-
-        Allocated on the binding's own device (GPU bindings → GPU, CPU-only
-        bindings → pinned host) so that ``binding.read(scratch)`` never crosses
-        devices.  The scratch buffer is body-major flat
-        ``(num_bodies * num_instances[, D])`` and is reshaped into instance-major
-        ``(N, B[, D])`` by :meth:`_reshape_view_to_data_2d` /
-        :meth:`_reshape_view_to_data_3d` before being copied into the user-facing
-        timestamped buffer.
-
-        Args:
-            tensor_type: TensorType key (used as cache key).
-            binding: The fused :class:`TensorBinding` whose shape the scratch
-                must match.
-
-        Returns:
-            Cached body-major scratch buffer for reads.
-        """
-        scratch = self._cpu_staging_buffers.get(tensor_type)
-        if scratch is not None:
-            return scratch
-        binding_device = "cpu" if tensor_type in TT._CPU_ONLY_TYPES else self.device
-        pinned = binding_device == "cpu" and self.device != "cpu"
-        if pinned:
-            scratch = wp.zeros(binding.shape, dtype=wp.float32, device="cpu", pinned=True)
-        else:
-            scratch = wp.zeros(binding.shape, dtype=wp.float32, device=binding_device)
-        self._cpu_staging_buffers[tensor_type] = scratch
-        return scratch
-
-    def _read_binding_into_instance_major(self, tensor_type: int, buf: TimestampedBuffer, floats_per_elem: int) -> None:
-        """Read a fused binding into the instance-major ``buf.data``.
-
-        The native fused multi-prim binding returns data in body-major flat order
-        ``(body0_env0, body0_env1, ..., body1_env0, ...)`` with
-        ``binding.count == num_instances * num_bodies``.  The articulation-mode
-        mock used by iface tests instead exposes a directly instance-major view
-        with ``binding.count == num_instances`` and shape ``(N, B[, D])``.
-
-        This method dispatches to the right path:
-
-        * **Mock fast-path** (``binding.count == num_instances``): a float32 view
-          of the destination buffer is filled directly via ``binding.read()``.
-        * **Native fused path** (``binding.count == num_instances * num_bodies``):
-          ``binding.read()`` fills a body-major scratch, which is then reshaped
-          into instance-major order via :meth:`_reshape_view_to_data_2d` (for
-          single-element-per-body fields like mass) or
-          :meth:`_reshape_view_to_data_3d` (for fields with a trailing
-          ``floats_per_elem`` dimension), and the result is copied into the
-          destination buffer.
-
-        Args:
-            tensor_type: TensorType key identifying the binding.
-            buf: Timestamped buffer to refresh.  ``buf.data`` is
-                ``(num_instances, num_bodies)`` for single-element-per-body
-                fields (e.g. mass), or ``(num_instances, num_bodies, ...)`` for
-                multi-component fields.
-            floats_per_elem: Number of trailing ``float32`` elements per body
-                (e.g. 7 for transformf, 6 for spatial_vectorf, 9 for inertia).
-                Pass 1 for plain scalar fields like mass.
-        """
-        if buf.timestamp >= self._sim_timestamp:
-            return
-        binding = self._get_binding(tensor_type)
-        if binding is None:
-            return
-
-        B = self.num_bodies
-
-        # Disambiguate via the binding's exposed shape: the articulation-mode
-        # mock returns a directly instance-major view ``(N, B[, D])`` while the
-        # native fused multi-prim binding lays elements body-major-flat with
-        # ``shape == (N * B[, D])``.
-        is_mock_layout = len(binding.shape) >= 2 and binding.shape[1] == B
-
-        if is_mock_layout:
-            if buf.data.dtype == wp.float32:
-                view = buf.data
-            else:
-                view = wp.array(
-                    ptr=buf.data.ptr,
-                    shape=binding.shape,
-                    dtype=wp.float32,
-                    device=str(buf.data.device),
-                    copy=False,
-                )
-            binding.read(view)
-            buf.timestamp = self._sim_timestamp
-            return
-
-        # Native fused path: read the body-major scratch through the view (cached reinterpret,
-        # scratch is on the binding's native device), then strided-view reshape.
-        scratch = self._read_view_scratch(tensor_type, binding)
-        self._view.read_into(tensor_type, scratch)
-        if floats_per_elem <= 1:
-            reshaped = self._reshape_view_to_data_2d(scratch)
-        else:
-            reshaped = self._reshape_view_to_data_3d(scratch, floats_per_elem)
-        # Copy into buf.data, reinterpreting structured-dtype buffers as float32.
-        if buf.data.dtype == wp.float32:
-            dst_view = buf.data
-        else:
-            dst_view = wp.array(
-                ptr=buf.data.ptr,
-                shape=reshaped.shape,
-                dtype=wp.float32,
-                device=str(buf.data.device),
-                copy=False,
-            )
-        wp.copy(dst_view, reshaped)
+    def _read_binding(self, tensor_type: int, buf: TimestampedBuffer) -> None:
+        """Refresh the environment-major cache from the fused body-major binding."""
+        native, view = self._binding_buffers(tensor_type, buf.data)
+        self._view.read_into(tensor_type, native)
+        wp.copy(view, native)
         buf.timestamp = self._sim_timestamp
-
-    def _read_transform_binding(self, tensor_type: int, buf: TimestampedBuffer) -> None:
-        """Read a pose binding (``wp.transformf`` buffer), skipping if fresh.
-
-        Args:
-            tensor_type: TensorType key.
-            buf: Timestamped :class:`wp.transformf` buffer to refresh.
-        """
-        self._read_binding_into_instance_major(tensor_type, buf, floats_per_elem=7)
-
-    def _read_spatial_vector_binding(self, tensor_type: int, buf: TimestampedBuffer) -> None:
-        """Read a velocity binding (``wp.spatial_vectorf`` buffer), skipping if fresh.
-
-        Args:
-            tensor_type: TensorType key.
-            buf: Timestamped :class:`wp.spatial_vectorf` buffer to refresh.
-        """
-        self._read_binding_into_instance_major(tensor_type, buf, floats_per_elem=6)
-
-    def _reshape_view_to_data_2d(self, data: wp.array) -> wp.array:
-        """Reshape body-major flat data into instance-major ``(num_instances, num_bodies)``.
-
-        The native fused binding lays elements out body-major:
-        ``(body0_env0, body0_env1, ..., body1_env0, body1_env1, ...)``.  This helper
-        constructs a strided view that traverses the data in instance-major order
-        ``(env0_body0, env0_body1, ..., env1_body0, ...)``, then clones it onto
-        :attr:`device` for contiguity and (when needed) cross-device transfer.
-
-        Args:
-            data: Body-major flat buffer.  Shape is ``(num_bodies * num_instances,)``
-                with any single-element dtype.
-
-        Returns:
-            Contiguous instance-major buffer with shape ``(num_instances, num_bodies)``
-            on :attr:`device`.
-        """
-        element_size = wp.types.type_size_in_bytes(data.dtype)
-        strided_view = wp.array(
-            ptr=data.ptr,
-            shape=(self.num_instances, self.num_bodies),
-            dtype=data.dtype,
-            strides=(element_size, self.num_instances * element_size),
-            device=str(data.device),
-        )
-        return wp.clone(strided_view, self.device)
-
-    def _reshape_view_to_data_3d(self, data: wp.array, data_dim: int) -> wp.array:
-        """Reshape body-major flat data into instance-major ``(num_instances, num_bodies, data_dim)``.
-
-        Companion of :meth:`_reshape_view_to_data_2d` for fields with a trailing
-        per-body dimension (e.g. pose has 7, spatial velocity has 6, inertia has 9).
-
-        Args:
-            data: Body-major flat buffer with shape ``(num_bodies * num_instances, data_dim)``
-                or ``(num_bodies * num_instances,)`` reinterpreted as ``data_dim``-wide rows.
-            data_dim: Trailing per-body dimension size.
-
-        Returns:
-            Contiguous instance-major buffer with shape
-            ``(num_instances, num_bodies, data_dim)`` on :attr:`device`.
-        """
-        element_size = wp.types.type_size_in_bytes(wp.float32)
-        row_size = element_size * data_dim
-        strided_view = wp.array(
-            ptr=data.ptr,
-            shape=(self.num_instances, self.num_bodies, data_dim),
-            dtype=wp.float32,
-            strides=(row_size, self.num_instances * row_size, element_size),
-            device=str(data.device),
-        )
-        return wp.clone(strided_view, self.device)
 
     def _get_pos_from_transform(self, transform: wp.array) -> wp.array:
         """Generates a position array from a transform array."""

@@ -156,7 +156,8 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
     @property
     def max_episode_length(self) -> int:
         """Maximum episode length in environment steps."""
-        return math.ceil(self.max_episode_length_s / self.step_dt)
+        steps = self.max_episode_length_s / self.step_dt
+        return math.ceil(steps - 2 * math.ulp(steps))
 
     """
     Operations - Setup.

@@ -64,7 +64,7 @@ def random_uniform_terrain(
     height_step = to_discrete_units(cfg.noise_step, cfg.vertical_scale)
 
     # create range of heights possible
-    height_range = np.arange(height_min, height_max + height_step, height_step)
+    height_range = np.arange(height_min, height_max + 1, height_step)
     # sample heights randomly from the range along a grid
     height_field_downsampled = np.random.choice(height_range, size=(width_downsampled, length_downsampled))
     # create interpolation function for the sampled heights
@@ -248,49 +248,26 @@ def discrete_obstacles_terrain(
     obs_height = to_discrete_units(obs_height, cfg.vertical_scale)
     obs_width_min = to_discrete_units(cfg.obstacle_width_range[0], cfg.horizontal_scale)
     obs_width_max = to_discrete_units(cfg.obstacle_width_range[1], cfg.horizontal_scale)
-    # -- center of the terrain
-    platform_width = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
-
-    # create discrete ranges for the obstacles
-    # -- shape
-    obs_width_range = np.arange(obs_width_min, obs_width_max, 4)
-    obs_length_range = np.arange(obs_width_min, obs_width_max, 4)
-    # -- position
+    # Obstacle sizes use every pixel. Only placement uses the four-pixel grid.
     obs_x_range = np.arange(0, width_pixels, 4)
     obs_y_range = np.arange(0, length_pixels, 4)
 
-    # create a terrain with a flat platform at the center
-    hf_raw = np.zeros((width_pixels, length_pixels))
-    # generate the obstacles
+    if cfg.obstacle_height_mode == "choice":
+        half = obs_height // 2
+        heights = (-obs_height, -half, half, obs_height)
+    elif cfg.obstacle_height_mode == "fixed":
+        heights = (obs_height,)
+    else:
+        raise ValueError(f"Unknown obstacle height mode '{cfg.obstacle_height_mode}'. Must be 'choice' or 'fixed'.")
+
+    hf_raw = np.zeros((width_pixels, length_pixels), dtype=np.int16)
     for _ in range(cfg.num_obstacles):
-        # sample size
-        if cfg.obstacle_height_mode == "choice":
-            height = np.random.choice([-obs_height, -obs_height // 2, obs_height // 2, obs_height])
-        elif cfg.obstacle_height_mode == "fixed":
-            height = obs_height
-        else:
-            raise ValueError(f"Unknown obstacle height mode '{cfg.obstacle_height_mode}'. Must be 'choice' or 'fixed'.")
-        width = int(np.random.choice(obs_width_range))
-        length = int(np.random.choice(obs_length_range))
-        # sample position
-        x_start = int(np.random.choice(obs_x_range))
-        y_start = int(np.random.choice(obs_y_range))
-        # clip start position to the terrain
-        if x_start + width > width_pixels:
-            x_start = width_pixels - width
-        if y_start + length > length_pixels:
-            y_start = length_pixels - length
-        # add to terrain
-        hf_raw[x_start : x_start + width, y_start : y_start + length] = height
-    # clip the terrain to the platform
-    x1 = (width_pixels - platform_width) // 2
-    x2 = (width_pixels + platform_width) // 2
-    y1 = (length_pixels - platform_width) // 2
-    y2 = (length_pixels + platform_width) // 2
-    hf_raw[x1:x2, y1:y2] = 0
-    # round off the heights to the nearest vertical step
-    height_field = np.rint(hf_raw).astype(np.int16)
-    return height_field, _terrain_origin(height_field, cfg, 0)
+        height = np.random.choice(heights)
+        width, length = np.random.randint(obs_width_min, obs_width_max + 1, size=2)
+        x = min(np.random.choice(obs_x_range), width_pixels - width)
+        y = min(np.random.choice(obs_y_range), length_pixels - length)
+        hf_raw[x : x + width, y : y + length] = height
+    return _with_center_platform(hf_raw, cfg)
 
 
 @height_field_to_mesh
@@ -388,56 +365,28 @@ def stepping_stones_terrain(
     stone_height_max = to_discrete_units(cfg.stone_height_max, cfg.vertical_scale)
     # -- holes
     holes_depth = to_discrete_units(cfg.holes_depth, cfg.vertical_scale)
-    # -- platform
-    platform_width = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
-    # create range of heights
-    stone_height_range = np.arange(-stone_height_max - 1, stone_height_max, step=1)
 
-    # create a terrain with a flat platform at the center
-    hf_raw = np.full((width_pixels, length_pixels), holes_depth)
-    # add the stones
-    start_x, start_y = 0, 0
-    # -- if the terrain is longer than it is wide then fill the terrain column by column
-    if length_pixels >= width_pixels:
-        while start_y < length_pixels:
-            # ensure that stone stops along y-axis
-            stop_y = min(length_pixels, start_y + stone_width)
-            # randomly sample x-position
-            start_x = np.random.randint(0, stone_width)
-            stop_x = max(0, start_x - stone_distance)
-            # fill first stone
-            hf_raw[0:stop_x, start_y:stop_y] = np.random.choice(stone_height_range)
-            # fill row with stones
-            while start_x < width_pixels:
-                stop_x = min(width_pixels, start_x + stone_width)
-                hf_raw[start_x:stop_x, start_y:stop_y] = np.random.choice(stone_height_range)
-                start_x += stone_width + stone_distance
-            # update y-position
-            start_y += stone_width + stone_distance
-    elif width_pixels > length_pixels:
-        while start_x < width_pixels:
-            # ensure that stone stops along x-axis
-            stop_x = min(width_pixels, start_x + stone_width)
-            # randomly sample y-position
-            start_y = np.random.randint(0, stone_width)
-            stop_y = max(0, start_y - stone_distance)
-            # fill first stone
-            hf_raw[start_x:stop_x, 0:stop_y] = np.random.choice(stone_height_range)
-            # fill column with stones
-            while start_y < length_pixels:
-                stop_y = min(length_pixels, start_y + stone_width)
-                hf_raw[start_x:stop_x, start_y:stop_y] = np.random.choice(stone_height_range)
-                start_y += stone_width + stone_distance
-            # update x-position
-            start_x += stone_width + stone_distance
-    # add the platform in the center
-    x1 = (width_pixels - platform_width) // 2
-    x2 = (width_pixels + platform_width) // 2
-    y1 = (length_pixels - platform_width) // 2
-    y2 = (length_pixels + platform_width) // 2
-    hf_raw[x1:x2, y1:y2] = 0
-    # round off the heights to the nearest vertical step
-    height_field = np.rint(hf_raw).astype(np.int16)
+    hf_raw = np.full((width_pixels, length_pixels), holes_depth, dtype=np.int16)
+    # Lay staggered rows across the shorter axis, writing through a view in either orientation.
+    rows = hf_raw.T if length_pixels >= width_pixels else hf_raw
+    pitch = stone_width + stone_distance
+    for start in range(0, len(rows), pitch):
+        row = rows[start : start + stone_width]
+        offset = np.random.randint(stone_width)
+        for x in range(offset - pitch, row.shape[1], pitch):
+            row[:, max(0, x) : max(0, x + stone_width)] = np.random.randint(-stone_height_max, stone_height_max + 1)
+    return _with_center_platform(hf_raw, cfg)
+
+
+def _with_center_platform(
+    height_field: np.ndarray,
+    cfg: hf_terrains_cfg.HfDiscreteObstaclesTerrainCfg | hf_terrains_cfg.HfSteppingStonesTerrainCfg,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Clear the central square and place the terrain origin on it."""
+    width, length = height_field.shape
+    side = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
+    x, y = (width - side) // 2, (length - side) // 2
+    height_field[x : x + side, y : y + side] = 0
     return height_field, _terrain_origin(height_field, cfg, 0)
 
 

@@ -2462,22 +2462,20 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
     def _apply_rtx_visible_envs(self) -> None:
         """Hide the environments outside the visible set in the OVRTX viewer camera's scene."""
         index = self.rtx_view_index
-        if index is None:
+        if index is None or not self._num_envs:
             return
-        renderer = self._sim.get_or_create_backend(self._image_views[index].camera.cfg.renderer_cfg)
-        num_envs = len(renderer._env_paths)
-        if num_envs:
-            # The renderer is shared with scene cameras, so the limit applies only while the RTX view is shown, and
-            # OpenGL leaves the renderer alone unless an earlier limit has to be lifted.
-            limited = self._env_ids is not None and self.rtx_rendering
-            if not limited and not self._rtx_visibility_limited:
-                return
-            visible = np.zeros(num_envs, dtype=bool) if limited else np.ones(num_envs, dtype=bool)
-            if limited:
-                visible[np.asarray(list(self._env_ids), dtype=int)] = True
-            renderer.set_environment_visibility(visible)
-            self._rtx_visibility_limited = limited
-            self._image_views[index].invalidate()
+        # Scene cameras share the renderer. Leaving RTX restores their visibility once.
+        limited = self._env_ids is not None and self.rtx_rendering
+        if not limited and not self._rtx_visibility_limited:
+            return
+        visible = np.full(self._num_envs, not limited, dtype=bool)
+        if limited:
+            visible[self._env_ids] = True
+        view = self._image_views[index]
+        renderer = self._sim.get_or_create_backend(view.camera.cfg.renderer_cfg)
+        renderer.set_environment_visibility(visible)
+        self._rtx_visibility_limited = limited
+        view.invalidate()
 
     def reset(self, soft: bool = False) -> None:
         """Restore GL overlays and picking after the shared model binding changes."""

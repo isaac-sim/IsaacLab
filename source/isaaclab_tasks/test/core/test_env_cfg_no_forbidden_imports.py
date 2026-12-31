@@ -17,7 +17,7 @@ import pytest
 import isaaclab_tasks  # noqa: F401 -- triggers task registration
 
 # Lightweight config construction is stricter than full launch resolution.
-_FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "isaaclab_isaacsim", "scipy")
+_FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "isaaclab_isaacsim", "newton", "scipy")
 
 _ALL_ISAAC_TASKS = sorted(
     name for name in gymnasium.registry if name.startswith("Isaac-") or name == "IsaacContrib-NIST-Franka"
@@ -116,7 +116,7 @@ def test_config_load_does_not_import_backend_modules(task_name: str, all_cfg_che
     """Config loading must not import forbidden runtime modules.
 
     Config classes are pure data.  They must not pull in backend modules
-    (pxr, omni, carb, isaacsim) or heavyweight libraries (scipy).
+    (pxr, omni, carb, isaacsim, newton) or heavyweight libraries (scipy).
 
     Fix: use lazy_loader.attach_stub with .pyi stubs in __init__.py files,
     TYPE_CHECKING guards for annotation-only imports, and string references
@@ -178,7 +178,7 @@ def test_registered_defaults_resolve_without_kit():
             try:
                 cfg = parse_env_cfg(task)
                 cfg.validate()
-                validate_launch(cfg, {"visualizer": "none"})
+                validate_launch(cfg, {"visualizer": []})
             except ImportError as exc:
                 missing = exc.__cause__
                 if sys.platform == "linux" or not isinstance(missing, ModuleNotFoundError):
