@@ -58,10 +58,9 @@ import isaaclab.envs.mdp.rewards as stable_rew
 @pytest.fixture(autouse=True)
 def _clear_caches():
     yield
-    for fn in [warp_rew.track_lin_vel_xy_exp, warp_rew.track_ang_vel_z_exp, warp_rew.undesired_contacts]:
-        for attr in list(vars(fn)):
-            if attr.startswith("_"):
-                delattr(fn, attr)
+    for attr in list(vars(warp_rew.undesired_contacts)):
+        if attr.startswith("_"):
+            delattr(warp_rew.undesired_contacts, attr)
 
 
 @pytest.fixture()
@@ -360,6 +359,12 @@ class TestNewRewardParity:
     def test_track_velocity_exp(self, warp_env_bodies, stable_env_bodies, art_data_bodies, term):
         cfg = MockBodyCfg("robot")
         cfg.joint_ids = list(range(NUM_JOINTS))  # needed for stable
+        # The same name can resolve to different storage on the next read.
+        cmd = warp_env_bodies.command_manager.get_command("vel")
+        run_warp_rew(getattr(warp_rew, term), warp_env_bodies, std=0.25, command_name="vel", asset_cfg=cfg)
+        warp_env_bodies.command_manager = stable_env_bodies.command_manager = MockCommandManager(
+            torch.zeros_like(cmd), MockCommandTerm()
+        )
         TestRewardParity._check(
             getattr(warp_rew, term),
             getattr(stable_rew, term),
