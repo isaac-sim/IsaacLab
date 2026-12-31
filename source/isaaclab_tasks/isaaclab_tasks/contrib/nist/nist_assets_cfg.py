@@ -23,6 +23,8 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.utils import PresetCfg, preset
 
+from isaaclab_assets.robots.franka import FRANKA_PANDA_SOLVER_VARIANTS
+
 from .assembly_keypoints import NIST_BOARD_CFG
 
 ASSET_DIR = f"{ISAACLAB_NUCLEUS_DIR}/Factory"
@@ -166,6 +168,7 @@ FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
+        variants=dict(FRANKA_PANDA_SOLVER_VARIANTS["physx_newton"]),
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=True, solver_position_iteration_count=192, solver_velocity_iteration_count=1
@@ -187,6 +190,7 @@ FRANKA_PANDA_NEWTON_CFG = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
+        variants=dict(FRANKA_PANDA_SOLVER_VARIANTS["physx_newton"]),
         activate_contact_sensors=True,
         rigid_props=MujocoRigidBodyCfg(gravcomp=1.0),
         articulation_props=[
