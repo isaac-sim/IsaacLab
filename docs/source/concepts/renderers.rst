@@ -431,6 +431,27 @@ queue. Each camera retains its own update period and reset state.
 With lazy sensor updates, reading a camera's ``data`` refreshes only that camera's sensor buffers
 and capture timestamps. It does not refresh peer camera sensors sharing the renderer.
 
+.. _renderer-camera-poses:
+
+Camera poses
+------------
+
+Before each render, :meth:`~isaaclab.renderers.RenderContext.render_into_cameras` calls
+:meth:`~isaaclab.renderers.BaseRenderer.update_camera_poses` with the requested cameras. The renderer
+finds them in ``SceneDataProvider.cameras_by_data_path`` and reads their current poses:
+
+1. The camera's :class:`~isaaclab.sim.views.FrameView` holds the pose: an offset from the body that
+   carries the camera, or a fixed world pose. Its ``pose_version`` changes when either is written.
+2. :meth:`~isaaclab.sensors.camera.Camera.get_render_poses` reads the frame view again only if that
+   version changed, so a camera that stands still costs one comparison.
+3. The renderer updates its own copy, through
+   :meth:`~isaaclab.renderers.BaseRenderer.update_sensor_pose`, only if the version changed since it
+   last took the pose.
+
+``camera.data`` records the pose of each published image. Several sensors may observe the same camera
+prim, for example with different exposures. They share the pose of that prim, so give each sensor its
+own prim when their poses differ.
+
 Core concepts
 -------------
 
@@ -470,6 +491,13 @@ Implement ``create_render_data(self, spec, *, data_path: str) -> None``. Store t
 the supplied path and reject an occupied path before allocating resources. The path stays valid
 until cleanup, including when the backend changes its native tile layout. Camera sensors supply
 a unique path for each registration, even when multiple sensors observe the same camera prim.
+
+``RenderContext`` updates the poses of the requested cameras before it calls ``render()``: your
+``update_sensor_pose()`` receives the cameras that moved. If your renderer draws more cameras than the
+requested ones, call ``self.update_camera_poses(data_paths)`` for those in ``render()``.
+
+Keep the last pose of each camera, also in ``reset()``: a camera that stands still does not send it again.
+``prepare_capture()`` runs before the pose update, so take the pose from its ``camera_data`` argument.
 
 .. note::
 

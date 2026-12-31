@@ -2131,6 +2131,7 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             with contextlib.ExitStack() as resources:
                 resources.callback(self._camera_render_data.pop, path)
+                resources.callback(self._camera_pose_versions.pop, path, None)
                 resources.callback(data.cleanup)
                 self._sensor_poses.discard(data)
 

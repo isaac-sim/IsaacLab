@@ -421,6 +421,8 @@ class NewtonSiteFrameView(BaseFrameView):
     ) -> None:
         """Allocate view buffers from body indices and local transforms."""
         self._count = len(site_bodies)
+        self._follows_body = any(body != WORLD_BODY_INDEX for body in site_bodies)
+        self._write_count += 1
         device = self._device
         self._site_body = wp.array(site_bodies, dtype=wp.int32, device=device)
         self._site_local = wp.array([wp.transform(*x) for x in site_locals], dtype=wp.transformf, device=device)
@@ -457,6 +459,11 @@ class NewtonSiteFrameView(BaseFrameView):
     def device(self) -> str:
         """Device where arrays are allocated."""
         return self._device
+
+    @property
+    def pose_version(self) -> tuple[int, int]:
+        """Pose writes to this view, and the body transform timestamp if a frame follows a body."""
+        return self._write_count, self._scene_data_provider.backend.transforms_timestamp if self._follows_body else 0
 
     # ------------------------------------------------------------------
     # Writer factory hooks (pass-through; Newton has no separate Fabric storage)

@@ -15,7 +15,7 @@ from .output_contract import BUFFER_LAYOUTS, RenderBufferKind, RenderBufferSpec
 from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     import torch
 
@@ -53,6 +53,8 @@ class BaseRenderer(ABC):
         """
         self.cfg = cfg
         self._sim = sim
+        self._camera_pose_versions: dict[str, Any] = {}
+        """Version of the pose that this renderer holds for each camera, by data path."""
 
     def initialize(self) -> None:
         """Post-physics one-time initialization hook. Called only once."""
@@ -119,7 +121,7 @@ class BaseRenderer(ABC):
         pass
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
-        """Prepare the next capture after updating sensor poses and before calling :meth:`render`.
+        """Prepare the next capture after the camera recorded its poses and before calling :meth:`render`.
 
         Backends may initialize capture state here. Delayed captures publish their pose, calibration,
         and frame indices through ``camera_data.info[output_name]["capture"]`` without changing
@@ -157,6 +159,9 @@ class BaseRenderer(ABC):
     ) -> None:
         """Update sensor poses for the next render.
 
+        :meth:`update_camera_poses` calls this method for :class:`~isaaclab.sensors.camera.Camera` sensors. Call it
+        for other sensors, and for captures registered without a camera sensor.
+
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
             positions: Sensor positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
@@ -165,6 +170,26 @@ class BaseRenderer(ABC):
                 dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
         """
         pass
+
+    def update_camera_poses(self, data_paths: Iterable[str]) -> None:
+        """Take the current poses of the cameras that moved since this renderer last took them.
+
+        :class:`~isaaclab.renderers.RenderContext` calls this method before :meth:`render`, with the captures to
+        render. A renderer that draws more cameras than the requested ones calls it for those itself. Captures
+        without a camera sensor keep the pose from :meth:`update_sensor_pose`.
+
+        Args:
+            data_paths: Capture data paths of the cameras.
+        """
+        cameras = self._sim.get_scene_data_provider().cameras_by_data_path
+        for data_path in data_paths:
+            camera = cameras.get(data_path)
+            if camera is None:
+                continue
+            positions, orientations, version = camera.get_render_poses()
+            if self._camera_pose_versions.get(data_path) != version:
+                self.update_sensor_pose(data_path, positions, orientations)
+                self._camera_pose_versions[data_path] = version
 
     def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Apply sensor calibration from device buffers.

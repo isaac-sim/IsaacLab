@@ -69,6 +69,9 @@ class BaseFrameView(abc.ABC):
     # __enter__ / __exit__ to track the active scope on this view.
     _active_writer: FrameViewSpaceWriterBase | None = None
 
+    # Number of closed writer scopes, which backends use in pose_version.
+    _write_count: int = 0
+
     # View-owned world transforms returned by get_world_transforms. Backends that write their world poses into
     # the views from _allocate_world_pose_buffers set _poses_alias_world_transforms, so no packing is needed.
     _world_transforms: ProxyArray | None = None
@@ -85,6 +88,15 @@ class BaseFrameView(abc.ABC):
     def device(self) -> str:
         """Device where arrays are allocated (``"cpu"`` or ``"cuda:0"``)."""
         ...
+
+    @property
+    def pose_version(self) -> object:
+        """Version of the world poses: while it compares equal, :meth:`get_world_poses` returns the same values.
+
+        Read it before the poses, so that a change in between is seen at the next comparison. The base class
+        cannot tell whether the poses changed, so each read returns a new version.
+        """
+        return object()
 
     def close(self) -> None:
         """Release backend state authored by this view. The view must not be used afterwards.

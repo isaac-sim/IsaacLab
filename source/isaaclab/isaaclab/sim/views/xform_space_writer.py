@@ -121,6 +121,7 @@ class FrameViewSpaceWriterBase(abc.ABC):
             self._exit_impl(exc_type, exc_val, exc_tb)
         finally:
             self._view._active_writer = None
+            self._view._write_count += 1
 
     def _enter_impl(self) -> None:
         """Backend hook called after the single-active-writer lock is claimed."""

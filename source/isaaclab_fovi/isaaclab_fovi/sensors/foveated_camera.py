@@ -11,7 +11,7 @@ import contextlib
 import io
 import math
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import torch
@@ -28,7 +28,6 @@ from .eyeball import ViewerEyeball
 from .gaze_controls import add_viewer_gaze_controls
 from .gaze_kernels import (
     CameraParams,
-    apply_gaze_indexed_kernel,
     apply_gaze_kernel,
     camera_params,
     publish_grid_kernel,
@@ -139,20 +138,10 @@ class FoveatedCamera(Camera):
         )
 
     def __init__(self, cfg: FoveatedCameraCfg, sim: SimulationContext, *, turns_pose_by_gaze: bool = False):
-        """Create the camera.
-
-        Raises:
-            ValueError: A Newton or OVRTX camera without ``update_latest_camera_pose``, whose renderer would never see
-                the gaze.
-        """
+        """Create the camera."""
         self._gaze_pose_reads_angles = turns_pose_by_gaze
         """Whether the camera turns its pose by the stored gaze in each pose update, rather than writing prim poses
         when the gaze is set; see :attr:`turns_pose_by_gaze`."""
-        if self._gaze_pose_reads_angles and not cfg.update_latest_camera_pose:
-            raise ValueError(
-                "Newton and OVRTX turn the rendered pose by the gaze in each pose update; set"
-                " update_latest_camera_pose=True so the renderer sees the gaze."
-            )
         # The parent's initialisation updates poses before the gaze exists.
         self._gaze_written = False
         self._gaze_angles: ProxyArray | None = None
@@ -245,7 +234,7 @@ class FoveatedCamera(Camera):
 
         Reading it captures no image, unlike ``data.pos_w``; :meth:`update_mount` refreshes it.
         """
-        return self._data.pos_w
+        return self._render_pos_w
 
     def update_mount(self) -> ProxyArray:
         """Read the camera's pose now, without capturing an image, and return :attr:`mount_quat_w_ros`.
@@ -254,7 +243,7 @@ class FoveatedCamera(Camera):
         :attr:`mount_pos_w` may be a step old.
         """
         mount = self.mount_quat_w_ros
-        self._update_poses()
+        self.get_render_poses()
         if not self._gaze_pose_reads_angles:
             # The prims hold the gaze, which the reported pose leaves out.
             mount.torch.copy_(self.get_world_poses(convention="ros")[1])
@@ -302,6 +291,11 @@ class FoveatedCamera(Camera):
         """Whether :meth:`set_cmf_a` can change this camera's foveation while it runs: on Newton, for retinas whose
         sample count does not depend on the CMF constant (the warped-Cartesian and ``_fixn`` isotropic styles)."""
         return self._renders_switchable_rays and _fixed_count_style(self.cfg.foveated_style)
+
+    @property
+    def _pose_version(self) -> Any:
+        """The mount's version, and the version of the gaze once one can turn the pose."""
+        return super()._pose_version, None if self._gaze_angles is None else self.gaze_writes
 
     def set_gaze_angles(self, angles_deg: torch.Tensor) -> None:
         """Turn the retina to (tilt, pan) [deg] from the physical camera's optical axis.
@@ -525,61 +519,41 @@ class FoveatedCamera(Camera):
         """Allocate one stored gaze per camera, on the optical axis, its rotation and the mount, on the sensor
         device."""
         count, device = self._view.count, str(self._device)
+        # No gaze turns the pose yet, so the current orientation is the mount.
+        _, orientation, _ = self.get_render_poses()
+        mount = convert_camera_frame_orientation_convention(orientation.torch, origin="world", target="ros")
         self._gaze_angles = ProxyArray(wp.zeros(count, dtype=wp.vec2f, device=device))
         self._gaze_rotation = ProxyArray.from_torch(torch.eye(3, device=device).repeat(count, 1, 1), dtype=wp.mat33f)
-        # No gaze has turned the pose yet, so the current orientation is the mount.
-        mount = self._data.quat_w_ros.torch.clone()
-        self._mount_quat_ros = ProxyArray.from_torch(mount, dtype=wp.quatf)
+        self._mount_quat_ros = ProxyArray.from_torch(mount.contiguous(), dtype=wp.quatf)
         self._gaze_angles_key = None
-        self._gaze_pose_launches: dict[str, tuple[wp.Launch, tuple]] = {}
-        self._gaze_no_mask = wp.zeros(1, dtype=wp.bool, device=device)
+        self._gaze_pose_launch: tuple[ProxyArray, wp.Launch] | None = None
 
-    def _update_camera_state(
-        self,
-        env_ids: wp.array | None = None,
-        env_mask: wp.array | None = None,
-        pos_src: wp.array | None = None,
-        quat_src: wp.array | None = None,
-        update_pose: bool = False,
-        frame_op: int = 0,
-    ):
-        """Update the camera state; when the pose update turns the gaze, turn freshly read poses before the renderer
-        sees them."""
-        super()._update_camera_state(env_ids, env_mask, pos_src, quat_src, update_pose, frame_op)
-        if update_pose and self._gaze_pose_reads_angles:
-            self._apply_gaze_pose(env_ids, env_mask)
+    def _read_render_poses(self) -> None:
+        """Read the mount poses, and turn them by the gaze unless the prims already hold it."""
+        super()._read_render_poses()
+        if self._gaze_pose_reads_angles:
+            self._apply_gaze_pose()
 
-    def _apply_gaze_pose(
-        self, env_ids: Sequence[int] | wp.array | None = None, env_mask: wp.array | None = None
-    ) -> None:
-        """Turn the camera's world orientation by the stored gaze, and record the gaze rotations and the mount."""
+    def _record_poses(self, pose_mask: wp.array, frame_mask: wp.array | None = None) -> None:
+        """Record the poses. A capture records only the due environments, because the others keep their last samples."""
+        super()._record_poses(pose_mask if frame_mask is None else frame_mask, frame_mask)
+
+    def _apply_gaze_pose(self) -> None:
+        """Turn the camera's render orientation by the stored gaze, and record the gaze rotations and the mount."""
         if self._gaze_angles is None:
             return
-        orientation = self._data.quat_w_world.warp
         device = self._gaze_angles.torch.device
-        frames = (self._gaze_angles, *self._gaze_frames)
-        outputs = [orientation, self._gaze_rotation, self._mount_quat_ros]
-        indexed = env_ids is not None and env_mask is None
-        if indexed:
-            # The kernel takes contiguous int32 indices; this converts sequences, slices, tensors and Warp arrays.
-            env_ids = self._resolve_env_ids_wp(env_ids)
-        # Every pose update writes the same pose buffer: for all environments, under the camera's update mask, or
-        # for the indexed ones, whose indices each call swaps in.
-        mode = "ids" if indexed else ("all" if env_mask is None else "mask")
-        launch, sources = self._gaze_pose_launches.get(mode, (None, None))
-        if sources is None or sources[0] is not orientation or (mode == "mask" and sources[1] is not env_mask):
-            if indexed:
-                launch = record_launch(apply_gaze_indexed_kernel, len(env_ids), [*frames, env_ids], outputs, device)
-            else:
-                mask = [self._gaze_no_mask if env_mask is None else env_mask, int(env_mask is not None)]
-                launch = record_launch(apply_gaze_kernel, self._view.count, [*frames, *mask], outputs, device)
-            self._gaze_pose_launches[mode] = (launch, (orientation, env_mask))
-        if indexed:
-            if len(env_ids) == 0:
-                return
-            launch.set_param_by_name("indices", env_ids)
-            launch.set_dim(len(env_ids))
-        launch.launch(warp_stream(device))
+        orientation = self._render_quat_w
+        if self._gaze_pose_launch is None or self._gaze_pose_launch[0] is not orientation:
+            launch = record_launch(
+                apply_gaze_kernel,
+                self._view.count,
+                [self._gaze_angles, *self._gaze_frames],
+                [orientation, self._gaze_rotation, self._mount_quat_ros],
+                device,
+            )
+            self._gaze_pose_launch = (orientation, launch)
+        self._gaze_pose_launch[1].launch(warp_stream(device))
 
     def _mount_orientations(self, env_ids) -> torch.Tensor:
         """The selected cameras' mount orientations (x, y, z, w), world convention, as :meth:`get_world_poses` reports

@@ -46,7 +46,6 @@ class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
     robot_pov_cam = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
         update_period=0.0,
-        update_latest_camera_pose=True,
         height=160,
         width=256,
         renderer_cfg=OVRTXRendererCfg(),

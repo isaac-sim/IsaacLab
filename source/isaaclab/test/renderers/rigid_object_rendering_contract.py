@@ -81,7 +81,6 @@ def _make_scene_cfg(backend: RigidObjectRenderingBackend) -> InteractiveSceneCfg
             height=_CAMERA_HEIGHT,
             width=_CAMERA_WIDTH,
             update_period=0.0,
-            update_latest_camera_pose=True,
             data_types=["depth"],
             renderer_cfg=backend.renderer_cfg,
             spawn=sim_utils.PinholeCameraCfg(

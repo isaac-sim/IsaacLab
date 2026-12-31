@@ -47,7 +47,6 @@ def test_tracking_markers_render_in_eyes_but_not_sensor_after_motion_and_reset(m
         spawn=sim_utils.PinholeCameraCfg(focal_length=24, horizontal_aperture=20.955, clipping_range=(0.1, 30)),
         offset=CameraCfg.OffsetCfg(pos=(0, 0, 5), rot=(0, 0, 0, 1), convention="opengl"),
         renderer_cfg=renderer_cfg,
-        update_latest_camera_pose=True,
     )
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=4)
     scene_cfg.body = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Body", spawn=sim_utils.CuboidCfg(size=(1, 1, 1)))

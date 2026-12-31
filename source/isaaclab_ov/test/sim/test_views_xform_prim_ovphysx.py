@@ -164,7 +164,10 @@ def test_body_frame_reads_native_pose():
         torch.testing.assert_close(view.get_world_transforms().torch, pose)
         torch.testing.assert_close(view.get_world_poses()[0].torch, pose[:, :3])
         pose[:, 0] += 0.75
+        version = view.pose_version
+        assert view.pose_version == version
         scene["cube"].write_root_pose_to_sim_index(root_pose=pose)
+        assert view.pose_version != version
         torch.testing.assert_close(view.get_world_poses()[0].torch, pose[:, :3])
         torch.testing.assert_close(view.get_world_transforms().torch, pose)
         # Both bodies have the same untransformed parent /Lab/Cells.

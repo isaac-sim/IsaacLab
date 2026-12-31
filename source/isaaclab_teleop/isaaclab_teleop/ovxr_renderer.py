@@ -308,8 +308,8 @@ class OvxrScenePublisher:
 
     1. Skip a state that needs no publication (see :meth:`publication_required`).
     2. Run the simulation's visualization-marker callbacks, then the session's preparation, such as
-       refreshing camera panel poses.
-    3. Reject incomplete camera panel samples before reserving an ordinal.
+       reading an XR anchor.
+    3. Take the camera panels' current poses, and reject incomplete samples before reserving an ordinal.
     4. Reserve an ordinal, write every scene component at it, and seal it.
     5. If the write or seal fails, poison the pair, abandon the ordinal and re-raise.
 
@@ -375,8 +375,8 @@ class OvxrScenePublisher:
                 :meth:`publication_required`.
             ordinals: Stage ordinal ledger with ``reserve()``, ``publish(ordinal)`` and
                 ``abandon(ordinal)``, such as Isaac Capture's ``StageOrdinalLedger``.
-            prepare: Called once a publication is required, after the marker callbacks and before camera
-                panel samples are validated, for example to refresh their poses.
+            prepare: Called once a publication is required, after the marker callbacks and before the
+                camera panels' poses are taken and validated.
             seal: Seals the written ordinal. Defaults to ``ordinals.publish``.
             force: Publish even when the state needs no publication, for example for an
                 independently changed XR anchor.
@@ -402,7 +402,7 @@ class OvxrScenePublisher:
             if prepare is not None:
                 prepare()
             controller.require_publishable(self._lease)
-            controller._renderer._panels.validate_samples()
+            controller._renderer._panels.take_samples()
             ordinal = ordinals.reserve()
             try:
                 controller.write_scene_components(self._lease, ordinal, physics_step_id)
@@ -888,8 +888,10 @@ class _OvxrPanelCameras:
                 return True
         return False
 
-    def validate_samples(self) -> None:
-        """Validate the whole camera batch before any scene component starts writing."""
+    def take_samples(self) -> None:
+        """Take the current poses of the whole camera batch before any scene component starts writing."""
+        if self.cameras:
+            self._renderer.update_camera_poses(self._renderer._camera_render_data)
         for camera in self.cameras:
             if camera.state is None or camera.render_data is None or camera.render_data.camera_xform_binding is None:
                 raise RuntimeError("Auxiliary camera has no live world-pose sample")
@@ -1095,6 +1097,7 @@ class OvxrRenderer(BaseRenderer):
             data.cleanup()
         finally:
             del self._camera_render_data[path]
+            self._camera_pose_versions.pop(path, None)
 
     def close(self) -> None:
         """Release panels, queries and markers once the lease is released; the registry owns the engine and Stage."""

@@ -103,7 +103,6 @@ class RenderingSceneCfg(InteractiveSceneCfg):
             ),
             convention="opengl",
         ),
-        update_latest_camera_pose=True,
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=24.0, focus_distance=5.0, horizontal_aperture=20.955, clipping_range=(0.05, 50.0)
         ),
@@ -528,7 +527,6 @@ _SHADOW_CAMERA = CameraCfg(
     width=120,
     height=120,
     update_period=0.0,
-    update_latest_camera_pose=True,
     data_types=["rgb"],
     spawn=sim_utils.PinholeCameraCfg(
         focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 20.0)

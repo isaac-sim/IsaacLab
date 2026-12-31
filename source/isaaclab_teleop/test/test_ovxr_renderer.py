@@ -95,8 +95,11 @@ def _simulation_registry(monkeypatch):
     sim.render_context = sim._render_context
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
-        backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
+        backend=types.SimpleNamespace(transform_paths=[]),
+        get_geometry_points=lambda: {},
+        cameras_by_data_path=sim.cameras,
     )
+    sim.cameras = {}
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
@@ -1068,12 +1071,32 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         with pytest.raises(RuntimeError, match="no such camera panel"):
             renderer.update_sensor_pose("/Render/UnknownCamera", position, None)
         stage.write_attribute.assert_not_called()
-        assert publisher.publish("step", _Ledger(23)) == 23
-        (pose,) = [c for c in stage.write_attribute.call_args_list if c.args[1] == "omni:xform"]
-        assert pose.args[0] is renderer._camera_render_data[data].camera_xform_binding
-        assert pose.kwargs["ordinal"] == 23 and pose.kwargs["cuda_stream"] is None
-        # Row-vector transform: translation in the last row.
-        np.testing.assert_allclose(pose.kwargs["tensors"].numpy()[0][3, :3], (1.0, 2.0, 3.0))
+
+        def published_position(step, ordinal):
+            stage.write_attribute.reset_mock()
+            assert publisher.publish(step, _Ledger(ordinal)) == ordinal
+            (pose,) = [c for c in stage.write_attribute.call_args_list if c.args[1] == "omni:xform"]
+            assert pose.args[0] is renderer._camera_render_data[data].camera_xform_binding
+            assert pose.kwargs["ordinal"] == ordinal and pose.kwargs["cuda_stream"] is None
+            # Row-vector transform: translation in the last row.
+            return tuple(pose.kwargs["tensors"].numpy()[0][3, :3])
+
+        assert published_position("step", 23) == (1.0, 2.0, 3.0)
+
+        # A publication takes the current pose of the panel's camera sensor, which captures no image for it.
+        rotation = wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu")
+        for step in (24, 25):
+            moved = wp.array([[float(step), 0.0, 0.0]], dtype=wp.vec3f, device="cpu")
+            camera = types.SimpleNamespace(get_render_poses=lambda: (moved, rotation, step))
+            renderer._sim.cameras[data] = camera
+            assert published_position(f"step-{step}", step) == (step, 0.0, 0.0)
+
+        # A pose that cannot be read fails before an ordinal is reserved.
+        camera.get_render_poses = MagicMock(side_effect=RuntimeError("pose unavailable"))
+        ledger = _Ledger(26)
+        with pytest.raises(RuntimeError, match="pose unavailable"):
+            publisher.publish("step-26", ledger)
+        assert not ledger.reserved and not publisher.closed
     finally:
         lease.release()
         renderer.close()

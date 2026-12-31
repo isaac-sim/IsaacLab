@@ -172,13 +172,15 @@ def test_indexed_get_returns_correct_subset(device, view_factory):
 
 @pytest.mark.parametrize("device", test_devices())
 def test_set_world_roundtrip(device, view_factory):
-    """set_world_poses -> get_world_poses returns the same values."""
+    """set_world_poses -> get_world_poses returns the same values, under a new pose version."""
     bundle = view_factory(num_envs=2, device=device)
     try:
+        version = bundle.view.pose_version
         new_pos = _wp_vec3f([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]], device=device)
         new_quat = _wp_vec4f([[0.0, 0.0, 0.7071068, 0.7071068], [0.0, 0.0, 0.0, 1.0]], device=device)
         with bundle.view.xform_world_space_writer() as w:
             w.set_poses(new_pos, new_quat)
+        assert bundle.view.pose_version != version
 
         ret_pos, ret_quat = bundle.view.get_world_poses()
         torch.testing.assert_close(_t(ret_pos), _t(new_pos), atol=ATOL, rtol=0)
@@ -189,13 +191,15 @@ def test_set_world_roundtrip(device, view_factory):
 
 @pytest.mark.parametrize("device", test_devices())
 def test_set_local_roundtrip(device, view_factory):
-    """set_local_poses -> get_local_poses returns the same values."""
+    """set_local_poses -> get_local_poses returns the same values, under a new pose version."""
     bundle = view_factory(num_envs=2, device=device)
     try:
+        version = bundle.view.pose_version
         new_pos = _wp_vec3f([[0.5, 0.3, 0.1], [0.2, 0.7, 0.4]], device=device)
         new_quat = _wp_vec4f([[0.0, 0.0, 0.0, 1.0]] * 2, device=device)
         with bundle.view.xform_local_space_writer() as w:
             w.set_poses(new_pos, new_quat)
+        assert bundle.view.pose_version != version
 
         ret_pos, ret_quat = bundle.view.get_local_poses()
         torch.testing.assert_close(_t(ret_pos), _t(new_pos), atol=ATOL, rtol=0)

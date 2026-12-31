@@ -22,11 +22,13 @@ from isaaclab.renderers.base_renderer import BaseRenderer
 from isaaclab.renderers.render_context import RenderContext
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.scene import InteractiveScene
+from isaaclab.scene_data import SceneDataProvider
 from isaaclab.sensors import Camera, SensorBase
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import BackendCfg, SimulationContext
 from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.utils.warp.launch_cache import _WarpLaunchCache
 
 pytest.importorskip("isaaclab_newton")
 
@@ -48,6 +50,7 @@ def sim(monkeypatch):
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
     sim._render_context = RenderContext(sim._backend_registry)
+    sim._scene_data_provider = SceneDataProvider(Mock())
     monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     return sim
 
@@ -195,10 +198,12 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     assert renderer.mock_calls == [
         call.update_transforms(),
         call.update_geometries(),
+        call.update_camera_poses([data]),
         call.render(data),
         call.read_output(data, camera),
         call.update_transforms(),
         call.update_geometries(),
+        call.update_camera_poses([data]),
         call.render(data),
         call.read_output(data, camera),
     ]
@@ -271,13 +276,35 @@ def test_context_close_releases_writers_and_preserves_prepared_renderers(sim, fa
     assert renderer.update_transforms.call_count == renderer.update_geometries.call_count == 2
 
 
+class _CpuView:
+    """Frames that all sit at the x position [m] ``camera.pose``."""
+
+    count = 2
+
+    def __init__(self, camera):
+        self._camera = camera
+
+    @property
+    def pose_version(self):
+        return self._camera.pose
+
+    def get_world_transforms(self):
+        return ProxyArray(wp.array([(self._camera.pose, 0, 0, 0, 0, 0, 1)] * 2, dtype=wp.transformf, device="cpu"))
+
+    @contextlib.contextmanager
+    def xform_world_space_writer(self):
+        def set_poses(positions, orientations, indices):
+            self._camera.pose = float(positions.numpy()[0, 0])
+
+        yield SimpleNamespace(set_poses=set_poses)
+
+
 class _CpuCamera(Camera):
     """Exercise capture timing with CPU buffers and an in-memory pose source."""
 
     def __init__(self, renderer, name, update_period=0.0, processors=(), outputs=(), async_rendering=False):
         self.cfg = SimpleNamespace(
             update_period=update_period,
-            update_latest_camera_pose=True,
             renderer_cfg=SimpleNamespace(async_rendering=async_rendering),
             tensor_processors=[
                 SimpleNamespace(func=Mock(return_value=processor), inputs=[], outputs=outputs)
@@ -291,36 +318,28 @@ class _CpuCamera(Camera):
         self._is_initialized = True
         self._is_visualizing = False
         self._renderer = renderer
-        self._render_data = SimpleNamespace(name=name, pose=None)
+        self._render_data = name
+        self._sim.get_scene_data_provider().cameras_by_data_path[name] = self
         self._tensor_processors = []
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
-        self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
-        self._has_pending_poses = False
+        self._render_pos_w = ProxyArray(wp.zeros(2, dtype=wp.vec3f, device="cpu"))
+        self._render_quat_w = ProxyArray(wp.zeros(2, dtype=wp.quatf, device="cpu"))
+        self._render_pose_version = None
+        self._launch_cache = _WarpLaunchCache("cpu")
         self._ALL_INDICES = wp.array([0, 1], dtype=wp.int32, device="cpu")
         self._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
         self._reset_mask = wp.zeros_like(self._ALL_ENV_MASK)
         self._create_timing_buffers()
         self._invalidate_buffers(self._ALL_ENV_MASK)
         self.pose = 0.0
-        self._view = SimpleNamespace(count=2, xform_world_space_writer=self._pose_writer)
+        self._view = _CpuView(self)
         self.update(0.0)
 
     def __del__(self):
         pass
-
-    @contextlib.contextmanager
-    def _pose_writer(self):
-        def set_poses(positions, orientations, indices):
-            self.pose = float(positions.numpy()[0, 0])
-
-        yield SimpleNamespace(set_poses=set_poses)
-
-    def _update_poses(self, env_ids=None, env_mask=None, frame_op=0):
-        self._render_data.pose = self.pose
-        self._update_camera_state(env_ids=env_ids, env_mask=env_mask, frame_op=frame_op)
 
 
 class _CpuSensor(SensorBase):
@@ -374,9 +393,14 @@ def camera_batch_context(sim, monkeypatch):
     sim._physics_step_count = 1
     monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
-    batches = []
-    renderer.render.side_effect = lambda *requests: batches.append([(rd.name, rd.pose) for rd in requests])
-    renderer.read_output.side_effect = lambda rd, data: data.info.update(pose=rd.pose)
+    batches, poses = [], {}
+    renderer._camera_pose_versions = {}
+    renderer.update_camera_poses.side_effect = lambda paths: BaseRenderer.update_camera_poses(renderer, paths)
+    renderer.update_sensor_pose.side_effect = lambda path, positions, _: poses.update(
+        {path: positions.torch[0, 0].item()}
+    )
+    renderer.render.side_effect = lambda *paths: batches.append([(path, poses[path]) for path in paths])
+    renderer.read_output.side_effect = lambda path, data: data.info.update(pose=data.pos_w.torch[0, 0].item())
     return ctx, renderer, batches
 
 
@@ -384,7 +408,7 @@ def _camera_scene(cameras, lazy=False, **sensors):
     return SimpleNamespace(
         sim=SimulationContext.from_stage(),
         cfg=SimpleNamespace(lazy_sensor_update=lazy),
-        _sensors={**{camera._render_data.name: camera for camera in cameras}, **sensors},
+        _sensors={**{camera._render_data: camera for camera in cameras}, **sensors},
         **{
             name: {}
             for name in (
@@ -445,6 +469,30 @@ def test_camera_lazy_reads_leave_peer_cameras_outdated(camera_batch_context, mon
         np.testing.assert_array_equal(camera.frame.warp.numpy(), [1, 1])
         np.testing.assert_allclose(camera._timestamp_last_update.numpy(), [0.01, 0.01])
     assert batches == [[("wide", 1.0)], [("tele", 2.0)]]
+
+
+def test_render_updates_only_the_poses_of_moved_cameras(camera_batch_context):
+    """A camera that stands still, or a capture without a camera sensor, costs no pose update."""
+    ctx, renderer, batches = camera_batch_context
+    cameras = [_CpuCamera(renderer, name) for name in ("wide", "tele")]
+    cameras[1].pose = 2.0
+    renderer.update_sensor_pose("panel", ProxyArray(wp.full(2, 5.0, dtype=wp.vec3f, device="cpu")), None)
+
+    def updated():
+        renderer.update_sensor_pose.reset_mock()
+        ctx.render_into_cameras([(renderer, path, Mock()) for path in ("wide", "tele", "panel")], 1)
+        return [call.args[0] for call in renderer.update_sensor_pose.call_args_list]
+
+    renderer.read_output.side_effect = None
+    assert updated() == ["wide", "tele"]
+    assert updated() == []
+    cameras[0].pose = 1.0
+    assert updated() == ["wide"]
+    assert [dict(batch) for batch in batches] == [
+        {"wide": 0.0, "tele": 2.0, "panel": 5.0},
+        {"wide": 0.0, "tele": 2.0, "panel": 5.0},
+        {"wide": 1.0, "tele": 2.0, "panel": 5.0},
+    ]
 
 
 def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
@@ -624,10 +672,10 @@ def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(
     """A first-published output takes its inputs' capture metadata; unlisted output names are an error."""
     _, renderer, _ = camera_batch_context
 
-    def read_output(rd, data):
+    def read_output(path, data):
         # Like OVRTX with delayed captures: fill the metadata of every existing info key.
         for name in data.info:
-            data.info[name] = {"capture": {"frame": rd.pose}}
+            data.info[name] = {"capture": {"frame": data.pos_w.torch[0, 0].item()}}
 
     renderer.read_output.side_effect = read_output
     processor = Mock(return_value={"rgb": object()})
@@ -660,6 +708,7 @@ def test_failed_processor_close_still_releases_the_camera(camera_batch_context):
     closing.close.assert_called_once()
     renderer.cleanup.assert_called_once_with(render_data)
     assert camera._tensor_processors == [] and camera._render_data is None and not camera.is_initialized
+    assert not camera._sim.get_scene_data_provider().cameras_by_data_path
 
 
 @pytest.mark.parametrize("failure", ["render", "read_output"])

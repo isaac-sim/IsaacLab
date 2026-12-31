@@ -19,7 +19,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.renderers import BaseRenderer
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sensors.camera import CameraCfg, CameraISPMode, ExposureCfg, TiledCameraCfg
+from isaaclab.sensors.camera import Camera, CameraCfg, CameraISPMode, ExposureCfg, TiledCameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -221,23 +221,32 @@ def test_camera_tensor_processors_chain_and_replace_render_outputs(device):
         camera.reset(env_ids=[1])
         assert _ScaleProcessor.events == [("reset", "bounding_box_3d", [1]), ("reset", "rgb_hdr", [1])]
 
-        # A sensor reset precedes the reset event that moves its parent. Only that camera
-        # adopts the new pose; ordinary parent motion leaves frozen camera poses unchanged.
+        # Every capture follows the parents, also after a sensor reset that precedes the move of its parent.
         poses = scene["cube"].data.root_link_pose_w.torch.clone()
         poses[:, 2] += 1.0
         scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
         capture()
-        positions[1, 2] += 1.0
+        positions[:, 2] += 1.0
         torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        # A written camera keeps its new offset from the parent, which the other camera does not share.
+        camera.reset()
+        camera.set_world_poses(positions[:1] + 1.0, env_ids=[0])
         poses[:, 2] += 1.0
         scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
         capture()
+        positions[0] += 1.0
+        positions[:, 2] += 1.0
         torch.testing.assert_close(camera.data.pos_w.torch, positions)
-        camera.reset()
-        camera.set_world_poses(positions[:1], env_ids=[0])
+
+        # A full reset registers the camera again, and nothing of its first registration remains. A second camera on
+        # the same prims has its own registration.
+        peer = Camera(replace(camera.cfg, spawn=None, data_types=["rgb_hdr"], tensor_processors=[]), camera._sim)
+        camera._sim.reset()
         capture()
-        positions[1, 2] += 1.0
-        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        provider = camera._sim.get_scene_data_provider()
+        assert dict(provider.cameras_by_data_path) == {camera._render_data: camera, peer._render_data: peer}
+        provider.set_interactive_scene(scene)
+        assert provider.get_camera_sensors() == {"camera": camera}
         _ScaleProcessor.events.clear()
     assert _ScaleProcessor.events == [("close", "bounding_box_3d"), ("close", "rgb_hdr")]
 

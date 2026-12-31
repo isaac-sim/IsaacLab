@@ -973,7 +973,6 @@ class TabletopSceneCfg(InteractiveSceneCfg):
     )
     wrist_cam = CAMERA_CFG.replace(
         prim_path="{ENV_REGEX_NS}/robot/Gripper/Robotiq_2F_85/base_link/wrist_cam",
-        update_latest_camera_pose=True,
         spawn=CAMERA_CFG.spawn.replace(focal_length=2.8),
         offset=CameraCfg.OffsetCfg(pos=(0.011, -0.031, -0.074), rot=(0.57, 0.576, -0.409, -0.42), convention="opengl"),
     )

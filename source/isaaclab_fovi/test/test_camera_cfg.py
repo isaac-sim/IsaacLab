@@ -19,11 +19,7 @@ from isaaclab_fovi.sensors import FoveatedCamera, FoveatedCameraCfg
 from isaaclab_fovi.sensors.calibrated_geometry import camera_model_from_spawn
 from isaaclab_fovi.sensors.foveated_newton_camera import FoveatedNewtonCamera
 from isaaclab_fovi.sensors.foveated_rtx_camera import FoveatedRTXCamera
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 
-import isaaclab.sim as sim_utils
-from isaaclab.sensors.camera.camera import Camera
 from isaaclab.sensors.camera.camera_isp import CameraISPMode
 from isaaclab.sim import (
     CuboidCfg,
@@ -170,22 +166,6 @@ def test_renderer_selects_the_implementation() -> None:
         assert dispatch(CameraSelection(RendererSelection(renderer_type))) is expected
     with pytest.raises(ValueError, match="Unsupported foveated renderer"):
         FoveatedCamera(CameraSelection(RendererSelection("unknown")), sim=None)
-
-
-def test_cameras_that_turn_their_pose_by_the_gaze_need_per_frame_pose_updates(monkeypatch) -> None:
-    """Newton and OVRTX turn the rendered pose by the gaze in each pose update, so without pose updates the renderer
-    would never see the gaze; Isaac RTX writes the gaze into its camera prims instead."""
-    monkeypatch.setattr(Camera, "__init__", lambda self, cfg, sim: setattr(self, "stage", None))
-    monkeypatch.setattr(Camera, "__del__", lambda self: None)
-    monkeypatch.setattr(FoveatedRTXCamera, "_prepare_projection", lambda self: None)
-    monkeypatch.setattr(sim_utils, "find_matching_prims", lambda *args: [])
-
-    def cfg(renderer_cfg) -> FoveatedCameraCfg:
-        return make_cfg(spawn=PinholeCameraCfg(), renderer_cfg=renderer_cfg, update_latest_camera_pose=False)
-
-    for renderer in (NewtonWarpRendererCfg(), OVRTXRendererCfg()):
-        with pytest.raises(ValueError, match="update_latest_camera_pose=True"):
-            FoveatedCamera(cfg(renderer), sim=None)
 
 
 IMPORT_BOUNDARY = """

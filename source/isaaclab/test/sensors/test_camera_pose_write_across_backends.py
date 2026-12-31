@@ -73,9 +73,6 @@ def _capture_at_heights(physics_cfg, heights_m: tuple[float, ...]) -> list[tuple
         height=128,
         width=256,
         update_period=0,
-        # Re-read the pose from the backend view on update, so pos_w reports what the write achieved
-        # rather than echoing the commanded value.
-        update_latest_camera_pose=True,
         data_types=["distance_to_camera"],
         renderer_cfg=OVRTXRendererCfg(),
         # OpenGL convention: the camera looks along its -Z axis, so identity orientation looks straight down.
@@ -151,7 +148,6 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
             width=32,
             data_types=["distance_to_image_plane"],
             renderer_cfg=NewtonWarpRendererCfg(),
-            update_latest_camera_pose=True,
             offset=CameraCfg.OffsetCfg(pos=(1.0, 0.0, 0.5), convention="opengl"),
             spawn=sim_utils.PinholeCameraCfg(),
         )
@@ -183,11 +179,14 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
         torch.testing.assert_close(data.pos_w.torch, torch.tensor([[1.0, 0.0, FAR_M + 0.5]], device=device))
         assert data.output["distance_to_image_plane"].torch[0, 16, 16, 0].item() == pytest.approx(FAR_M + 0.5, abs=1e-3)
 
-        # Direct pose queries stay current even when measurement poses are configured to remain cached.
-        camera.cfg.update_latest_camera_pose = False
+        # Pose queries are current without a capture, while the data keeps the pose of its image.
         pose[:, 2] = 3.0
         cube.write_root_pose_to_sim_index(root_pose=pose)
         frame = camera.frame.torch.clone()
-        torch.testing.assert_close(camera.get_world_poses()[0], torch.tensor([[1.0, 0.0, 3.5]], device=device))
+        expected = torch.tensor([[1.0, 0.0, 3.5]], device=device)
+        torch.testing.assert_close(camera.get_world_poses()[0], expected)
+        positions, orientations, _ = camera.get_render_poses()
+        torch.testing.assert_close(positions.torch, expected)
+        torch.testing.assert_close(orientations.torch, camera.get_world_poses(convention="world")[1])
         torch.testing.assert_close(camera.data.pos_w.torch, torch.tensor([[1.0, 0.0, FAR_M + 0.5]], device=device))
         torch.testing.assert_close(camera.frame.torch, frame)

@@ -173,7 +173,6 @@ class TerrainSceneCfg(InteractiveSceneCfg):
         width=DepthPolicyCfg().depth_shape[2],
         height=DepthPolicyCfg().depth_shape[1],
         data_types=["distance_to_image_plane"],
-        update_latest_camera_pose=True,
         renderer_cfg=NewtonWarpRendererCfg(),
     )
     light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=1300.0))
