@@ -4,12 +4,15 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import math
+from typing import ClassVar
 
 import torch
 
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.utils import configclass
+
+from isaaclab_tasks.utils import preset
 
 from .joint_pos_env_cfg import Rizon4sGearAssemblyEnvCfg
 
@@ -27,7 +30,7 @@ class Rizon4sGearAssemblyROSInferenceEnvCfg(Rizon4sGearAssemblyEnvCfg):
     - Exposes variables needed for ROS inference
     - Overrides robot and gear initial poses for fixed/deterministic setup
 
-    In play mode, :meth:`play_mode` additionally disables all randomization
+    Playback additionally disables all randomization
     so the simulation is identical on every reset.  Useful for comparing
     simulated and real-world policy behavior at a known pose.
 
@@ -147,44 +150,32 @@ class Rizon4sGearAssemblyROSInferenceEnvCfg(Rizon4sGearAssemblyEnvCfg):
             gear_shaft_pos_noise,
         ]
 
-    def play_mode(self):
-        """Disable all randomization for deterministic play/debug at a known pose."""
-        # play-mode overrides of parent
-        super().play_mode()
-
-        self.scene.num_envs = 1
-
-        # ── Fix gear type (no random selection) ───────────────────────────
-        self.events.randomize_gear_type.params["gear_types"] = [self.GEAR_TYPE]
-
-        # ── Override gear base pose ───────────────────────────────────────
-        self.scene.factory_gear_base.init_state = RigidObjectCfg.InitialStateCfg(
-            pos=self.GEAR_BASE_POS,
-            rot=self.GEAR_BASE_ROT,
+        gear = self.events.randomize_gear_type.params
+        gear["gear_types"] = preset(default=gear["gear_types"], play=[self.GEAR_TYPE])
+        pose = RigidObjectCfg.InitialStateCfg(pos=self.GEAR_BASE_POS, rot=self.GEAR_BASE_ROT)
+        for asset in (
+            self.scene.factory_gear_base,
+            self.scene.factory_gear_small,
+            self.scene.factory_gear_medium,
+            self.scene.factory_gear_large,
+        ):
+            asset.init_state = preset(default=asset.init_state, play=pose)
+        params = self.events.randomize_gears_and_base_pose.params
+        params["pose_range"] = preset(
+            default=params["pose_range"], play=dict.fromkeys(("x", "y", "z", "roll", "pitch", "yaw"), (0.0, 0.0))
         )
-        for attr in ("factory_gear_small", "factory_gear_medium", "factory_gear_large"):
-            getattr(self.scene, attr).init_state = RigidObjectCfg.InitialStateCfg(
-                pos=self.GEAR_BASE_POS,
-                rot=self.GEAR_BASE_ROT,
+        params["gear_pos_range"] = preset(
+            default=params["gear_pos_range"],
+            play={"x": (0.0, 0.0), "y": (0.0, 0.0), "z": (self.GEAR_Z_OFFSET, self.GEAR_Z_OFFSET)},
+        )
+        policy = self.observations.policy
+        if self.OBS_SHAFT_POS is not None:
+            policy.gear_shaft_pos = preset(
+                default=policy.gear_shaft_pos, play=ObsTerm(func=constant_obs, params={"value": self.OBS_SHAFT_POS})
+            )
+        if self.OBS_SHAFT_QUAT is not None:
+            policy.gear_shaft_quat = preset(
+                default=policy.gear_shaft_quat, play=ObsTerm(func=constant_obs, params={"value": self.OBS_SHAFT_QUAT})
             )
 
-        # ── Zero out all pose randomization ───────────────────────────────
-        self.events.randomize_gears_and_base_pose.params["pose_range"] = {
-            "x": [0.0, 0.0],
-            "y": [0.0, 0.0],
-            "z": [0.0, 0.0],
-            "roll": [0.0, 0.0],
-            "pitch": [0.0, 0.0],
-            "yaw": [0.0, 0.0],
-        }
-        self.events.randomize_gears_and_base_pose.params["gear_pos_range"] = {
-            "x": [0.0, 0.0],
-            "y": [0.0, 0.0],
-            "z": [self.GEAR_Z_OFFSET, self.GEAR_Z_OFFSET],
-        }
-
-        # ── Observation overrides (replace terms with constant functions) ─
-        if self.OBS_SHAFT_POS is not None:
-            self.observations.policy.gear_shaft_pos = ObsTerm(func=constant_obs, params={"value": self.OBS_SHAFT_POS})
-        if self.OBS_SHAFT_QUAT is not None:
-            self.observations.policy.gear_shaft_quat = ObsTerm(func=constant_obs, params={"value": self.OBS_SHAFT_QUAT})
+    play_num_envs: ClassVar[int] = 1

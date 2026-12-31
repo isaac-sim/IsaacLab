@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 from dataclasses import MISSING
+from typing import ClassVar
 
 from ..utils import configclass
+from ..visualizers.visualizer_cfg import VisualizerCfg
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 
 
@@ -95,23 +97,8 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     Please refer to the :class:`isaaclab.managers.CommandManager` class for more details.
     """
 
-    def play_mode(self):
-        """Adjust the configuration for interactive playback and policy inference.
+    play_num_envs: ClassVar[int | None] = None
+    """Override the playback default of up to 50 environments."""
 
-        Play scripts call this method after the configuration is fully initialized (i.e. after
-        :meth:`__post_init__`) unless the user requests the training configuration as-is.
-        The base implementation applies defaults that are useful for most tasks:
-
-        * caps the number of environments at 50 to keep the scene lightweight, and
-        * disables observation corruption for all observation groups.
-
-        Override this method in a task configuration to customize playback behavior. Call
-        ``super().play_mode()`` to keep the shared defaults.
-        """
-        # make a smaller scene for play
-        self.scene.num_envs = min(self.scene.num_envs, 50)
-        # disable observation corruption for all observation groups
-        for group_name in getattr(self.observations, "__dataclass_fields__", {}):
-            group = getattr(self.observations, group_name)
-            if hasattr(group, "enable_corruption"):
-                group.enable_corruption = False
+    play_view: ClassVar[VisualizerCfg | None] = None
+    """Camera framing for each selected viewer during playback."""

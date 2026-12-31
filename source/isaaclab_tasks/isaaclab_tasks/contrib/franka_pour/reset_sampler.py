@@ -37,11 +37,7 @@ class ResetDatasetSamplerCfg:
     uniform_fraction: float = 0.25
     """Fraction reserved for exact shuffled cyclic replay."""
 
-    def __post_init__(self) -> None:
-        """Validate configuration values."""
-        self.validate_values()
-
-    def validate_values(self) -> None:
+    def validate_config(self) -> None:
         """Validate the sampling parameters after runtime overrides."""
         if (
             isinstance(self.monitored_history_len, bool)
@@ -150,7 +146,7 @@ class ResetDatasetSampler:
         if isinstance(row_count, bool) or not isinstance(row_count, int) or row_count < 1:
             raise ValueError("row_count must be a positive integer.")
         self.cfg = cfg if cfg is not None else ResetDatasetSamplerCfg()
-        self.cfg.validate_values()
+        self.cfg.validate_config()
         self.row_count = row_count
         self._alpha_minus_one = self.cfg.kappa * self.cfg.target_success_rate
         self._beta_minus_one = self.cfg.kappa * (1.0 - self.cfg.target_success_rate)

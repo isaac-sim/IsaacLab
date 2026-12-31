@@ -9,6 +9,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_tasks.core.reorient.config.shadow_hand.feature_extractor import FeatureExtractorCfg
 from isaaclab_tasks.core.reorient.config.shadow_hand.shadow_hand_direct_camera_env_cfg import ShadowHandCameraEnvCfg
+from isaaclab_tasks.utils import preset
 
 
 @configclass
@@ -27,4 +28,6 @@ class ShadowHandCameraBenchmarkEnvCfg(ShadowHandCameraEnvCfg):
         presets = depth, newton_warp  # benchmark depth rendering with Newton
     """
 
-    feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(enabled=False)
+    feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(
+        enabled=False, train=preset(default=True, play=False), load_checkpoint=preset(default=False, play=True)
+    )

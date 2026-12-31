@@ -350,6 +350,8 @@ def test_scene_entities_finalize_after_class_terms_are_constructed(env, playing)
     assert cfg["term"].params == {}
     left, right = (term.params["asset_cfg"] for _, term in manager._term_cfgs[1:])
     assert left is right
+    assert left is not term_cfg.params["asset_cfg"]
+    assert left.joint_ids is term_cfg.params["asset_cfg"].joint_ids
     assert left.joint_ids.tolist() == [2, 0]
 
 

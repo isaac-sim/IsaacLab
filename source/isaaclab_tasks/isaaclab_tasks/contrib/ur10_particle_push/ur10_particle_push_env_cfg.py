@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from isaaclab_tasks.utils import preset
+
 if TYPE_CHECKING:
     from pxr import Usd
 
@@ -596,6 +598,154 @@ class CurriculumCfg:
 
 
 @configclass
+class ParticleResetCfg:
+    """Sampling distribution and collision-screened pose bank for a single pile."""
+
+    paddle_reset_center: tuple[float, float, float] = PADDLE_RESET_CENTER
+    pile_nominal_center: tuple[float, float, float] = PILE_NOMINAL_CENTER
+    # Pack the fixed particle population into compact, volume-preserving shapes. Each profile is
+    # ``(vertical cells, footprint X/Y aspect ratio)``. Their average width is close to the blade,
+    # so one coordinated sweep is sufficient while shape variation remains observable.
+    source_shape_profiles: tuple[tuple[int, float], ...] = (
+        (12, 1.00),
+        (14, 0.75),
+        (14, 1.25),
+    )
+    # The reset event samples a startup-only bank of collision-screened robot starts. Retain every
+    # difficulty throughout training while exposing the policy to full randomization immediately.
+    # Every level remains the same one-pile, one-sweep task and keeps all particles outside the bin.
+    pile_center_x: tuple[float, ...] = (0.78, 0.72, PILE_NOMINAL_CENTER[0])
+    randomization_scales: tuple[float, ...] = (0.35, 0.65, 1.0)
+    level_probabilities: tuple[float, ...] = preset(default=(0.20, 0.40, 0.40), play=(0.0, 0.0, 1.0))
+    seed: int = 17
+    pose_count: int = 192
+    cycle: bool = preset(default=False, play=True)
+    # Randomize the robot in task space, then sample the pile relative to the paddle. This keeps
+    # every reset immediately useful for learning while covering a broad region of the table.
+    paddle_longitudinal_offset_range: tuple[float, float] = (-0.08, 0.08)
+    paddle_max_lateral_offset: float = 0.16
+    paddle_max_yaw: float = 0.25
+    pile_paddle_distance_range: tuple[float, float] = (0.225, 0.285)
+    pile_paddle_lateral_offset_range: tuple[float, float] = (-0.06, 0.06)
+    particle_max_yaw: float = 0.20
+    particle_jitter: float = MPM_RESET_JITTER_FRACTION * min(PILE_LATTICE_CELL_SIZE)
+    ik_seeds: int = 64
+    ik_iterations: int = 96
+    ik_noise_std: float = 0.25
+    ik_max_cost: float = 1.0e-3
+    # Keep the leading particle safely behind the expanded bin-front collision band.
+    bin_clearance: float = 0.01
+
+    def validate_config(self) -> None:
+        """Validate sampling ranges and the joint distribution of reset levels."""
+        if not self.source_shape_profiles or any(len(profile) != 2 for profile in self.source_shape_profiles):
+            raise ValueError("Source shape profiles must contain vertical cells and an aspect ratio.")
+        if any(
+            isinstance(vertical_cells, bool)
+            or not isinstance(vertical_cells, int)
+            or vertical_cells < 1
+            or not math.isfinite(aspect_ratio)
+            or aspect_ratio <= 0.0
+            for vertical_cells, aspect_ratio in self.source_shape_profiles
+        ):
+            raise ValueError(
+                "Source shape profiles require a positive integer height and finite positive aspect ratio."
+            )
+
+        level_count = len(self.randomization_scales)
+        if level_count < 1 or len(self.pile_center_x) != level_count:
+            raise ValueError("The reset curriculum must contain matching center and scale sequences.")
+        if (
+            len(self.level_probabilities) != level_count
+            or any(not math.isfinite(value) or value < 0.0 for value in self.level_probabilities)
+            or not math.isclose(sum(self.level_probabilities), 1.0)
+        ):
+            raise ValueError("Reset-level probabilities must be finite, non-negative, and sum to one.")
+        if type(self.pose_count) is not int or self.pose_count < level_count or self.pose_count % level_count != 0:
+            raise ValueError("reset_pose_count must be positive and divisible by the reset curriculum level count.")
+        if (
+            any(not math.isfinite(value) for value in self.pile_center_x)
+            or any(not math.isfinite(value) or not 0.0 < value <= 1.0 for value in self.randomization_scales)
+            or any(
+                current >= following
+                for current, following in zip(
+                    self.randomization_scales,
+                    self.randomization_scales[1:],
+                )
+            )
+        ):
+            raise ValueError("Reset scales must be finite, strictly increasing values in (0, 1].")
+
+        centers = (*self.paddle_reset_center, *self.pile_nominal_center)
+        if (
+            len(self.paddle_reset_center) != 3
+            or len(self.pile_nominal_center) != 3
+            or not all(math.isfinite(value) for value in centers)
+        ):
+            raise ValueError("Paddle and pile reset centers must contain three finite coordinates.")
+        reset_ranges = (
+            self.paddle_longitudinal_offset_range,
+            self.pile_paddle_distance_range,
+            self.pile_paddle_lateral_offset_range,
+        )
+        if any(
+            len(bounds) != 2 or not all(math.isfinite(value) for value in bounds) or bounds[0] > bounds[1]
+            for bounds in reset_ranges
+        ):
+            raise ValueError("Reset ranges must contain two finite values in increasing order.")
+        if self.pile_paddle_distance_range[0] <= 0.0:
+            raise ValueError("The pile-to-paddle distance range must be positive.")
+        randomization_magnitudes = (
+            self.particle_max_yaw,
+            self.particle_jitter,
+            self.paddle_max_lateral_offset,
+            self.paddle_max_yaw,
+        )
+        if any(not math.isfinite(value) or value < 0.0 for value in randomization_magnitudes):
+            raise ValueError("Reset randomization magnitudes must be finite and non-negative.")
+        if max(self.particle_max_yaw, self.paddle_max_yaw) >= 0.5 * math.pi:
+            raise ValueError("Reset yaw magnitudes must be smaller than pi/2.")
+        if self.particle_jitter >= 0.5 * min(PILE_LATTICE_CELL_SIZE):
+            raise ValueError("Particle reset jitter must be smaller than half the particle spacing.")
+        if not math.isfinite(self.bin_clearance) or self.bin_clearance < 0.0:
+            raise ValueError("reset_bin_clearance must be finite and non-negative.")
+
+        if any(type(value) is not int or value < 1 for value in (self.ik_seeds, self.ik_iterations)):
+            raise ValueError("Reset IK seed and iteration counts must be positive integers.")
+        if any(not math.isfinite(value) or value <= 0.0 for value in (self.ik_max_cost, self.ik_noise_std)):
+            raise ValueError("Reset IK cost and noise thresholds must be finite and positive.")
+
+
+@configclass
+class HeightmapCfg:
+    """Grid and noise model for the overhead depth observation."""
+
+    shape: tuple[int, int] = (50, 86)
+    history_steps: int = 4
+    x_bounds: tuple[float, float] = (-0.25, 1.46)
+    y_bounds: tuple[float, float] = (-0.50, 0.50)
+    z_min: float = -0.20
+    z_range: float = 0.40
+    depth_noise_std: float = preset(default=0.004, play=0.0)
+    xy_noise_std: float = preset(default=0.003, play=0.0)
+    dropout_probability: float = preset(default=0.01, play=0.0)
+    visualizer_cfg: VisualizationMarkersCfg | None = preset(default=None, play=HEIGHTMAP_VISUALIZER_CFG)
+
+    def validate_config(self) -> None:
+        """Validate image dimensions, range and sensor noise."""
+        if len(self.shape) != 2 or any(type(size) is not int or size < 8 for size in self.shape):
+            raise ValueError("heightmap_shape must contain two integer dimensions of at least eight cells.")
+        if type(self.history_steps) is not int or self.history_steps < 1:
+            raise ValueError("heightmap_history_steps must be a positive integer.")
+        if not math.isfinite(self.z_min) or not math.isfinite(self.z_range) or self.z_range <= 0.0:
+            raise ValueError("The heightmap vertical range must be finite and positive.")
+        if any(not math.isfinite(value) or value < 0.0 for value in (self.depth_noise_std, self.xy_noise_std)):
+            raise ValueError("Heightmap noise magnitudes must be finite and non-negative.")
+        if not math.isfinite(self.dropout_probability) or not 0.0 <= self.dropout_probability < 1.0:
+            raise ValueError("heightmap_dropout_probability must lie in [0, 1).")
+
+
+@configclass
 class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
     """Manager-based, relative-joint-control UR10 particle-pushing task."""
 
@@ -608,9 +758,9 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
     # so assigning a hidden finite-horizon terminal value would make the value function non-Markov.
     is_finite_horizon = False
     # 50 x 86 cells at 20 mm resolution; channels are current surface, delayed surface, and bin mask.
-    heightmap_shape: tuple[int, int] = (50, 86)
-    heightmap_history_steps: int = 4
-    scene: UR10ParticlePushSceneCfg = UR10ParticlePushSceneCfg(num_envs=64, env_spacing=3.0)
+    reset: ParticleResetCfg = ParticleResetCfg()
+    heightmap: HeightmapCfg = HeightmapCfg()
+    scene: UR10ParticlePushSceneCfg = UR10ParticlePushSceneCfg(num_envs=preset(default=64, play=4), env_spacing=3.0)
     sim: SimulationCfg = SimulationCfg(
         dt=1.0 / 120.0,
         render_interval=decimation,
@@ -631,52 +781,6 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
     ee_body_name: str = "ee_link"
     paddle_offset: tuple[float, float, float] = PADDLE_OFFSET
     paddle_size: tuple[float, float, float] = PADDLE_SIZE
-    paddle_reset_center: tuple[float, float, float] = PADDLE_RESET_CENTER
-    pile_nominal_center: tuple[float, float, float] = PILE_NOMINAL_CENTER
-    # Pack the fixed particle population into compact, volume-preserving shapes. Each profile is
-    # ``(vertical cells, footprint X/Y aspect ratio)``. Their average width is close to the blade,
-    # so one coordinated sweep is sufficient while shape variation remains observable.
-    reset_source_shape_profiles: tuple[tuple[int, float], ...] = (
-        (12, 1.00),
-        (14, 0.75),
-        (14, 1.25),
-    )
-    # The reset event samples a startup-only bank of collision-screened robot starts. Retain every
-    # difficulty throughout training while exposing the policy to full randomization immediately.
-    # Every level remains the same one-pile, one-sweep task and keeps all particles outside the bin.
-    reset_pile_center_x: tuple[float, ...] = (0.78, 0.72, PILE_NOMINAL_CENTER[0])
-    reset_randomization_scales: tuple[float, ...] = (0.35, 0.65, 1.0)
-    reset_level_probabilities: tuple[float, ...] = (0.20, 0.40, 0.40)
-    reset_seed: int = 17
-    reset_pose_count: int = 192
-    reset_cycle: bool = False
-    # Randomize the robot in task space, then sample the pile relative to the paddle. This keeps
-    # every reset immediately useful for learning while covering a broad region of the table.
-    reset_paddle_longitudinal_offset_range: tuple[float, float] = (-0.08, 0.08)
-    reset_paddle_max_lateral_offset: float = 0.16
-    reset_paddle_max_yaw: float = 0.25
-    reset_pile_paddle_distance_range: tuple[float, float] = (0.225, 0.285)
-    reset_pile_paddle_lateral_offset_range: tuple[float, float] = (-0.06, 0.06)
-    reset_particle_max_yaw: float = 0.20
-    reset_particle_jitter: float = MPM_RESET_JITTER_FRACTION * min(PILE_LATTICE_CELL_SIZE)
-    reset_ik_seeds: int = 64
-    reset_ik_iterations: int = 96
-    reset_ik_noise_std: float = 0.25
-    reset_ik_max_cost: float = 1.0e-3
-    # Keep the leading particle safely behind the expanded bin-front collision band.
-    reset_bin_clearance: float = 0.01
-
-    # Segmented overhead-depth adapter. These features can be reproduced from a calibrated real
-    # overhead camera without exposing simulator-only particle identities to the actor.
-    heightmap_x_bounds: tuple[float, float] = (-0.25, 1.46)
-    heightmap_y_bounds: tuple[float, float] = (-0.50, 0.50)
-    heightmap_z_min: float = -0.20
-    heightmap_z_range: float = 0.40
-    heightmap_depth_noise_std: float = 0.004
-    heightmap_xy_noise_std: float = 0.003
-    heightmap_dropout_probability: float = 0.01
-    heightmap_visualizer_cfg: VisualizationMarkersCfg | None = None
-
     bin_inner_x_bounds: tuple[float, float] = BIN_INNER_X_BOUNDS
     bin_inner_y_bounds: tuple[float, float] = BIN_INNER_Y_BOUNDS
     # Delivery includes ordinary compliant contact down to the protected floor core so a
@@ -711,93 +815,11 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
     # loading; the rigid solver retains the authored 1 kg tool and receives the harvested wrench.
     proxy_mass_scale: float = 10.0
 
-    def _validate_source_shape_profiles(self) -> None:
-        """Validate source-pile profiles consumed by reset packing."""
-        if not self.reset_source_shape_profiles or any(
-            len(profile) != 2 for profile in self.reset_source_shape_profiles
-        ):
-            raise ValueError("Source shape profiles must contain vertical cells and an aspect ratio.")
-        if any(
-            isinstance(vertical_cells, bool)
-            or not isinstance(vertical_cells, int)
-            or vertical_cells < 1
-            or not math.isfinite(aspect_ratio)
-            or aspect_ratio <= 0.0
-            for vertical_cells, aspect_ratio in self.reset_source_shape_profiles
-        ):
-            raise ValueError(
-                "Source shape profiles require a positive integer height and finite positive aspect ratio."
-            )
-
-    def _validate_reset_config(self) -> None:
-        """Validate values required to build the collision-screened reset bank."""
-        self._validate_source_shape_profiles()
+    def validate_config(self) -> None:
+        """Check the reset envelope against the actual paddle, bin, table and observation grid."""
         particle_radius = self.scene.media.spawn.radius
         if particle_radius is None or not math.isfinite(particle_radius) or particle_radius <= 0.0:
             raise ValueError("UR10 Push requires an explicit positive particle radius.")
-        level_count = len(self.reset_randomization_scales)
-        if level_count < 1 or len(self.reset_pile_center_x) != level_count:
-            raise ValueError("The reset curriculum must contain matching center and scale sequences.")
-        if (
-            len(self.reset_level_probabilities) != level_count
-            or any(not math.isfinite(value) or value < 0.0 for value in self.reset_level_probabilities)
-            or not math.isclose(sum(self.reset_level_probabilities), 1.0)
-        ):
-            raise ValueError("Reset-level probabilities must be finite, non-negative, and sum to one.")
-        if (
-            isinstance(self.reset_pose_count, bool)
-            or not isinstance(self.reset_pose_count, int)
-            or self.reset_pose_count < level_count
-            or self.reset_pose_count % level_count != 0
-        ):
-            raise ValueError("reset_pose_count must be positive and divisible by the reset curriculum level count.")
-        if (
-            any(not math.isfinite(value) for value in self.reset_pile_center_x)
-            or any(not math.isfinite(value) or not 0.0 < value <= 1.0 for value in self.reset_randomization_scales)
-            or any(
-                current >= following
-                for current, following in zip(
-                    self.reset_randomization_scales,
-                    self.reset_randomization_scales[1:],
-                )
-            )
-        ):
-            raise ValueError("Reset scales must be finite, strictly increasing values in (0, 1].")
-
-        centers = (*self.paddle_reset_center, *self.pile_nominal_center)
-        if (
-            len(self.paddle_reset_center) != 3
-            or len(self.pile_nominal_center) != 3
-            or not all(math.isfinite(value) for value in centers)
-        ):
-            raise ValueError("Paddle and pile reset centers must contain three finite coordinates.")
-        reset_ranges = (
-            self.reset_paddle_longitudinal_offset_range,
-            self.reset_pile_paddle_distance_range,
-            self.reset_pile_paddle_lateral_offset_range,
-        )
-        if any(
-            len(bounds) != 2 or not all(math.isfinite(value) for value in bounds) or bounds[0] > bounds[1]
-            for bounds in reset_ranges
-        ):
-            raise ValueError("Reset ranges must contain two finite values in increasing order.")
-        if self.reset_pile_paddle_distance_range[0] <= 0.0:
-            raise ValueError("The pile-to-paddle distance range must be positive.")
-        randomization_magnitudes = (
-            self.reset_particle_max_yaw,
-            self.reset_particle_jitter,
-            self.reset_paddle_max_lateral_offset,
-            self.reset_paddle_max_yaw,
-        )
-        if any(not math.isfinite(value) or value < 0.0 for value in randomization_magnitudes):
-            raise ValueError("Reset randomization magnitudes must be finite and non-negative.")
-        if max(self.reset_particle_max_yaw, self.reset_paddle_max_yaw) >= 0.5 * math.pi:
-            raise ValueError("Reset yaw magnitudes must be smaller than pi/2.")
-        if self.reset_particle_jitter >= 0.5 * min(PILE_LATTICE_CELL_SIZE):
-            raise ValueError("Particle reset jitter must be smaller than half the particle spacing.")
-        if not math.isfinite(self.reset_bin_clearance) or self.reset_bin_clearance < 0.0:
-            raise ValueError("reset_bin_clearance must be finite and non-negative.")
-
         paddle_size = tuple(self.paddle_size)
         if (
             len(paddle_size) != 3
@@ -806,43 +828,32 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
             or tuple(self.scene.robot.spawn.paddle_visual.size) != paddle_size
         ):
             raise ValueError("paddle_size must be finite, positive, and match both authored paddle geometries.")
-        if any(
-            isinstance(value, bool) or not isinstance(value, int) or value < 1
-            for value in (self.reset_ik_seeds, self.reset_ik_iterations)
-        ):
-            raise ValueError("Reset IK seed and iteration counts must be positive integers.")
-        if any(not math.isfinite(value) or value <= 0.0 for value in (self.reset_ik_max_cost, self.reset_ik_noise_std)):
-            raise ValueError("Reset IK cost and noise thresholds must be finite and positive.")
-        self._validate_particle_reset_envelope()
-
-    def _validate_particle_reset_envelope(self) -> None:
-        """Keep every randomized single pile on the table and clear of the paddle and bin."""
         particle_count = math.prod(PILE_LATTICE_RESOLUTION)
-        safe_front_x = BIN_FRONT_POSITION[0] - 0.5 * BIN_FRONT_SIZE[0] - MPM_COLLIDER_MARGIN - self.reset_bin_clearance
+        safe_front_x = BIN_FRONT_POSITION[0] - 0.5 * BIN_FRONT_SIZE[0] - MPM_COLLIDER_MARGIN - self.reset.bin_clearance
         safe_table_min_x = WORK_SURFACE_POSITION[0] - 0.5 * WORK_SURFACE_SIZE[0] + MPM_COLLIDER_MARGIN
         safe_table_half_width = 0.5 * WORK_SURFACE_SIZE[1] - MPM_COLLIDER_MARGIN
-        nominal_distance = self.pile_nominal_center[0] - self.paddle_reset_center[0]
+        nominal_distance = self.reset.pile_nominal_center[0] - self.reset.paddle_reset_center[0]
         required_paddle_gap = MPM_COLLIDER_MARGIN + PADDLE_CONTACT_MARGIN
         for level, (center_x, scale) in enumerate(
-            zip(self.reset_pile_center_x, self.reset_randomization_scales, strict=True)
+            zip(self.reset.pile_center_x, self.reset.randomization_scales, strict=True)
         ):
             half_extents = tuple(
                 _packed_group_half_extent(
                     particle_count,
                     vertical_cell_count,
                     aspect_ratio,
-                    scale * self.reset_particle_max_yaw,
-                    self.reset_particle_jitter,
+                    scale * self.reset.particle_max_yaw,
+                    self.reset.particle_jitter,
                 )
-                for vertical_cell_count, aspect_ratio in self.reset_source_shape_profiles
+                for vertical_cell_count, aspect_ratio in self.reset.source_shape_profiles
             )
             maximum_half_x = max(extent[0] for extent in half_extents)
             maximum_half_y = max(extent[1] for extent in half_extents)
-            paddle_yaw = scale * self.reset_paddle_max_yaw
+            paddle_yaw = scale * self.reset.paddle_max_yaw
             paddle_half_x = 0.5 * (
                 self.paddle_size[2] * math.cos(paddle_yaw) + self.paddle_size[1] * math.sin(paddle_yaw)
             )
-            minimum_distance = nominal_distance + scale * (self.reset_pile_paddle_distance_range[0] - nominal_distance)
+            minimum_distance = nominal_distance + scale * (self.reset.pile_paddle_distance_range[0] - nominal_distance)
             minimum_paddle_gap = minimum_distance - maximum_half_x - paddle_half_x
             if minimum_paddle_gap < required_paddle_gap:
                 raise ValueError(
@@ -851,13 +862,13 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
                 )
 
             minimum_center_x = center_x + scale * (
-                self.reset_paddle_longitudinal_offset_range[0]
-                + self.reset_pile_paddle_distance_range[0]
+                self.reset.paddle_longitudinal_offset_range[0]
+                + self.reset.pile_paddle_distance_range[0]
                 - nominal_distance
             )
             maximum_center_x = center_x + scale * (
-                self.reset_paddle_longitudinal_offset_range[1]
-                + self.reset_pile_paddle_distance_range[1]
+                self.reset.paddle_longitudinal_offset_range[1]
+                + self.reset.pile_paddle_distance_range[1]
                 - nominal_distance
             )
             if minimum_center_x - maximum_half_x < safe_table_min_x:
@@ -865,27 +876,15 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
             if maximum_center_x + maximum_half_x > safe_front_x:
                 raise ValueError(f"Reset level {level} can spawn particles in the bin-front contact band.")
             maximum_center_y = scale * (
-                self.reset_paddle_max_lateral_offset
-                + max(abs(value) for value in self.reset_pile_paddle_lateral_offset_range)
+                self.reset.paddle_max_lateral_offset
+                + max(abs(value) for value in self.reset.pile_paddle_lateral_offset_range)
             )
             if maximum_center_y + maximum_half_y > safe_table_half_width:
                 raise ValueError(f"Reset level {level} can spawn particles beyond the lateral work-surface edge.")
 
-    def _validate_heightmap_config(self) -> None:
-        """Validate dimensions and bounds consumed by the image observation."""
-        if len(self.heightmap_shape) != 2 or any(
-            isinstance(size, bool) or not isinstance(size, int) or size < 8 for size in self.heightmap_shape
-        ):
-            raise ValueError("heightmap_shape must contain two integer dimensions of at least eight cells.")
-        if (
-            isinstance(self.heightmap_history_steps, bool)
-            or not isinstance(self.heightmap_history_steps, int)
-            or self.heightmap_history_steps < 1
-        ):
-            raise ValueError("heightmap_history_steps must be a positive integer.")
         for name, bounds in (
-            ("heightmap_x_bounds", self.heightmap_x_bounds),
-            ("heightmap_y_bounds", self.heightmap_y_bounds),
+            ("heightmap_x_bounds", self.heightmap.x_bounds),
+            ("heightmap_y_bounds", self.heightmap.y_bounds),
             ("bin_inner_x_bounds", self.bin_inner_x_bounds),
             ("bin_inner_y_bounds", self.bin_inner_y_bounds),
             ("bin_inner_z_bounds", self.bin_inner_z_bounds),
@@ -894,40 +893,25 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
             if len(bounds) != 2 or not all(math.isfinite(value) for value in bounds) or bounds[0] >= bounds[1]:
                 raise ValueError(f"{name} must contain finite, strictly increasing bounds.")
         for heightmap_name, heightmap_bounds, bin_name, bin_bounds in (
-            ("heightmap_x_bounds", self.heightmap_x_bounds, "bin_inner_x_bounds", self.bin_inner_x_bounds),
-            ("heightmap_y_bounds", self.heightmap_y_bounds, "bin_inner_y_bounds", self.bin_inner_y_bounds),
+            ("heightmap_x_bounds", self.heightmap.x_bounds, "bin_inner_x_bounds", self.bin_inner_x_bounds),
+            ("heightmap_y_bounds", self.heightmap.y_bounds, "bin_inner_y_bounds", self.bin_inner_y_bounds),
         ):
             if heightmap_bounds[0] > bin_bounds[0] or heightmap_bounds[1] < bin_bounds[1]:
                 raise ValueError(f"{heightmap_name} must contain the complete {bin_name}.")
-        if (
-            not math.isfinite(self.heightmap_z_min)
-            or not math.isfinite(self.heightmap_z_range)
-            or self.heightmap_z_range <= 0.0
-        ):
-            raise ValueError("The heightmap vertical range must be finite and positive.")
-        if any(
-            not math.isfinite(value) or value < 0.0
-            for value in (self.heightmap_depth_noise_std, self.heightmap_xy_noise_std)
-        ):
-            raise ValueError("Heightmap noise magnitudes must be finite and non-negative.")
-        if not math.isfinite(self.heightmap_dropout_probability) or not 0.0 <= self.heightmap_dropout_probability < 1.0:
-            raise ValueError("heightmap_dropout_probability must lie in [0, 1).")
         work_surface_top = (
             self.scene.mpm_work_surface.init_state.pos[2] + 0.5 * self.scene.mpm_work_surface.spawn.size[2]
         )
-        maximum_vertical_cells = max(profile[0] for profile in self.reset_source_shape_profiles)
+        maximum_vertical_cells = max(profile[0] for profile in self.reset.source_shape_profiles)
         required_heightmap_top = (
             work_surface_top
             + MPM_COLLIDER_MARGIN
             + (maximum_vertical_cells - 1) * PILE_LATTICE_CELL_SIZE[2]
-            + 2.0 * self.reset_particle_jitter
+            + 2.0 * self.reset.particle_jitter
             + self.scene.media.spawn.radius
         )
-        if self.heightmap_z_min + self.heightmap_z_range <= required_heightmap_top:
+        if self.heightmap.z_min + self.heightmap.z_range <= required_heightmap_top:
             raise ValueError("The heightmap vertical range must include the complete deployment pile.")
 
-    def _validate_runtime_config(self) -> None:
-        """Validate task thresholds, observation divisors, and workspace bounds."""
         if not math.isfinite(self.state_bound_joint_position_margin) or self.state_bound_joint_position_margin < 0.0:
             raise ValueError("state_bound_joint_position_margin must be finite and non-negative.")
         if not 0.0 < self.success_fraction <= 1.0 or not (
@@ -957,12 +941,6 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
             raise ValueError("Particle workspace bounds must each contain three finite values.")
         if any(low >= high for low, high in zip(lower, upper, strict=True)):
             raise ValueError("Particle workspace lower bounds must be smaller than upper bounds.")
-
-    def validate_config(self) -> None:
-        """Validate the final configuration after command-line overrides are applied."""
-        self._validate_reset_config()
-        self._validate_heightmap_config()
-        self._validate_runtime_config()
 
     def __post_init__(self) -> None:
         self.sim.physics = NewtonCfg(
@@ -1038,16 +1016,3 @@ class UR10ParticlePushEnvCfg(ManagerBasedRLEnvCfg):
         )
         # Keep the UR10's implicit drives on the Newton backend used by the coupled step.
         self.sim.use_newton_actuators = True
-        configure_sparse_mpm_capacities(self)
-
-    def play_mode(self) -> None:
-        """Cycle the randomized reset bank in a small playback scene."""
-        super().play_mode()
-        self.scene.num_envs = min(self.scene.num_envs, 4)
-        self.heightmap_depth_noise_std = 0.0
-        self.heightmap_xy_noise_std = 0.0
-        self.heightmap_dropout_probability = 0.0
-        self.reset_cycle = True
-        self.reset_level_probabilities = (0.0,) * (len(self.reset_randomization_scales) - 1) + (1.0,)
-        self.heightmap_visualizer_cfg = HEIGHTMAP_VISUALIZER_CFG
-        configure_sparse_mpm_capacities(self)

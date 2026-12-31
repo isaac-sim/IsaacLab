@@ -12,6 +12,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
+import torch
+
 from ..physics import PhysicsEvent
 from ..utils import string as string_utils
 from ..utils import string_to_callable, to_dict
@@ -22,6 +24,73 @@ from .scene_entity_cfg import SceneEntityCfg
 
 if TYPE_CHECKING:
     from ..envs import ManagerBasedEnv
+    from ..scene import InteractiveScene
+
+
+def resolve_scene_entity(cfg: SceneEntityCfg, scene: InteractiveScene) -> None:
+    """Resolve a term's member selections in place before constructing the term.
+
+    Args:
+        cfg: A private copy of the selection for this scene.
+        scene: Scene with initialized assets and sensors.
+    """
+    if cfg.name not in scene.keys():
+        raise ValueError(f"The scene entity '{cfg.name}' does not exist. Available entities: {scene.keys()}.")
+    entity = scene[cfg.name]
+    for axis, member, finder in (
+        ("joint", "joint", "find_joints"),
+        ("fixed_tendon", "fixed_tendon", "find_fixed_tendons"),
+        ("body", "body", "find_bodies"),
+        ("object_collection", "object", "find_objects"),
+    ):
+        names = getattr(cfg, f"{axis}_names")
+        ids = getattr(cfg, f"{axis}_ids")
+        if ids is None:
+            ids = slice(None)
+            setattr(cfg, f"{axis}_ids", ids)
+        if names is None and ids == slice(None):
+            continue
+        if axis == "body" and hasattr(entity, "find_sensors"):
+            member, finder = "sensor", "find_sensors"
+        labels = getattr(entity, f"{member}_names")
+        if isinstance(ids, int):
+            ids = [ids]
+        if isinstance(ids, slice) and ids.step is not None and ids.step < 0:
+            ids = list(range(len(labels))[ids])
+        if names is None:
+            names = labels[ids] if isinstance(ids, slice) else [labels[i] for i in ids]
+        else:
+            names = [names] if isinstance(names, str) else names
+            matched, _ = getattr(entity, finder)(names, preserve_order=cfg.preserve_order)
+            if ids == slice(None):
+                ids = slice(None) if names == labels else matched
+            else:
+                requested = list(range(len(labels))[ids]) if isinstance(ids, slice) else list(ids)
+                if requested != list(matched):
+                    raise ValueError(
+                        f"Inconsistent {axis}_names and {axis}_ids for '{cfg.name}': {matched} != {requested}."
+                    )
+        setattr(cfg, f"{axis}_names", names)
+        setattr(cfg, f"{axis}_ids", ids)
+
+
+def finalize_scene_entities(configs: Iterable[SceneEntityCfg], device: str) -> None:
+    """Share one read-only device tensor per ordered index list after all term constructors have run.
+
+    Args:
+        configs: Resolved selections that will be used together.
+        device: Simulation device.
+    """
+    indices = {}
+    for cfg in configs:
+        for field in ("joint_ids", "fixed_tendon_ids", "body_ids", "object_collection_ids"):
+            ids = getattr(cfg, field)
+            if isinstance(ids, (slice, torch.Tensor)):
+                continue
+            key = tuple(ids)
+            if key not in indices:
+                indices[key] = torch.tensor(key, dtype=torch.long, device=device)
+            setattr(cfg, field, indices[key])
 
 
 class ManagerTermBase(ABC):
@@ -342,7 +411,7 @@ class ManagerBase(ABC):
         for path, node in walk_config(term_cfg, term_name, children=children):
             if isinstance(node, SceneEntityCfg) and id(node) not in self._scene_entity_cfgs:
                 try:
-                    node.resolve(self._env.scene)
+                    resolve_scene_entity(node, self._env.scene)
                 except ValueError as e:
                     raise ValueError(f"Error while parsing '{path}'. {e}") from e
                 self._scene_entity_cfgs[id(node)] = node
@@ -351,8 +420,7 @@ class ManagerBase(ABC):
 
     def _finalize_scene_entities(self) -> None:
         """Keep host selections available until every class term has been constructed."""
-        for scene_entity_cfg in self._scene_entity_cfgs.values():
-            scene_entity_cfg.finalize(self.device)
+        finalize_scene_entities(self._scene_entity_cfgs.values(), self.device)
         self._scene_entity_cfgs.clear()
 
 

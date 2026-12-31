@@ -10,6 +10,8 @@ draws its start states from a bank that :func:`reset_bank` fills once, from a ge
 copies a state instead of posing the robot and placing the object, which reads the posed hand.
 """
 
+from typing import ClassVar
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
@@ -23,9 +25,9 @@ from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateSamplerCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import RigidBodyMaterialBaseCfg
-from isaaclab.utils import configclass, replace
+from isaaclab.utils import configclass
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp as lift
 
@@ -283,7 +285,10 @@ class EventsCfg:
     adr = mdp2.Event(
         mdp.difficulty_scheduler,
         inputs={"succeeded": mdp2.quantities.success},
-        params={"min_difficulty": 0, "max_difficulty": 10},
+        params=preset(
+            default={"min_difficulty": 0, "max_difficulty": 10},
+            play={"min_difficulty": 0, "max_difficulty": 10, "init_difficulty": 10, "promotion_only": True},
+        ),
     )
     variable_gravity = mdp2.Event(
         lift.curriculum_gravity,
@@ -341,7 +346,10 @@ def reset_bank(generator: mdp2.TaskCfg) -> mdp2.Event:
             "object_vel_w": target.root_com_vel_w,
         },
         params={
-            "source": mdp.FromTask(generator, num_states=1024, max_rolls=20000),
+            "source": preset(
+                default=mdp.FromTask(generator, num_states=1024, max_rolls=20000),
+                play=mdp.FromTask(generator, num_states=32, max_rolls=20000, oversample_factor=1.0),
+            ),
             "groups": mdp.prototype_groups,
             "sampler": ResetStateSamplerCfg(
                 history_length=10, scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)], uniform_weight=1e-2
@@ -357,11 +365,4 @@ class LiftEnvCfg(MDP2RLEnvCfg):
     )
     decimation: int = DECIMATION
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
-        events = self.task.events
-        params = {**events.adr.params, "init_difficulty": events.adr.params["max_difficulty"], "promotion_only": True}
-        events.adr = replace(events.adr, params=params)
-        source = replace(events.reset.params["source"], num_states=32, oversample_factor=1.0)
-        events.reset = replace(events.reset, params={**events.reset.params, "source": source})
+    play_num_envs: ClassVar[int] = 16

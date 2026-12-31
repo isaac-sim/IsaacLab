@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import CommandTerm
+from isaaclab.managers import CommandTerm, resolve_scene_entity
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.leapp import POSE7_ELEMENT_NAMES
 from isaaclab.utils.math import combine_frame_transforms, quat_from_euler_xyz, quat_unique
@@ -33,13 +33,11 @@ class SelectedUniformPoseCommand(CommandTerm):
         self.cfg.cmd_kind = self.cfg.cmd_kind or "frame/pose"
         self.cfg.element_names = self.cfg.element_names or POSE7_ELEMENT_NAMES.copy()
         self.pose_command = torch.zeros(self.num_envs, 7, device=self.device)
-        self._all_env_ids = torch.arange(self.num_envs, device=self.device)
-        self._reference_cfg = cfg.reference_cfg
-        self._tracked_cfg = cfg.tracked_cfg
-        self._reference_cfg.resolve(env.scene)
-        self._tracked_cfg.resolve(env.scene)
-        self._reference = env.scene[self._reference_cfg.name]
-        self._tracked = env.scene[self._tracked_cfg.name]
+        self._reference = env.scene[cfg.reference_cfg.name]
+        self._tracked = env.scene[cfg.tracked_cfg.name]
+        self._reference_rows = env.scene.entity_rows[cfg.reference_cfg.name]
+        self._tracked_rows = env.scene.entity_rows[cfg.tracked_cfg.name]
+        resolve_scene_entity(cfg.tracked_cfg, env.scene)
 
     @property
     def command(self) -> torch.Tensor:
@@ -47,8 +45,7 @@ class SelectedUniformPoseCommand(CommandTerm):
         return self.pose_command
 
     def _resample_command(self, env_ids: Sequence[int]) -> None:
-        global_env_ids = self._all_env_ids[env_ids]
-        _, selected_env_ids = self._reference_cfg.select(global_env_ids)
+        _, selected_env_ids = self._reference_rows.select(env_ids)
         ranges = self.cfg.ranges
         sample = torch.empty(len(selected_env_ids), device=self.device)
         self.pose_command[selected_env_ids, 0] = sample.uniform_(*ranges.pos_x)
@@ -80,27 +77,27 @@ class SelectedUniformPoseCommand(CommandTerm):
             return
 
         reference_pose_w = self._reference.data.root_link_pose_w.torch
-        command = self.pose_command[self._reference_cfg.env_ids]
+        command = self.pose_command[self._reference_rows.env_ids]
         goal_pos_w, goal_quat_w = combine_frame_transforms(
             reference_pose_w[:, :3], reference_pose_w[:, 3:7], command[:, :3], command[:, 3:]
         )
         self.goal_pose_visualizer.visualize(
             goal_pos_w,
             goal_quat_w,
-            environment_ids=self._reference_cfg.env_ids,
+            environment_ids=self._reference_rows.env_ids,
         )
 
-        if self._tracked_cfg.body_names is None:
+        if self.cfg.tracked_cfg.body_names is None:
             tracked_pose_w = self._tracked.data.root_link_pose_w.torch
         else:
-            tracked_pose_w = self._tracked.data.body_link_pose_w.torch[:, self._tracked_cfg.body_ids]
+            tracked_pose_w = self._tracked.data.body_link_pose_w.torch[:, self.cfg.tracked_cfg.body_ids]
             if tracked_pose_w.shape[1] != 1:
                 raise ValueError(
-                    f"Expected '{self._tracked_cfg.name}' to select one tracked body, got {tracked_pose_w.shape[1]}."
+                    f"Expected '{self.cfg.tracked_cfg.name}' to select one tracked body, got {tracked_pose_w.shape[1]}."
                 )
             tracked_pose_w = tracked_pose_w[:, 0]
         self.current_pose_visualizer.visualize(
             tracked_pose_w[:, :3],
             tracked_pose_w[:, 3:7],
-            environment_ids=self._tracked_cfg.env_ids,
+            environment_ids=self._tracked_rows.env_ids,
         )

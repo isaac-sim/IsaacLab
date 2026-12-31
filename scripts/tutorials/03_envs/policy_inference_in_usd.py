@@ -42,8 +42,9 @@ from isaaclab_tasks.utils import parse_env_cfg
 def main():
     """Main function."""
     # setup environment
-    env_cfg = parse_env_cfg("Isaac-Velocity-Rough-H1", device=args_cli.device, num_envs=1, overrides=hydra_overrides)
-    env_cfg.play_mode()
+    env_cfg = parse_env_cfg(
+        "Isaac-Velocity-Rough-H1", device=args_cli.device, num_envs=1, play_mode=True, overrides=hydra_overrides
+    )
     env_cfg.curriculum = None
     env_cfg.scene.terrain = TerrainImporterCfg(
         prim_path="/World/ground",

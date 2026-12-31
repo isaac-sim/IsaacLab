@@ -6,6 +6,7 @@
 """Cartpole balancing: push a cart along a rail to keep the pole on it upright."""
 
 import math
+from typing import ClassVar
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
@@ -112,6 +113,4 @@ class CartpoleEnvCfg(MDP2RLEnvCfg):
     task: CartpoleTaskCfg = CartpoleTaskCfg()
     decimation: int = 2
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
+    play_num_envs: ClassVar[int] = 16

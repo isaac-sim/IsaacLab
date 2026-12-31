@@ -11,11 +11,10 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import ManagerTermBase, RewardTermCfg
+from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import index_fill_
 from isaaclab.utils import math as math_utils
 
-from ..selection_utils import SceneEntitySelectionCfg
 from .utils import offset_body_pose
 
 if TYPE_CHECKING:
@@ -38,50 +37,52 @@ def _action_slice(env: ManagerBasedRLEnv, term_names: tuple[str, ...]) -> slice:
 
 def _lift_goal_error(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    object_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    object_cfg: SceneEntityCfg,
     command_name: str,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return lift global IDs and object-to-goal position error [m]."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_rows = robot_cfg.instance_ids[object_cfg.env_ids]
-    command = env.command_manager.get_command(command_name)[object_cfg.env_ids]
+    rows = env.scene.entity_rows[object_cfg.name]
+    robot_rows = env.scene.entity_rows[robot_cfg.name].indices_for(rows)
+    command = env.command_manager.get_command(command_name)[rows.env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
         robot.data.root_pos_w.torch[robot_rows], robot.data.root_quat_w.torch[robot_rows], command[:, :3]
     )
     error = torch.linalg.norm(object_asset.data.root_pos_w.torch - goal_pos_w, dim=-1)
-    return object_cfg.env_ids, error
+    return rows.env_ids, error
 
 
 def lift_ee_object_distance(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    object_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    object_cfg: SceneEntityCfg,
     std: float,
 ) -> torch.Tensor:
     """Reward the lift OpenArm for bringing its TCP close to the object."""
-    env_ids, tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
+    _, tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
     object_asset: RigidObject = env.scene[object_cfg.name]
-    distance = torch.linalg.norm(
-        object_asset.data.root_pos_w.torch[object_cfg.instance_ids[env_ids]] - tcp_pos_w, dim=-1
-    )
-    return robot_cfg.scatter_to_envs(1.0 - torch.tanh(distance / std))
+    rows = env.scene.entity_rows[robot_cfg.name]
+    object_rows = env.scene.entity_rows[object_cfg.name].indices_for(rows)
+    distance = torch.linalg.norm(object_asset.data.root_pos_w.torch[object_rows] - tcp_pos_w, dim=-1)
+    return rows.scatter(1.0 - torch.tanh(distance / std))
 
 
-def lift_object_height(
-    env: ManagerBasedRLEnv, object_cfg: SceneEntitySelectionCfg, minimum_height: float
-) -> torch.Tensor:
+def lift_object_height(env: ManagerBasedRLEnv, object_cfg: SceneEntityCfg, minimum_height: float) -> torch.Tensor:
     """Reward lift environments whose object rises above an environment-frame height [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
-    height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[object_cfg.env_ids, 2]
-    return object_cfg.scatter_to_envs((height > minimum_height).float())
+    height = (
+        object_asset.data.root_pos_w.torch[:, 2]
+        - env.scene.env_origins[env.scene.entity_rows[object_cfg.name].env_ids, 2]
+    )
+    return env.scene.entity_rows[object_cfg.name].scatter((height > minimum_height).float())
 
 
 def lift_goal_tracking(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    object_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    object_cfg: SceneEntityCfg,
     command_name: str,
     std: float,
     minimum_height: float,
@@ -91,7 +92,7 @@ def lift_goal_tracking(
     object_asset: RigidObject = env.scene[object_cfg.name]
     height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[env_ids, 2]
     reward = (height > minimum_height) * (1.0 - torch.tanh(error / std))
-    return object_cfg.scatter_to_envs(reward)
+    return env.scene.entity_rows[object_cfg.name].scatter(reward)
 
 
 class _LiftSuccessTerm(ManagerTermBase):
@@ -103,8 +104,8 @@ class _LiftSuccessTerm(ManagerTermBase):
 
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear success for reset lift environments."""
-        object_cfg: SceneEntitySelectionCfg = self.cfg.params["object_cfg"]
-        selected = env_ids[object_cfg.instance_ids[env_ids] >= 0]
+        object_cfg: SceneEntityCfg = self.cfg.params["object_cfg"]
+        _, selected = self._env.scene.entity_rows[object_cfg.name].select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -118,8 +119,8 @@ class LiftGoalTracking(_LiftSuccessTerm):
     def __call__(
         self,
         env: ManagerBasedRLEnv,
-        robot_cfg: SceneEntitySelectionCfg,
-        object_cfg: SceneEntitySelectionCfg,
+        robot_cfg: SceneEntityCfg,
+        object_cfg: SceneEntityCfg,
         command_name: str,
         std: float,
         minimum_height: float,
@@ -132,7 +133,7 @@ class LiftGoalTracking(_LiftSuccessTerm):
         is_lifted = height > minimum_height
         self.succeeded[env_ids] |= is_lifted & (error < success_threshold)
         reward = is_lifted * (1.0 - torch.tanh(error / std))
-        return object_cfg.scatter_to_envs(reward)
+        return env.scene.entity_rows[object_cfg.name].scatter(reward)
 
 
 class LiftSuccess(_LiftSuccessTerm):
@@ -141,8 +142,8 @@ class LiftSuccess(_LiftSuccessTerm):
     def __call__(
         self,
         env: ManagerBasedRLEnv,
-        robot_cfg: SceneEntitySelectionCfg,
-        object_cfg: SceneEntitySelectionCfg,
+        robot_cfg: SceneEntityCfg,
+        object_cfg: SceneEntityCfg,
         command_name: str,
         threshold: float,
     ) -> torch.Tensor:
@@ -150,27 +151,27 @@ class LiftSuccess(_LiftSuccessTerm):
         env_ids, error = _lift_goal_error(env, robot_cfg, object_cfg, command_name)
         succeeded = error < threshold
         self.succeeded[env_ids] |= succeeded
-        return object_cfg.scatter_to_envs(succeeded.float())
+        return env.scene.entity_rows[object_cfg.name].scatter(succeeded.float())
 
 
 def _cabinet_frames(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
 ) -> tuple[torch.Tensor, ...]:
     """Return aligned cabinet-task TCP, handle, and fingertip poses."""
     env_ids, ee_pos, ee_quat = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
     _, handle_pos, handle_quat = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
     _, left_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=1)
     _, right_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=2)
-    cabinet_rows = cabinet_cfg.instance_ids[env_ids]
+    cabinet_rows = env.scene.entity_rows[cabinet_cfg.name].indices_for(env.scene.entity_rows[robot_cfg.name])
     return env_ids, ee_pos, ee_quat, handle_pos[cabinet_rows], handle_quat[cabinet_rows], left_pos, right_pos
 
 
 def cabinet_approach_ee_handle(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
     threshold: float,
 ) -> torch.Tensor:
     """Reward cabinet environments for approaching the drawer handle."""
@@ -178,13 +179,13 @@ def cabinet_approach_ee_handle(
     distance = torch.linalg.norm(handle_pos - ee_pos, dim=-1)
     reward = torch.square(1.0 / (1.0 + distance**2))
     reward = torch.where(distance <= threshold, 2.0 * reward, reward)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return env.scene.entity_rows[robot_cfg.name].scatter(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
 
 
 def cabinet_align_ee_handle(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
     """Reward cabinet environments for aligning the TCP with the drawer handle."""
     env_ids, _, ee_quat, _, handle_quat, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
@@ -193,13 +194,13 @@ def cabinet_align_ee_handle(
     align_z = torch.sum(ee_rot[..., 2] * -handle_rot[..., 0], dim=-1)
     align_x = torch.sum(ee_rot[..., 0] * -handle_rot[..., 1], dim=-1)
     reward = 0.5 * (torch.sign(align_z) * align_z**2 + torch.sign(align_x) * align_x**2)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return env.scene.entity_rows[robot_cfg.name].scatter(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
 
 
 def _cabinet_grasp_alignment(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return cabinet IDs, grasp mask, handle position, and fingertip positions."""
     env_ids, _, _, handle_pos, _, left_pos, right_pos = _cabinet_frames(env, robot_cfg, cabinet_cfg)
@@ -209,31 +210,31 @@ def _cabinet_grasp_alignment(
 
 def cabinet_align_grasp(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
     """Reward cabinet environments when the fingers straddle the drawer handle."""
     env_ids, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-    return robot_cfg.scatter_to_envs(graspable.float())
+    return env.scene.entity_rows[robot_cfg.name].scatter(graspable.float())
 
 
 def cabinet_approach_gripper(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
     offset: float,
 ) -> torch.Tensor:
     """Reward cabinet environments for placing both fingers around the handle."""
     env_ids, graspable, handle_pos, fingertips = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
     distances = torch.abs(fingertips[..., 2] - handle_pos[:, None, 2])
     reward = graspable * torch.sum(offset - distances, dim=-1)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return env.scene.entity_rows[robot_cfg.name].scatter(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
 
 
 def cabinet_grasp_handle(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
     threshold: float,
     open_joint_pos: float,
 ) -> torch.Tensor:
@@ -244,7 +245,7 @@ def cabinet_grasp_handle(
     reward = (distance <= threshold) * torch.sum(
         open_joint_pos - robot.data.joint_pos.torch[:, robot_cfg.joint_ids], dim=-1
     )
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return env.scene.entity_rows[robot_cfg.name].scatter(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
 
 
 class CabinetOpenDrawerBonus(ManagerTermBase):
@@ -257,8 +258,8 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
 
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear episode statistics for reset cabinet environments."""
-        cabinet_cfg: SceneEntitySelectionCfg = self.cfg.params["cabinet_cfg"]
-        selected = env_ids[cabinet_cfg.instance_ids[env_ids] >= 0]
+        cabinet_cfg: SceneEntityCfg = self.cfg.params["cabinet_cfg"]
+        _, selected = self._env.scene.entity_rows[cabinet_cfg.name].select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -270,8 +271,8 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
     def __call__(
         self,
         env: ManagerBasedRLEnv,
-        robot_cfg: SceneEntitySelectionCfg,
-        cabinet_cfg: SceneEntitySelectionCfg,
+        robot_cfg: SceneEntityCfg,
+        cabinet_cfg: SceneEntityCfg,
         success_threshold: float,
     ) -> torch.Tensor:
         """Compute drawer displacement with a grasp-alignment multiplier."""
@@ -281,73 +282,75 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
         drawer_pos = torch.nan_to_num(drawer_pos, nan=0.0, posinf=0.0, neginf=0.0)
         drawer_pos = torch.maximum(torch.minimum(drawer_pos, drawer_limits[:, 1]), drawer_limits[:, 0])
         env_ids, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+        rows = env.scene.entity_rows[robot_cfg.name]
+        drawer_pos = drawer_pos[env.scene.entity_rows[cabinet_cfg.name].indices_for(rows)]
         self.succeeded[env_ids] |= drawer_pos > success_threshold
         self.best_drawer_pos[env_ids] = torch.maximum(self.best_drawer_pos[env_ids], drawer_pos)
-        return robot_cfg.scatter_to_envs((graspable.float() + 1.0) * drawer_pos)
+        return rows.scatter((graspable.float() + 1.0) * drawer_pos)
 
 
 def cabinet_multi_stage_open(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
     """Reward easy, medium, and hard drawer-opening milestones."""
     cabinet: Articulation = env.scene[cabinet_cfg.name]
     drawer_pos = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids][:, 0]
     _, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+    rows = env.scene.entity_rows[cabinet_cfg.name]
+    graspable = graspable[env.scene.entity_rows[robot_cfg.name].indices_for(rows)]
     reward = (drawer_pos > 0.01) * 0.5
     reward += (drawer_pos > 0.2) * graspable
     reward += (drawer_pos > 0.3) * graspable
-    return cabinet_cfg.scatter_to_envs(reward)
+    return rows.scatter(reward)
 
 
-def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntitySelectionCfg, command_name: str) -> torch.Tensor:
+def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
     """Return UR10 end-effector position error [m] in reach environments."""
     robot: Articulation = env.scene[robot_cfg.name]
-    command = env.command_manager.get_command(command_name)[robot_cfg.env_ids]
+    command = env.command_manager.get_command(command_name)[env.scene.entity_rows[robot_cfg.name].env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
         robot.data.root_pos_w.torch, robot.data.root_quat_w.torch, command[:, :3]
     )
     error = torch.linalg.norm(robot.data.body_pos_w.torch[:, robot_cfg.body_ids][:, 0] - goal_pos_w, dim=-1)
-    return robot_cfg.scatter_to_envs(error)
+    return env.scene.entity_rows[robot_cfg.name].scatter(error)
 
 
-def reach_orientation_error(
-    env: ManagerBasedRLEnv, robot_cfg: SceneEntitySelectionCfg, command_name: str
-) -> torch.Tensor:
+def reach_orientation_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
     """Return UR10 end-effector orientation error [rad] in reach environments."""
     robot: Articulation = env.scene[robot_cfg.name]
-    command = env.command_manager.get_command(command_name)[robot_cfg.env_ids]
+    command = env.command_manager.get_command(command_name)[env.scene.entity_rows[robot_cfg.name].env_ids]
     goal_quat_w = math_utils.quat_mul(robot.data.root_quat_w.torch, command[:, 3:7])
     error = math_utils.quat_error_magnitude(robot.data.body_quat_w.torch[:, robot_cfg.body_ids][:, 0], goal_quat_w)
-    return robot_cfg.scatter_to_envs(error)
+    return env.scene.entity_rows[robot_cfg.name].scatter(error)
 
 
 def selected_action_l2(
     env: ManagerBasedRLEnv,
-    task_asset_cfg: SceneEntitySelectionCfg,
+    task_asset_cfg: SceneEntityCfg,
     action_term_names: tuple[str, ...],
 ) -> torch.Tensor:
     """Penalize one task action head in environments containing that task asset."""
     selected_slice = _action_slice(env, action_term_names)
     penalty = torch.sum(torch.square(env.action_manager.action[:, selected_slice]), dim=-1)
-    return penalty * (task_asset_cfg.instance_ids >= 0)
+    return penalty * (env.scene.entity_rows[task_asset_cfg.name].instance_ids >= 0)
 
 
 def selected_action_rate_l2(
     env: ManagerBasedRLEnv,
-    task_asset_cfg: SceneEntitySelectionCfg,
+    task_asset_cfg: SceneEntityCfg,
     action_term_names: tuple[str, ...],
 ) -> torch.Tensor:
     """Penalize changes in one task action head where that task asset exists."""
     selected_slice = _action_slice(env, action_term_names)
     delta = env.action_manager.action[:, selected_slice] - env.action_manager.prev_action[:, selected_slice]
-    return torch.sum(torch.square(delta), dim=-1) * (task_asset_cfg.instance_ids >= 0)
+    return torch.sum(torch.square(delta), dim=-1) * (env.scene.entity_rows[task_asset_cfg.name].instance_ids >= 0)
 
 
 def selected_joint_vel_l2(
     env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntitySelectionCfg,
+    asset_cfg: SceneEntityCfg,
     max_velocity: float | None = None,
 ) -> torch.Tensor:
     """Penalize articulation joint velocities in environments containing it.
@@ -362,4 +365,4 @@ def selected_joint_vel_l2(
     if max_velocity is not None:
         joint_vel = joint_vel.clamp(-max_velocity, max_velocity)
     values = torch.sum(torch.square(joint_vel), dim=-1)
-    return asset_cfg.scatter_to_envs(values)
+    return env.scene.entity_rows[asset_cfg.name].scatter(values)

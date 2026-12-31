@@ -82,6 +82,7 @@ import gymnasium as gym
 import numpy as np
 import torch
 
+from isaaclab.utils import instantiate
 from isaaclab.utils.datasets import HDF5DatasetFileHandler
 
 import isaaclab_mimic.envs  # noqa: F401
@@ -117,6 +118,8 @@ def main():
 
     # Launch the runtime the task needs before loading the mimic helpers, which import USD
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=num_envs, overrides=hydra_overrides)
+    if args_cli.use_skillgen and not hasattr(env_cfg, "motion_planner"):
+        raise ValueError(f"SkillGen requires a motion_planner in the configuration for {env_name}.")
     with launch_simulation(env_cfg, args_cli):
         generate(env_name, env_cfg)
 
@@ -171,30 +174,7 @@ def generate(env_name: str, env_cfg):
     motion_planners = None
     try:
         if args_cli.use_skillgen:
-            from isaaclab_mimic.motion_planners.curobo.curobo_planner import CuroboPlanner
-            from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import CuroboPlannerCfg
-
-            # Create one motion planner per environment
-            motion_planners = {}
-            for env_id in range(num_envs):
-                print(f"Initializing motion planner for environment {env_id}")
-                # Create a config instance from the task name
-                planner_config = CuroboPlannerCfg.from_task_name(env_name)
-
-                # Ensure visualization is only enabled for the first environment
-                # If not, sphere and plan visualization will be too slow in isaac lab
-                # It is efficient to visualize the spheres and plan for the first environment in rerun
-                if env_id != 0:
-                    planner_config.visualize_spheres = False
-                    planner_config.visualize_plan = False
-
-                motion_planners[env_id] = CuroboPlanner(
-                    env=env,
-                    robot=env.scene["robot"],
-                    config=planner_config,  # Pass the config object
-                    env_id=env_id,  # Pass environment ID
-                )
-
+            motion_planners = instantiate(env.cfg.motion_planner, env)
             env.cfg.datagen_config.use_skillgen = True
 
         # Setup and run async data generation

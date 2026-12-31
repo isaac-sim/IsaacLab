@@ -26,8 +26,8 @@ class MotionPlannerBase(ABC):
 
     Example:
         >>> from isaaclab_mimic.motion_planners.curobo.curobo_planner import CuroboPlanner
-        >>> from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import CuroboPlannerCfg
-        >>> config = CuroboPlannerCfg.franka_config()
+        >>> from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import FRANKA_PLANNER
+        >>> config = FRANKA_PLANNER
         >>> planner = CuroboPlanner(env, robot, config)
         >>> success = planner.update_world_and_plan_motion(target_pose)
         >>> if success:

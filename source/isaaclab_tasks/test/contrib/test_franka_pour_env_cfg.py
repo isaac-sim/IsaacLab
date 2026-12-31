@@ -27,6 +27,7 @@ from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import (
     _resolve_pour_solver_tree,
     configure_mpm_capacities,
 )
+from isaaclab_tasks.utils import resolve_presets
 
 
 def test_reset_dataset_path_is_repo_relative_and_missing_error_is_actionable(monkeypatch, tmp_path):
@@ -101,7 +102,7 @@ def test_source_fill_level_rejects_empty_or_out_of_range_tasks(fill_level):
 
 def test_nested_overrides_are_authoritative_without_rebuilding_assets():
     """Hydra-style updates mutate the actual scene and solver configuration objects."""
-    cfg = FrankaPourResetDatasetEnvCfg()
+    cfg = resolve_presets(FrankaPourResetDatasetEnvCfg())
     source_cup = cfg.scene.source_cup
     media = cfg.scene.media
     solver = _resolve_pour_solver_tree(cfg)
@@ -141,7 +142,7 @@ def test_reset_dataset_contract_stores_root_relative_robot_asset_path():
 
 def test_capacity_resolution_only_updates_world_dependent_solver_limits():
     """Late world-count resolution does not clone or reconstruct task assets."""
-    cfg = FrankaPourResetDatasetEnvCfg()
+    cfg = resolve_presets(FrankaPourResetDatasetEnvCfg())
     source_cup = cfg.scene.source_cup
     target_cup = cfg.scene.target_cup
     media = cfg.scene.media

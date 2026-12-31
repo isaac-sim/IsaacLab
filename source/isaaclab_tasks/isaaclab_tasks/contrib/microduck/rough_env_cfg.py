@@ -12,7 +12,9 @@ import isaaclab.sim as sim_utils
 import isaaclab.terrains as terrain_gen
 from isaaclab.managers import CurriculumTermCfg
 from isaaclab.sensors import RayCasterCfg, patterns
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
+
+from isaaclab_tasks.utils import preset
 
 from .flat_env_cfg import CurriculumCfg, MicroDuckSceneCfg, MicroDuckVelocityFlatEnvCfg, _schedule
 from .mdp.commands import MicroDuckRoughVelocityCommand, MicroDuckVelocityCommand
@@ -90,7 +92,9 @@ class MicroDuckVelocityRoughEnvCfg(MicroDuckVelocityFlatEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
-        self.commands.base_velocity.class_type = MicroDuckRoughVelocityCommand
+        self.commands.base_velocity.class_type = preset(
+            default=MicroDuckRoughVelocityCommand, play=MicroDuckVelocityCommand
+        )
         self.rewards.track_ang_vel.params["std"] = 0.5
         self.scene.terrain.terrain_type = "generator"
         self.scene.terrain.class_type = MicroDuckTerrainImporter
@@ -126,12 +130,9 @@ class MicroDuckVelocityRoughEnvCfg(MicroDuckVelocityFlatEnvCfg):
         self.scene.right_foot_height.update_period = self.sim.dt * self.decimation
         self.sim.physics.solver_cfg.nconmax = 200
         self.sim.physics.solver_cfg.njmax = 1024
-
-    def play_mode(self):
-        """Use a smaller terrain map with randomly sampled difficulty for playback."""
-        super().play_mode()
-        self.commands.base_velocity.class_type = MicroDuckVelocityCommand
-        self.scene.terrain.terrain_generator.curriculum = False
-        self.scene.terrain.terrain_generator.num_rows = 5
-        self.scene.terrain.terrain_generator.num_cols = 5
-        self.curriculum.terrain_levels = None
+        terrain = self.scene.terrain
+        terrain.terrain_generator = preset(
+            default=terrain.terrain_generator,
+            play=replace(terrain.terrain_generator, curriculum=False, num_rows=5, num_cols=5),
+        )
+        self.curriculum.terrain_levels = preset(default=self.curriculum.terrain_levels, play=None)

@@ -104,13 +104,13 @@ def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     # An inherited configclass hook already finalizes all fields, including subclass fields.
     owner = next((base for base in cls.__mro__ if "__post_init__" in vars(base)), None)
     if owner is None:
-        cls.__post_init__ = _custom_post_init
+        cls.__post_init__ = _copy_fields
     elif owner is cls or "__configclass_own_fields__" not in vars(owner):
         hook = cls.__post_init__
 
         def __post_init__(self):
             hook(self)
-            _custom_post_init(self)
+            _copy_fields(self)
 
         cls.__post_init__ = __post_init__
     # add helper functions for dictionary conversion
@@ -157,7 +157,10 @@ def replace(cfg: _ConfigT, /, **changes: Any) -> _ConfigT:
 
 
 def clone(cfg: _ConfigT) -> _ConfigT:
-    """Copy a configuration using the same field-copying rules as :func:`replace`.
+    """Copy the current configuration without rerunning its construction hooks.
+
+    This preserves resolved presets and explicit overrides. Use :func:`replace` to
+    construct a new instance with its usual initialization logic.
 
     Args:
         cfg: Configuration to copy.
@@ -165,7 +168,9 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     Returns:
         A new configuration of the same type, equivalent to ``cfg.copy()``.
     """
-    return dataclasses.replace(cfg)
+    result = copy(cfg)
+    _copy_fields(result)
+    return result
 
 
 _SCALAR_VALUES = (*PLAIN_VALUES, ResolvableString)
@@ -658,7 +663,11 @@ def _process_mutable_types(cls):
         # ``from __future__ import annotations`` turns annotations into strings, so we
         # also detect the string form (``"ClassVar[...]"``) for files using PEP 563.
         ann_value = ann[key]
-        if isinstance(ann_value, str) and ann_value.startswith(("ClassVar", "typing.ClassVar")):
+        if isinstance(ann_value, str) and ann_value.startswith(("ClassVar[", "typing.ClassVar[")):
+            # A subclass may live in a module without ClassVar in its globals. Preserve the
+            # marker across inheritance without evaluating the (possibly forward) type.
+            if ann_value.partition("[")[0].split(".")[0] not in vars(sys.modules[cls.__module__]):
+                ann[key] = ClassVar[ann_value.partition("[")[2][:-1]]
             continue
         origin = getattr(ann_value, "__origin__", None)
         if origin is ClassVar:
@@ -671,13 +680,9 @@ def _process_mutable_types(cls):
             setattr(cls, key, value)
 
 
-def _custom_post_init(obj):
-    """Deepcopy all elements to avoid shared memory issues for mutable objects in dataclasses initialization.
-
-    This function is called explicitly instead of as a part of :func:`_process_mutable_types()` to prevent mapping
-    proxy type i.e. a read only proxy for mapping objects. The error is thrown when using hierarchical data-classes
-    for configuration.
-    """
+def _copy_fields(obj):
+    """Isolate mutable fields while preserving references shared within one configuration."""
+    memo = {}
     # Instance values include fields added by user hooks. Class variables and descriptors are not configuration.
     for key, value in vars(obj).items():
         field = obj.__dataclass_fields__.get(key)
@@ -685,7 +690,7 @@ def _custom_post_init(obj):
             continue
         if callable(value) or (type(value) in _SCALARS and type(value) is not str):
             continue
-        setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), obj, key))
+        setattr(obj, key, _wrap_resolvable_strings(deepcopy(value, memo), obj, key))
 
 
 """

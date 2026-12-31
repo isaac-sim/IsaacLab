@@ -29,7 +29,7 @@ from isaaclab.visualizers import VisualizerCfg
 import isaaclab_tasks.contrib.velocity.config.spot.mdp as spot_mdp
 import isaaclab_tasks.core.velocity.mdp as mdp
 from isaaclab_tasks.core.velocity.velocity_env_cfg import LocomotionVelocityRoughEnvCfg
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 
 @configclass
@@ -148,14 +148,17 @@ class SpotNewtonEventCfg:
     """Newton event configuration for Spot (reset + interval only)."""
 
     # reset
-    base_external_force_torque = EventTerm(
-        func=mdp.apply_external_force_torque,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("robot", body_names="body"),
-            "force_range": (0.0, 0.0),
-            "torque_range": (-0.0, 0.0),
-        },
+    base_external_force_torque = preset(
+        default=EventTerm(
+            func=mdp.apply_external_force_torque,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="body"),
+                "force_range": (0.0, 0.0),
+                "torque_range": (-0.0, 0.0),
+            },
+        ),
+        play=None,
     )
 
     reset_base = EventTerm(
@@ -186,14 +189,17 @@ class SpotNewtonEventCfg:
     )
 
     # interval
-    push_robot = EventTerm(
-        func=mdp.push_by_setting_velocity,
-        mode="interval",
-        interval_range_s=(10.0, 15.0),
-        params={
-            "asset_cfg": SceneEntityCfg("robot"),
-            "velocity_range": {"x": (-0.5, 0.5), "y": (-0.5, 0.5)},
-        },
+    push_robot = preset(
+        default=EventTerm(
+            func=mdp.push_by_setting_velocity,
+            mode="interval",
+            interval_range_s=(10.0, 15.0),
+            params={
+                "asset_cfg": SceneEntityCfg("robot"),
+                "velocity_range": {"x": (-0.5, 0.5), "y": (-0.5, 0.5)},
+            },
+        ),
+        play=None,
     )
 
 
@@ -393,8 +399,11 @@ class SpotFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.scene.terrain = TerrainImporterCfg(
             prim_path="/World/ground",
             terrain_type="generator",
-            terrain_generator=COBBLESTONE_ROAD_CFG,
-            max_init_terrain_level=COBBLESTONE_ROAD_CFG.num_rows - 1,
+            terrain_generator=preset(
+                default=COBBLESTONE_ROAD_CFG,
+                play=replace(COBBLESTONE_ROAD_CFG, num_rows=5, num_cols=5, curriculum=False),
+            ),
+            max_init_terrain_level=preset(default=COBBLESTONE_ROAD_CFG.num_rows - 1, play=None),
             physics_material=PhysxRigidBodyMaterialCfg(
                 friction_combine_mode="multiply",
                 restitution_combine_mode="multiply",

@@ -32,6 +32,7 @@ from isaaclab_experimental.envs import (
     Step,
     mdp2_env,
 )
+from isaaclab_experimental.envs.mdp2_env_cfg import apply_play_defaults
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -944,7 +945,7 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
     )
     cfg.task.observations["image"] = mdp2.ObservationGroup(terms={"rgb": stacked_rgb}, shape=(6, 64, 96))
     played = cfg.copy()
-    played.play_mode()
+    apply_play_defaults(played)
     assert played.task.observations["image"].shape == (6, 64, 96)
     # Indexing with a 1-dimensional tensor, as a 0-dimensional one would be read on the host in the graph.
     cart_x = mdp2.Term(torch=lambda joint_pos, joint_ids: joint_pos[:, joint_ids][:, 0])
@@ -1088,7 +1089,7 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
 
     cfg.task.observations["declared"] = Declared()
     assert cfg.task.observations["declared"].joint_pos.noise is not None
-    cfg.play_mode()
+    apply_play_defaults(cfg)
     assert isinstance(cfg.task.observations["declared"], Declared)
     observations = cfg.task.to_task_cfg().observations
     for group, concatenate in (("policy", True), ("separate", False), ("declared", True)):

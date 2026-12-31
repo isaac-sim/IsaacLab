@@ -12,7 +12,7 @@ import dataclasses
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -104,18 +104,19 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     images: dict[str, ImageViewCfg] = {}
     image_interval: int = 2000  # Control steps between the images that loggers read
 
-    def play_mode(self) -> None:
-        """Adjust the configuration for playing a trained policy, as MDP1 does: at most 50 worlds, and observations
-        without noise. The play scripts call it; tasks may extend it."""
-        # A split with a number of worlds per subtask needs all of them.
-        if not splits_by_count(self.task):
-            self.scene.num_envs = min(self.scene.num_envs, 50)
-        self.task = _without_observation_noise(self.task)
+    play_num_envs: ClassVar[int | None] = None
 
 
 def splits_by_count(task: TaskCfg) -> bool:
     """Return whether a task or one of its subtasks splits the worlds by counts."""
     return task.worlds is not None or any(splits_by_count(subtask) for subtask in task.subtasks.values())
+
+
+def apply_play_defaults(cfg: MDP2RLEnvCfg) -> None:
+    """Preserve explicit subtask splits and disable noise in the playback task only."""
+    if not splits_by_count(cfg.task):
+        cfg.scene.num_envs = cfg.play_num_envs or min(cfg.scene.num_envs, 50)
+    cfg.task = _without_observation_noise(cfg.task)
 
 
 def _without_observation_noise(task: TaskCfg) -> TaskCfg:

@@ -35,7 +35,7 @@ from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 ISAAC_NUCLEUS_DIR: str = getattr(_al_assets, "ISAAC_NUCLEUS_DIR", "/Isaac")
 
 from isaaclab_mimic.motion_planners.curobo.curobo_planner import CuroboPlanner
-from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import CuroboPlannerCfg
+from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import FRANKA_PLANNER
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import parse_env_cfg
@@ -79,7 +79,7 @@ def curobo_test_env() -> Generator[dict[str, Any], None, None]:
     robot = env.scene["robot"]
     # The planner must import env 1's geometry even though only env 0 is authored in USD.
     assert not env.scene.stage.GetPrimAtPath("/World/batches/batch_1/Robot")
-    planner = CuroboPlanner(env=env, robot=robot, config=CuroboPlannerCfg.franka_config(), env_id=1)
+    planner = CuroboPlanner(env=env, robot=robot, config=FRANKA_PLANNER, env_id=1)
     obstacles = planner.motion_gen.world_coll_checker.world_model.objects
     wall = next(obstacle for obstacle in obstacles if "/batch_1/moving_wall/" in obstacle.name)
     expected_pos, _ = math_utils.subtract_frame_transforms(

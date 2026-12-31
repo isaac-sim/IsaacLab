@@ -5,6 +5,8 @@
 
 """Franka stack: stack three cubes into a tower with a parallel gripper."""
 
+from typing import ClassVar
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
@@ -21,7 +23,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_tasks_experimental.mdp2.lift import mdp as lift
 from isaaclab_tasks_experimental.mdp2.lift import reset as lift_reset
@@ -497,9 +499,12 @@ class TerminationsCfg:
     abnormal_robot = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot})
 
 
+PLAY_RESET = reset_to(mdp.FromTask(GENERATORS["table"], num_states=32, steps=SETTLE_STEPS, max_rolls=20000))
+
+
 @configclass
 class EventsCfg:
-    reset = reset_bank(GENERATORS)
+    reset = preset(default=reset_bank(GENERATORS), play=PLAY_RESET)
 
 
 @configclass
@@ -528,8 +533,4 @@ class FrankaStackEnvCfg(MDP2RLEnvCfg):
     )
     decimation: int = DECIMATION
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
-        table = mdp.FromTask(GENERATORS["table"], num_states=32, steps=SETTLE_STEPS, max_rolls=20000)
-        self.task.events.reset = reset_to(table)
+    play_num_envs: ClassVar[int] = 16

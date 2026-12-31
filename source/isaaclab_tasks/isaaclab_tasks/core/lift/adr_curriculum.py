@@ -8,7 +8,22 @@
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.utils import configclass
 
+from isaaclab_tasks.utils import preset
+
 from . import mdp
+
+
+def _noise_bound(address: str, value: float) -> CurrTerm:
+    """Ramp an observation noise bound from zero during training."""
+    term = CurrTerm(
+        func=mdp.modify_term_cfg,
+        params={
+            "address": f"observations.{address}",
+            "modify_fn": mdp.initial_final_interpolate_fn,
+            "modify_params": {"initial_value": 0.0, "final_value": value, "difficulty_term_str": "adr"},
+        },
+    )
+    return preset(default=term, play=None)
 
 
 @configclass
@@ -21,98 +36,23 @@ class CurriculumCfg:
     """
 
     adr = CurrTerm(
-        func=mdp.DifficultyScheduler, params={"init_difficulty": 0, "min_difficulty": 0, "max_difficulty": 10}
+        func=mdp.DifficultyScheduler,
+        params=preset(
+            default={"init_difficulty": 0, "min_difficulty": 0, "max_difficulty": 10},
+            play={"init_difficulty": 10, "min_difficulty": 0, "max_difficulty": 10, "promotion_only": True},
+        ),
     )
 
-    joint_pos_unoise_min_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.joint_pos.noise.n_min",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": -0.1, "difficulty_term_str": "adr"},
-        },
-    )
-
-    joint_pos_unoise_max_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.joint_pos.noise.n_max",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": 0.1, "difficulty_term_str": "adr"},
-        },
-    )
-
-    joint_vel_unoise_min_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.joint_vel.noise.n_min",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": -0.2, "difficulty_term_str": "adr"},
-        },
-    )
-
-    joint_vel_unoise_max_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.joint_vel.noise.n_max",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": 0.2, "difficulty_term_str": "adr"},
-        },
-    )
-
-    hand_tips_pos_unoise_min_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.hand_tips_state_b.noise.n_min",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": -0.01, "difficulty_term_str": "adr"},
-        },
-    )
-
-    hand_tips_pos_unoise_max_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.proprio.hand_tips_state_b.noise.n_max",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": 0.01, "difficulty_term_str": "adr"},
-        },
-    )
-
-    object_quat_unoise_min_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.policy.object_quat_b.noise.n_min",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": -0.03, "difficulty_term_str": "adr"},
-        },
-    )
-
-    object_quat_unoise_max_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.policy.object_quat_b.noise.n_max",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": 0.03, "difficulty_term_str": "adr"},
-        },
-    )
-
-    object_obs_unoise_min_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.perception.object_point_cloud.noise.n_min",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": -0.01, "difficulty_term_str": "adr"},
-        },
-    )
-
-    object_obs_unoise_max_adr = CurrTerm(
-        func=mdp.modify_term_cfg,
-        params={
-            "address": "observations.perception.object_point_cloud.noise.n_max",
-            "modify_fn": mdp.initial_final_interpolate_fn,
-            "modify_params": {"initial_value": 0.0, "final_value": 0.01, "difficulty_term_str": "adr"},
-        },
-    )
+    joint_pos_unoise_min_adr = _noise_bound("proprio.joint_pos.noise.n_min", -0.1)
+    joint_pos_unoise_max_adr = _noise_bound("proprio.joint_pos.noise.n_max", 0.1)
+    joint_vel_unoise_min_adr = _noise_bound("proprio.joint_vel.noise.n_min", -0.2)
+    joint_vel_unoise_max_adr = _noise_bound("proprio.joint_vel.noise.n_max", 0.2)
+    hand_tips_pos_unoise_min_adr = _noise_bound("proprio.hand_tips_state_b.noise.n_min", -0.01)
+    hand_tips_pos_unoise_max_adr = _noise_bound("proprio.hand_tips_state_b.noise.n_max", 0.01)
+    object_quat_unoise_min_adr = _noise_bound("policy.object_quat_b.noise.n_min", -0.03)
+    object_quat_unoise_max_adr = _noise_bound("policy.object_quat_b.noise.n_max", 0.03)
+    object_obs_unoise_min_adr = _noise_bound("perception.object_point_cloud.noise.n_min", -0.01)
+    object_obs_unoise_max_adr = _noise_bound("perception.object_point_cloud.noise.n_max", 0.01)
 
     oob_adr = CurrTerm(
         func=mdp.modify_term_cfg,
@@ -135,14 +75,3 @@ class CurriculumCfg:
             },
         },
     )
-
-    def disable_observation_noise_terms(self) -> None:
-        """Drop the terms that schedule observation noise.
-
-        Required whenever observation corruption is off: the observation manager clears the ``noise``
-        configuration of every term in an uncorrupted group, so the addresses these terms interpolate
-        no longer resolve and the first curriculum evaluation would raise ``AttributeError``.
-        """
-        for term_name, term in list(self.__dict__.items()):
-            if term is not None and ".noise." in term.params.get("address", ""):
-                setattr(self, term_name, None)

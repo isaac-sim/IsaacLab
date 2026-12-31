@@ -11,9 +11,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import math as math_utils
-
-from ..selection_utils import SceneEntitySelectionCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -22,7 +21,7 @@ if TYPE_CHECKING:
 
 def offset_body_pose(
     env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntitySelectionCfg,
+    asset_cfg: SceneEntityCfg,
     offset_pos: tuple[float, float, float],
     offset_quat: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
     body_index: int = 0,
@@ -44,4 +43,4 @@ def offset_body_pose(
     pos = pose.new_tensor(offset_pos).expand(len(pose), -1)
     quat = pose.new_tensor(offset_quat).expand(len(pose), -1)
     pos_w, quat_w = math_utils.combine_frame_transforms(pose[:, :3], pose[:, 3:7], pos, quat)
-    return asset_cfg.env_ids, pos_w, quat_w
+    return env.scene.entity_rows[asset_cfg.name].env_ids, pos_w, quat_w

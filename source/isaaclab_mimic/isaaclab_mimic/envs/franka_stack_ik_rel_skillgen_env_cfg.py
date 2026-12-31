@@ -10,6 +10,8 @@ from isaaclab_tasks.contrib.stack.config.franka.stack_ik_rel_env_cfg_skillgen im
     FrankaCubeStackSkillgenEnvCfg,
 )
 
+from ..motion_planners.curobo.curobo_planner_cfg import FRANKA_STACK_PLANNER, CuroboPlannerCfg
+
 
 @configclass
 class FrankaCubeStackIKRelSkillgenEnvCfg(FrankaCubeStackSkillgenEnvCfg, MimicEnvCfg):
@@ -18,6 +20,8 @@ class FrankaCubeStackIKRelSkillgenEnvCfg(FrankaCubeStackSkillgenEnvCfg, MimicEnv
     """
 
     class_type: type | str = "{DIR}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv"
+
+    motion_planner: CuroboPlannerCfg = FRANKA_STACK_PLANNER
 
     def __post_init__(self):
         # post init of parents

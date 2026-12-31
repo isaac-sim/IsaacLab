@@ -915,8 +915,8 @@ Deterministic Debugging (Play Environment)
 
 Playing the ``IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav-ROS-Inference`` environment
 provides a fully deterministic setup for debugging policy behavior against a specific
-real-world scenario. The ``play_mode`` method of
-``Rizon4sGearAssemblyROSInferenceEnvCfg`` is applied automatically by the play command:
+real-world scenario. The play command selects these defaults from
+``Rizon4sGearAssemblyROSInferenceEnvCfg`` automatically.
 all randomization is disabled and observation noise is turned off, so the simulation is
 identical on every reset.
 

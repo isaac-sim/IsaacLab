@@ -30,10 +30,3 @@ class FrankaCabinetEnvCfg(joint_pos_env_cfg.FrankaCabinetEnvCfg):
             scale=0.5,
             body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(pos=[0.0, 0.0, 0.107]),
         )
-
-    def play_mode(self):
-        # play-mode overrides of parent
-        super().play_mode()
-
-        # make a smaller scene for play
-        self.scene.env_spacing = 2.5

@@ -13,7 +13,7 @@ import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
@@ -40,6 +40,7 @@ from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
+from isaaclab_tasks.utils import preset
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
@@ -415,6 +416,34 @@ class ActionsCfg:
     )
 
 
+def _params(term: Any, name: str) -> Mapping[str, Any]:
+    value = term.params
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{name}.params must be a mapping.")
+    return value
+
+
+def _numbers(
+    values: Mapping[str, Any],
+    names: tuple[str, ...],
+    lower: float = -math.inf,
+    upper: float = math.inf,
+    *,
+    lower_open: bool = False,
+    upper_open: bool = False,
+) -> None:
+    for name in names:
+        value = values.get(name)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
+            raise ValueError(f"{name} must be finite.")
+        value = float(value)
+        lower_valid = value > lower if lower_open else value >= lower
+        upper_valid = value < upper if upper_open else value <= upper
+        if not lower_valid or not upper_valid:
+            left, right = ("(" if lower_open else "["), (")" if upper_open else "]")
+            raise ValueError(f"{name} must lie in {left}{lower}, {upper}{right}.")
+
+
 @configclass
 class ResetDatasetObservationsCfg:
     """Current robot and task state with compact MPM summaries."""
@@ -470,6 +499,10 @@ class ResetDatasetObservationsCfg:
             self.concatenate_terms = True
             self.history_length = 0
 
+        def validate_config(self) -> None:
+            velocity = _params(self.cup_velocity, "cup_velocity")
+            _numbers(velocity, ("max_surface_speed", "surface_radius"), 0.0, lower_open=True)
+
     @configclass
     class PrivilegedCfg(ObsGroup):
         """Exact simulation state available only to the asymmetric critic."""
@@ -494,6 +527,10 @@ class ResetDatasetRewardsCfg:
     action_magnitude = RewTerm(func=mdp.action_l2, weight=-1.0e-4)
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-1.0e-4)
     failure = RewTerm(func=mdp.terminal_failure, weight=-1.0, params={"include_time_out": False})
+
+    def validate_config(self) -> None:
+        if not isinstance(_params(self.failure, "failure").get("include_time_out"), bool):
+            raise TypeError("include_time_out must be a bool.")
 
 
 @configclass
@@ -540,6 +577,53 @@ class TerminationsCfg:
     )
     time_out = DoneTerm(func=mdp.unsuccessful_time_out, time_out=True)
 
+    def validate_config(self) -> None:
+        overlap = _params(self.source_receiver_overlap, "terminations.source_receiver_overlap")
+        lost_grasp = _params(self.lost_grasp, "terminations.lost_grasp")
+        spill = _params(self.spill, "terminations.spill")
+        for values, name, label in (
+            (lost_grasp, "terminate", "lost_grasp.terminate"),
+            (spill, "terminate", "spill.terminate"),
+        ):
+            if not isinstance(values.get(name), bool):
+                raise TypeError(f"{label} must be a bool.")
+        _numbers(overlap, ("clearance",), 0.0)
+        _numbers(lost_grasp, ("dwell_time_s",), 0.0, lower_open=True)
+        _numbers(
+            lost_grasp,
+            ("max_tcp_distance", "max_gripper_width_error", "max_gripper_command"),
+            0.0,
+        )
+
+        progress = _params(self.learning_progress_context, "terminations.learning_progress_context")
+        _numbers(progress, ("minimum_progress",), 0.0, 1.0, lower_open=True, upper_open=True)
+        minimum_steps = progress.get("minimum_episode_steps")
+        if not isinstance(minimum_steps, int) or isinstance(minimum_steps, bool):
+            raise TypeError("minimum_episode_steps must be an integer.")
+        if minimum_steps < 0:
+            raise ValueError("minimum_episode_steps must be nonnegative.")
+        potential = progress.get("potential_params")
+        if not isinstance(potential, Mapping):
+            raise TypeError("potential_params must be a mapping.")
+        _numbers(
+            potential,
+            (
+                "approach_position_std",
+                "approach_orientation_std",
+                "grasp_target_height",
+                "grasp_reach_std",
+                "target_clearance_height",
+                "alignment_std",
+                "tilt_alignment_radius",
+            ),
+            0.0,
+            lower_open=True,
+        )
+        _numbers(potential, ("source_mouth_height", "target_rim_height"), 0.0)
+        _numbers(potential, ("grasp_preload_position",))
+        _numbers(potential, ("approach_open_hand_fraction", "grasp_fraction"), 0.0, 1.0)
+        _numbers(potential, ("target_tilt",), 0.0, math.pi, lower_open=True, upper_open=True)
+
 
 @configclass
 class EventsCfg:
@@ -564,10 +648,12 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
     scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         visualizer_cfgs=VisualizerCfg(
-            eye=(1.4, 1.4, 0.9),
+            eye=preset(default=(1.4, 1.4, 0.9), play=(0.9, 0.65, 0.5)),
             lookat=(0.5, 0.0, 0.1),
             backend=MultiBackendVisualizerCfg(),
-            cameras=[TrackingCameraCfg(eye=(1.4, 1.4, 0.9), lookat=(0.5, 0.0, 0.1))],
+            cameras=[
+                TrackingCameraCfg(eye=preset(default=(1.4, 1.4, 0.9), play=(0.9, 0.65, 0.5)), lookat=(0.5, 0.0, 0.1))
+            ],
         )
     )
     observations: ResetDatasetObservationsCfg = ResetDatasetObservationsCfg()
@@ -620,7 +706,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
         # Reserve 50% of assignments for cyclic replay.
         uniform_fraction=0.50,
     )
-    curriculum_freeze: bool = False
+    curriculum_freeze: bool = preset(default=False, play=True)
 
     def __post_init__(self):
         """Set the canonical control rate, horizon, and coupled Newton solver."""
@@ -700,13 +786,6 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
 
     def validate_config(self) -> None:
         """Validate runtime values that otherwise fail with opaque errors."""
-        self._validate_runtime_values()
-        _configure_media_fill(self)
-        self._validate_mdp_term_values()
-        self._validate_reset_dataset_values()
-
-    def _validate_runtime_values(self) -> None:
-        """Validate allocation and observation bounds consumed directly at runtime."""
         for name, value in (
             ("source_fill_level", self.source_fill_level),
             ("pour_target_frac", self.pour_target_frac),
@@ -739,88 +818,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
         if any(low >= high for low, high in zip(lower, upper, strict=True)):
             raise ValueError("particle workspace lower bounds must be smaller than upper bounds.")
 
-    def _validate_mdp_term_values(self) -> None:
-        """Validate constant manager-term parameters once instead of on every policy step."""
-
-        def params(term: Any, name: str) -> Mapping[str, Any]:
-            value = term.params
-            if not isinstance(value, Mapping):
-                raise TypeError(f"{name}.params must be a mapping.")
-            return value
-
-        def numbers(
-            values: Mapping[str, Any],
-            names: tuple[str, ...],
-            lower: float = -math.inf,
-            upper: float = math.inf,
-            *,
-            lower_open: bool = False,
-            upper_open: bool = False,
-        ) -> None:
-            for name in names:
-                value = values.get(name)
-                if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
-                    raise ValueError(f"{name} must be finite.")
-                value = float(value)
-                lower_valid = value > lower if lower_open else value >= lower
-                upper_valid = value < upper if upper_open else value <= upper
-                if not lower_valid or not upper_valid:
-                    left, right = ("(" if lower_open else "["), (")" if upper_open else "]")
-                    raise ValueError(f"{name} must lie in {left}{lower}, {upper}{right}.")
-
-        velocity = params(self.observations.media.cup_velocity, "observations.media.cup_velocity")
-        numbers(velocity, ("max_surface_speed", "surface_radius"), 0.0, lower_open=True)
-
-        failure = params(self.rewards.failure, "rewards.failure")
-        overlap = params(self.terminations.source_receiver_overlap, "terminations.source_receiver_overlap")
-        lost_grasp = params(self.terminations.lost_grasp, "terminations.lost_grasp")
-        spill = params(self.terminations.spill, "terminations.spill")
-        for values, name, label in (
-            (failure, "include_time_out", "include_time_out"),
-            (lost_grasp, "terminate", "lost_grasp.terminate"),
-            (spill, "terminate", "spill.terminate"),
-        ):
-            if not isinstance(values.get(name), bool):
-                raise TypeError(f"{label} must be a bool.")
-        numbers(overlap, ("clearance",), 0.0)
-        numbers(lost_grasp, ("dwell_time_s",), 0.0, lower_open=True)
-        numbers(
-            lost_grasp,
-            ("max_tcp_distance", "max_gripper_width_error", "max_gripper_command"),
-            0.0,
-        )
-
-        progress = params(self.terminations.learning_progress_context, "terminations.learning_progress_context")
-        numbers(progress, ("minimum_progress",), 0.0, 1.0, lower_open=True, upper_open=True)
-        minimum_steps = progress.get("minimum_episode_steps")
-        if not isinstance(minimum_steps, int) or isinstance(minimum_steps, bool):
-            raise TypeError("minimum_episode_steps must be an integer.")
-        if minimum_steps < 0:
-            raise ValueError("minimum_episode_steps must be nonnegative.")
-        potential = progress.get("potential_params")
-        if not isinstance(potential, Mapping):
-            raise TypeError("potential_params must be a mapping.")
-        numbers(
-            potential,
-            (
-                "approach_position_std",
-                "approach_orientation_std",
-                "grasp_target_height",
-                "grasp_reach_std",
-                "target_clearance_height",
-                "alignment_std",
-                "tilt_alignment_radius",
-            ),
-            0.0,
-            lower_open=True,
-        )
-        numbers(potential, ("source_mouth_height", "target_rim_height"), 0.0)
-        numbers(potential, ("grasp_preload_position",))
-        numbers(potential, ("approach_open_hand_fraction", "grasp_fraction"), 0.0, 1.0)
-        numbers(potential, ("target_tilt",), 0.0, math.pi, lower_open=True, upper_open=True)
-
-    def _validate_reset_dataset_values(self) -> None:
-        """Validate the external reset-dataset and sampler contract."""
+        _configure_media_fill(self)
         if not isinstance(self.reset_dataset_path, str) or not self.reset_dataset_path:
             raise ValueError("reset_dataset_path must be a non-empty string.")
         if self.reset_dataset_sampling_mode not in ("adaptive", "uniform"):
@@ -838,16 +836,8 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
                 raise ValueError("reset_dataset_top_grasp_count must be a positive integer or None.")
             if not self.curriculum_freeze:
                 raise ValueError("reset_dataset_top_grasp_count requires curriculum_freeze=True.")
-        self.reset_dataset_sampler.validate_values()
 
-    def play_mode(self) -> None:
-        """Configure frozen single-world dataset playback."""
-        super().play_mode()
-        self.scene.num_envs = 1
-        self.sim.visualizer_cfgs.eye = (0.9, 0.65, 0.5)
-        if self.sim.visualizer_cfgs.cameras:
-            self.sim.visualizer_cfgs.cameras[0].eye = (0.9, 0.65, 0.5)
-        self.curriculum_freeze = True
+    play_num_envs: ClassVar[int] = 1
 
 
 def _float32(value: float) -> float:

@@ -16,7 +16,11 @@ except importlib.metadata.PackageNotFoundError:
 # Register Gym environments.
 ##
 
-from isaaclab_tasks.utils import import_packages
+from isaaclab_experimental.envs.mdp2_env_cfg import MDP2RLEnvCfg, apply_play_defaults
+
+from isaaclab_tasks.utils import hydra, import_packages
+
+hydra.apply_play_defaults.register(MDP2RLEnvCfg, apply_play_defaults)
 
 # The blacklist is used to prevent importing configs from sub-packages
 _BLACKLIST_PKGS = ["utils", ".mdp"]
