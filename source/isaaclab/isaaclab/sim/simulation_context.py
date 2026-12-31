@@ -8,10 +8,10 @@ from __future__ import annotations
 import gc
 import logging
 import re
-import traceback
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any, ClassVar, overload
 
@@ -51,6 +51,9 @@ from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
 
+# The innermost launch owns simulations created in its execution context.
+launched_simulations: ContextVar[list[SimulationContext] | None] = ContextVar("launched_simulations", default=None)
+
 
 def _with_free_view(
     cameras: list[PerspectiveCameraCfg | SceneCameraCfg],
@@ -84,7 +87,8 @@ class SimulationContext:
 
     A process can hold several simulations, and none of them is global: scenes, assets and sensors are given theirs at
     construction. Each simulation owns one USD stage, so functions that work on a stage, such as spawners, find its
-    simulation with :meth:`from_stage`. A simulation stays open until :meth:`close`.
+    simulation with :meth:`from_stage`. Call :meth:`close` or use ``with SimulationContext(cfg) as sim:`` to release
+    the simulation on exit. A surrounding ``launch_simulation`` closes its remaining simulations automatically.
 
     Newton simulations can step side by side. OvPhysX runs one at a time: its library refuses to start another while a
     stage is attached.
@@ -235,10 +239,13 @@ class SimulationContext:
 
         # Configured consumers look up the simulation of their stage when they register their clone requirements.
         self._open.append(self)
+        self._launch = launched_simulations.get()
+        if self._launch is not None:
+            self._launch.append(self)
         try:
             self._create_visualizers()
-        except Exception:
-            self.close()
+        except BaseException as error:
+            self.__exit__(type(error), error, error.__traceback__)
             raise
 
     def _init_usd_physics_scene(self) -> None:
@@ -786,6 +793,19 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
+    def __enter__(self) -> SimulationContext:
+        """Return this simulation and close it when the block exits."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Close the simulation without masking a failure in the body."""
+        try:
+            self.close()
+        except BaseException as error:
+            if exc_val is None:
+                raise
+            exc_val.add_note(f"Simulation cleanup also failed: {error!r}")
+
     def close(self) -> None:
         """Stop this simulation and clean up its resources, including its stage; safe to call twice."""
         if self in self._open:
@@ -835,6 +855,9 @@ class SimulationContext:
             run_cleanup(clear_resolve_matching_names_cache)
         finally:
             self._open.remove(self)
+            if self._launch is not None:
+                self._launch.remove(self)
+                self._launch = None
         return teardown_errors
 
     def clear_stage(self) -> None:
@@ -932,28 +955,15 @@ def build_simulation_context(
     Yields:
         The simulation context to use for the simulation.
     """
-    sim: SimulationContext | None = None
-    try:
-        if create_new_stage:
-            # ``create_new_stage`` is shadowed here by the bool parameter, so call via the namespace.
-            sim_utils.create_new_stage()
+    if create_new_stage:
+        sim_utils.create_new_stage()
+    if sim_cfg is None:
+        gravity = (0.0, 0.0, -9.81) if gravity_enabled else (0.0, 0.0, 0.0)
+        sim_cfg = SimulationCfg(dt=dt, gravity=gravity)
+    if device is not None:
+        sim_cfg.device = device
 
-        if sim_cfg is None:
-            gravity = (0.0, 0.0, -9.81) if gravity_enabled else (0.0, 0.0, 0.0)
-            sim_cfg = SimulationCfg(dt=dt, gravity=gravity)
-        if device is not None:
-            # Honor the explicit device kwarg in both branches: when sim_cfg is
-            # freshly built, this picks the device; when sim_cfg is passed in,
-            # this overrides its (possibly default) device. Without the override,
-            # callers passing both ``sim_cfg=<built-with-default-device>`` and
-            # ``device=cuda:N`` silently got sim_cfg's device, causing warp
-            # kernel-launch mismatches when test fixtures allocated tensors on
-            # the requested device while assets resolved their device from the
-            # untouched sim_cfg.
-            sim_cfg.device = device
-
-        sim = SimulationContext(sim_cfg)
-
+    with SimulationContext(sim_cfg) as sim:
         if add_ground_plane:
             cfg = GroundPlaneCfg()
             cfg.func("/World/defaultGroundPlane", cfg)
@@ -965,10 +975,3 @@ def build_simulation_context(
             cfg.func(prim_path="/World/defaultDomeLight", cfg=cfg, translation=(0.0, 0.0, 10.0))
 
         yield sim
-
-    except Exception:
-        logger.error(traceback.format_exc())
-        raise
-    finally:
-        if sim is not None:
-            sim.close()

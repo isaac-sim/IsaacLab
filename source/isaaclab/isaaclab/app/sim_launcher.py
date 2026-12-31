@@ -290,6 +290,8 @@ def launch_simulation(
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
     Resolves configured consumers and registers required schemas before stage creation.
+    On exit, closes simulations created in this launch in reverse order. Other launches and
+    worker threads manage their own simulations.
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 
@@ -318,15 +320,15 @@ def launch_simulation(
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
-    from ..sim.simulation_context import SimulationContext
+    from ..sim.simulation_context import launched_simulations
 
     with ExitStack() as scope:
         resolved, _ = _resolve_launch(cfg, launcher_args, scope=scope)
-        previous = SimulationContext.open_simulations()
+        owned = []
+        token = launched_simulations.set(owned)
         try:
             yield resolved
         finally:
-            # Close what the body left open, newest first, also when closing one of them fails.
-            for sim in SimulationContext.open_simulations():
-                if sim not in previous:
-                    scope.callback(sim.close)
+            launched_simulations.reset(token)
+            for sim in owned:
+                scope.push(sim)

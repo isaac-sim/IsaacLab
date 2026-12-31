@@ -290,6 +290,7 @@ def test_close_releases_renderers_before_native_backends(monkeypatch, renderer_f
     context = object.__new__(SimulationContext)
     context.backend_manager = Manager()
     context.stage = None
+    context._launch = None
     context._backend_registry = []
     context._render_context = RenderContext(context._backend_registry)
     context._render_context._visual_material_writers = (Resource("writers"),)
@@ -397,6 +398,28 @@ def test_deprecated_active_resolves_omitted_manager(monkeypatch):
     monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     with pytest.raises(RuntimeError, match="requires backend_manager"):
         _TestManager._deprecated_active("Data()")
+
+
+def test_launch_leaves_simulations_created_by_other_workers_open(monkeypatch):
+    """An interrupted launch releases its own simulation and leaves the worker running."""
+    from isaaclab.app import launch_simulation
+    from isaaclab.sim import SimulationCfg, SimulationContext
+
+    with (
+        ThreadPoolExecutor(1) as worker,
+        pytest.raises(KeyboardInterrupt) as interrupted,
+        launch_simulation(SimulationCfg(device="cpu")) as cfg,
+    ):
+        local = SimulationContext(cfg)
+        monkeypatch.setattr(local, "stop", Mock(side_effect=RuntimeError("stop failed")))
+        other = worker.submit(SimulationContext, SimulationCfg(device="cpu")).result()
+        raise KeyboardInterrupt
+    try:
+        assert not local.stage
+        assert any("stop failed" in note for note in interrupted.value.__notes__)
+        assert SimulationContext.from_stage(other.stage) is other
+    finally:
+        other.close()
 
 
 def test_simulations_coexist_and_close_on_their_own():
