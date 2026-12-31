@@ -1,6 +1,5 @@
 {
     "files.associations": {
-        "*.kit": "toml",
         "*.rst": "restructuredtext"
     },
     "editor.rulers": [120],

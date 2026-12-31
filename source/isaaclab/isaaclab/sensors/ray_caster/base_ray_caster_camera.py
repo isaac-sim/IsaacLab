@@ -93,7 +93,7 @@ class BaseRayCasterCamera(BaseRayCaster):
             f"Ray-Caster-Camera @ '{self.cfg.prim_path}': \n"
             f"\tview type            : {self._view.__class__}\n"
             f"\tupdate period (s)    : {self.cfg.update_period}\n"
-            f"\tnumber of meshes     : {len(BaseRayCaster.meshes)}\n"
+            f"\tnumber of meshes     : {len(self.meshes)}\n"
             f"\tnumber of sensors    : {self._view.count}\n"
             f"\tnumber of rays/sensor: {self.num_rays}\n"
             f"\ttotal number of rays : {self.num_rays * self._view.count}\n"
@@ -385,7 +385,7 @@ class BaseRayCasterCamera(BaseRayCaster):
             raycast_mesh_masked_kernel,
             dim=(self._num_envs, self.num_rays),
             inputs=[
-                BaseRayCaster.meshes[(self.cfg.mesh_prim_paths[0], self._device)].id,
+                self.meshes[(self.cfg.mesh_prim_paths[0], self._device)].id,
                 env_mask,
                 self._ray_starts_w,
                 self._ray_directions_w,

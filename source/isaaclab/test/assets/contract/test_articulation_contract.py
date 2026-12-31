@@ -883,7 +883,7 @@ def _set_body_state(backend: str, art, raw_backend, state: tuple[np.ndarray, ...
         art.data._sim_bind_body_link_pose_w.assign(link_pose_wp[:, 0])
         art.data._sim_bind_body_com_vel_w.assign(body_com_vel_wp[:, 0])
         art.data._sim_bind_body_com_pos_b.assign(body_com_pos_wp[:, 0])
-        art.data._previous_body_com_vel.zero_()
+        art.data._sim_bind_body_com_acc_w.assign(wp.array(body_acc, dtype=wp.spatial_vectorf, device=device))
 
 
 def _invalidate_com_caches(art) -> None:
@@ -1542,7 +1542,7 @@ def test_external_wrenches_are_written_in_backend_body_order(monkeypatch, backen
         )
         with patch.object(composer, "compose_to_body_frame", wraps=composer.compose_to_body_frame) as compose:
             art.write_data_to_sim()
-        assert compose.call_count == int(is_global and backend == "newton")
+        compose.assert_not_called()
 
         expected_force, expected_torque = forces[:, backend_to_user], torques[:, backend_to_user]
         if not is_global:

@@ -39,12 +39,14 @@ if not _MISSING_MODULES:
 @pytest.fixture(autouse=True)
 def _simulation(monkeypatch):
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None)
+        SimulationContext,
+        "from_stage",
+        lambda stage=None: SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None),
     )
 
 
 def _make_renderer_without_backend() -> tuple[OVRTXRenderer, MagicMock]:
-    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
+    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.from_stage())
     renderer.backend = SimpleNamespace(renderer=MagicMock(), cfg=SimpleNamespace(use_ovstage=False))
     renderer.scene = renderer.backend
     renderer.scene.query = OvstageBackend.query.__get__(renderer.scene)

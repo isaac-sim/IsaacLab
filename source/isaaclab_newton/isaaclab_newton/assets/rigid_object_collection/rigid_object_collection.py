@@ -247,29 +247,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             This ensures that the external wrench is applied at every simulation step.
         """
         # write external wrench
-        if self._instantaneous_wrench_composer.pending or self._permanent_wrench_composer.pending:
-            if self._instantaneous_wrench_composer.pending:
-                composer = self._instantaneous_wrench_composer
-                composer.add_raw_buffers_from(self._permanent_wrench_composer)
-            else:
-                composer = self._permanent_wrench_composer
-            force_b, torque_b, _ = composer.get_forces_and_torques()
-            wp.launch(
-                shared_kernels.update_wrench_array_with_force_and_torque,
-                dim=(self.num_instances, self.num_bodies),
-                device=self.device,
-                inputs=[
-                    force_b,
-                    torque_b,
-                    self._data.body_link_pose_w.warp,
-                    self._wrench_buffer,
-                    self._ALL_ENV_MASK,
-                    self._ALL_BODY_MASK,
-                ],
-            )
-            # Write the wrench buffer directly to the Newton binding (already 2D)
-            wp.copy(self._data._sim_bind_body_external_wrench, self._wrench_buffer)
-        self._instantaneous_wrench_composer.reset()
+        shared_kernels.write_body_wrenches(self, self._ALL_BODY_INDICES)
 
     def update(self, dt: float) -> None:
         """Updates the simulation data.
@@ -693,7 +671,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             shared_kernels.set_body_com_velocity_to_sim_kernel(env_ids, body_ids),
             dim=(env_ids.shape[0], body_ids.shape[0]),
             inputs=[body_velocities, env_ids, body_ids, full_data],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         # Invalidate dependent timestamps
@@ -744,7 +722,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             shared_kernels.set_body_com_velocity_to_sim_mask,
             dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_velocities, env_mask, body_mask],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         if not skip_forward:
@@ -808,7 +786,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 body_ids,
                 full_data,
             ],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         # Invalidate dependent timestamps.
@@ -864,7 +842,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 env_mask,
                 body_mask,
             ],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         if not skip_forward:
@@ -1272,14 +1250,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
-        invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-
-        # Temporary 2D wrench buffer for write_data_to_sim
-        self._wrench_buffer = wp.zeros(
-            (self.num_instances, self.num_bodies), dtype=wp.spatial_vectorf, device=self.device
-        )
+        self._instantaneous_wrench_composer, self._permanent_wrench_composer = shared_kernels.wrench_composers(self)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

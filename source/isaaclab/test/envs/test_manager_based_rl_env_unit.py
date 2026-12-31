@@ -282,3 +282,28 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
+
+
+@pytest.mark.parametrize(
+    ("env_class", "episode_length_s", "dt", "decimation", "expected_steps"),
+    [
+        # multiples of the step time whose floating-point quotient lands just above the integer
+        (ManagerBasedRLEnv, 3.6, 0.005, 6, 120),
+        (DirectRLEnv, 7.2, 0.01, 3, 240),
+        (DirectMARLEnv, 8.3, 1 / 120, 2, 498),
+        # a multiple of the step time that already divides to the integer
+        (ManagerBasedRLEnv, 20.0, 0.005, 4, 1000),
+        # a partial step still rounds up, also when it is ten nanoseconds long
+        (DirectRLEnv, 1.0, 0.03, 1, 34),
+        (DirectMARLEnv, 20.0 + 1e-8, 0.005, 4, 1001),
+    ],
+)
+def test_max_episode_length_counts_whole_steps(
+    env_class: type, episode_length_s: float, dt: float, decimation: int, expected_steps: int
+) -> None:
+    """An episode length that is a multiple of the step time does not gain a step from floating-point division."""
+    env = object.__new__(env_class)
+    env._is_closed = True
+    env.cfg = SimpleNamespace(episode_length_s=episode_length_s, decimation=decimation, sim=SimpleNamespace(dt=dt))
+
+    assert env.max_episode_length == expected_steps

@@ -69,7 +69,7 @@ class RigidObjectHasher:
             source_rows = [(path, ()) for path in sources]
         else:
             # Resolve authored sources through native world-prototype membership.
-            plan = SimulationContext.instance().get_clone_plan()
+            plan = SimulationContext.from_stage(stage).get_clone_plan()
             matches = []
             if plan is not None:
                 prototype_paths = cloner.path.get_asset_prototype_paths(plan)

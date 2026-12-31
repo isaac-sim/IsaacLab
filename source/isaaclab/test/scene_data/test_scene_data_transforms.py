@@ -28,12 +28,11 @@ class _Backend(SimpleNamespace, SceneDataBackend):
     transform_paths = ()
 
 
-def test_camera_discovery_uses_clone_template_and_preserves_missing_rows(monkeypatch):
+def test_camera_discovery_uses_clone_template_and_preserves_missing_rows():
     """USD camera discovery groups custom-root copies without losing world poses or missing rows."""
     from pxr import Gf, Usd, UsdGeom
 
     from isaaclab.cloner import make_clone_plan
-    from isaaclab.sim import SimulationContext
 
     stage = Usd.Stage.CreateInMemory()
     plan = make_clone_plan((), ((),), 3, env_template="/Lab/Cells/Cell{}")
@@ -45,9 +44,8 @@ def test_camera_discovery_uses_clone_template_and_preserves_missing_rows(monkeyp
             camera.AddTranslateOp().Set(Gf.Vec3d(1, 2, 3))
         hidden = UsdGeom.Camera.Define(stage, f"{root.GetPath()}/Hidden")
         hidden.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
-    sim = SimpleNamespace(stage=stage, get_clone_plan=lambda: plan)
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
-    provider = SceneDataProvider(_Backend())
+    sim = Mock(stage=stage, get_clone_plan=lambda: plan)
+    provider = SceneDataProvider(_Backend(), sim)
     cameras = provider.get_camera_transforms()
     assert cameras["num_envs"] == 3
     assert cameras["order"] == ["/Lab/Cells/Cell%d/Camera"]

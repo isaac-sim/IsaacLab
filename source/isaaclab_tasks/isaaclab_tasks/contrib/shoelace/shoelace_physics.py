@@ -19,7 +19,7 @@ from newton.geometry import compute_inertia_shape
 from pxr import Usd, UsdPhysics, UsdShade
 
 from isaaclab.envs import ManagerBasedRLEnv
-from isaaclab.sim import SimulationContext
+from isaaclab.sim import get_current_stage
 
 from . import shoelace_constants as physics
 from .shoelace_assets import read_shoelace_attribute
@@ -45,7 +45,7 @@ def create_shoelace_env(cfg: ShoelaceEnvCfg, **kwargs: object) -> ManagerBasedRL
         raise ValueError("Cable inertia regularization must be finite and nonnegative")
 
     def configure_world(builder: ModelBuilder, world: int, position: np.ndarray, rotation: np.ndarray) -> None:
-        stage = SimulationContext.instance().stage
+        stage = get_current_stage()
         configure_shoelace_builder(builder, stage, world, rotation, cfg)
 
     with newton_builder_world_hook(configure_world):

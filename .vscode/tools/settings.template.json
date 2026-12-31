@@ -5,7 +5,6 @@
         "**/*.egg-info": true
     },
     "files.associations": {
-        "*.kit": "toml",
         "*.rst": "restructuredtext"
     },
     "editor.rulers": [120],
@@ -25,7 +24,7 @@
     // Python environment path
     // note: the default interpreter is overridden when user selects a workspace interpreter
     //     in the status bar. For example, the virtual environment python interpreter
-    "python.defaultInterpreterPath": "${workspaceFolder}/_isaac_sim/python.sh",
+    "python.defaultInterpreterPath": "",
     // Language specific settings
     "[python]": {
         "editor.tabSize": 4

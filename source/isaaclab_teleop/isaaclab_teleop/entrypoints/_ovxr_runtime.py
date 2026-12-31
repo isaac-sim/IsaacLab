@@ -119,7 +119,7 @@ def close_teleop_resources(
     previous_shutdown_handlers,
     teleop_interface=None,
     *,
-    previous_context=None,
+    previous_simulations=(),
 ) -> None:
     """Preserve the first failure, drain XR, then close the environment on this thread.
 
@@ -161,11 +161,12 @@ def close_teleop_resources(
         else:
             from isaaclab.sim import SimulationContext
 
-            # Construction may have created a context before returning env; preserve older contexts.
-            context = SimulationContext.instance()
-            if context is not None and context is not previous_context:
+            # Construction may have created a simulation before returning env; preserve older ones.
+            for sim in SimulationContext.open_simulations():
+                if sim in previous_simulations:
+                    continue
                 try:
-                    SimulationContext.clear_instance()
+                    sim.close()
                 except Exception as error:
                     report_cleanup_error(error)
     finally:

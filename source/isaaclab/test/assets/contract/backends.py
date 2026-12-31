@@ -84,11 +84,11 @@ def read_backend_joint_state(backend: str, art, raw_backend) -> tuple[np.ndarray
     return art.data._sim_bind_joint_pos.numpy().copy(), art.data._sim_bind_joint_vel.numpy().copy()
 
 
-def finish_shell(asset, *, supports_world_at_com: bool = True) -> None:
+def finish_shell(asset) -> None:
     """Attach wrench composers and the simulation double that construction would store."""
     asset._sim = MagicMock()
-    asset._instantaneous_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
-    asset._permanent_wrench_composer = WrenchComposer(asset, supports_world_at_com=supports_world_at_com)
+    asset._instantaneous_wrench_composer = WrenchComposer(asset, supports_world_at_com=True)
+    asset._permanent_wrench_composer = WrenchComposer(asset, supports_world_at_com=True)
 
 
 def indices(count: int, device: str) -> wp.array:
@@ -101,6 +101,7 @@ def newton_manager(num_instances: int, device: str) -> MagicMock:
     model = MagicMock(world_count=num_instances)
     model.gravity = wp.array(np.tile([[0.0, 0.0, -9.81]], (num_instances + 1, 1)), dtype=wp.vec3f, device=device)
     manager = MagicMock()
+    manager.backend.local_wrenches = None
     manager.backend.solver = None
     manager.backend.timestamp = 0
     manager.backend.device = wp.get_device(device)

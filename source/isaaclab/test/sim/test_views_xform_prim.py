@@ -35,7 +35,8 @@ def test_setup_teardown():
     sim_utils.create_new_stage()
     yield
     sim_utils.clear_stage()
-    sim_utils.SimulationContext.clear_instance()
+    for sim in sim_utils.SimulationContext.open_simulations():
+        sim.close()
 
 
 # ------------------------------------------------------------------

@@ -14,6 +14,7 @@ import sys
 
 import gymnasium as gym
 import torch
+from isaaclab_ov.renderers import RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -106,7 +107,6 @@ def main():
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--video-length", type=int, default=360)
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton"])
     args, hydra_args = setup_preset_cli(parser)
     sys.argv = [sys.argv[0], *hydra_args]
 
@@ -178,7 +178,7 @@ def _configure_resolved_sim(
             focal_length=focal_length,
             window=WindowCfg(size=(1280, 720)),
             headless=True,
-            backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_render_settings={"omni:rtx:quality": ("Int", 100)}),
+            backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_render_settings=RtxRenderSettingsCfg(quality=100)),
         )
     ]
 

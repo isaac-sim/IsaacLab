@@ -9,6 +9,7 @@ isaaclab.renderers
 
     BaseRenderer
     RendererCfg
+    RenderSettingsCfg
 
 Base Renderer
 -------------
@@ -25,6 +26,10 @@ Renderer Configuration
   :members:
   :show-inheritance:
   :exclude-members: __init__
+
+
+.. autoclass:: RenderSettingsCfg
+  :show-inheritance:
 
 
 Additional Public Classes

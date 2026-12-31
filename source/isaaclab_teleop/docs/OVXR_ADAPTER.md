@@ -71,7 +71,7 @@ The adapter retains the renderer and Stage if lease retirement cannot establish 
   time step differs, or whose `num_envs` is not 1.
 - Only environments that accept a pre-created simulation context are
   supported. Manager-based environments do; `DirectRLEnv` always creates its own
-  context and fails with "Simulation context already exists".
+  context, which `validate_environment()` rejects.
 - Camera sensors on other renderers are supported: their initialization
   prepares every registered renderer on the application thread, and the XR
   renderer defers its Stage until the XR worker claims ownership. A camera that

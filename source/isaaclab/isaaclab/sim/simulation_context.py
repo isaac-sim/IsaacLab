@@ -17,19 +17,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 import torch
 import warp as wp
-from isaaclab_newton.physics import NewtonCfg
 from typing_extensions import deprecated
 
 from .. import cloner
 from .. import sim as sim_utils
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
-from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent, PhysicsManager
 from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
-from ..utils.device import reserve_cuda_graph_memory, resolve_device
+from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..visualizers.base_visualizer import BaseVisualizer
@@ -38,7 +37,6 @@ from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
     SceneCameraCfg,
     TrackingCameraCfg,
-    migrate_visualizer_cfgs,
 )
 from .utils import create_new_stage
 from .utils import stage as stage_utils
@@ -48,7 +46,7 @@ if TYPE_CHECKING:
 
     from ..cloner.clone_plan import ClonePlan
 
-from .simulation_cfg import BackendCfg, SimulationCfg
+from .simulation_cfg import BackendCfg, SimulationCfg, prepare_simulation
 from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
@@ -78,26 +76,41 @@ def _with_free_view(
 class SimulationContext:
     """Controls simulation lifecycle including physics stepping and rendering.
 
-    This singleton class manages:
+    This class manages:
 
     * Physics configuration (time-step, solver parameters via :class:`isaaclab.sim.SimulationCfg`)
     * Simulation state (play, pause, step, stop)
     * Rendering and visualization
 
-    Use :meth:`instance` to retrieve the current context. Construction always creates a new context and makes it the
-    current one; a process can hold several, which scenes, assets and sensors are given at construction. Call
-    :meth:`close` to close a context.
+    A process can hold several simulations, and none of them is global: scenes, assets and sensors are given theirs at
+    construction. Each simulation owns one USD stage, so functions that work on a stage, such as spawners, find its
+    simulation with :meth:`from_stage`. A simulation stays open until :meth:`close`.
+
+    Newton simulations can step side by side. OvPhysX runs one at a time: its library refuses to start another while a
+    stage is attached.
     """
 
-    # SINGLETON PATTERN
-
-    _instance: SimulationContext | None = None
+    _open: ClassVar[list[SimulationContext]] = []
     _reset_callbacks: ClassVar[dict[str, Callable[[SimulationContext], None]]] = {}
 
     @classmethod
-    def instance(cls) -> SimulationContext | None:
-        """Get the singleton instance, or None if not created."""
-        return cls._instance
+    def from_stage(cls, stage: Usd.Stage | None = None) -> SimulationContext | None:
+        """Return the open simulation that owns a USD stage.
+
+        Args:
+            stage: The stage. Defaults to None, which is the current stage of the calling thread
+                (see :func:`~isaaclab.sim.utils.stage.use_stage`).
+
+        Returns:
+            The simulation, or None if the stage belongs to none.
+        """
+        stage = stage_utils.get_current_stage() if stage is None else stage
+        return next((sim for sim in tuple(cls._open) if sim.stage == stage), None)
+
+    @classmethod
+    def open_simulations(cls) -> tuple[SimulationContext, ...]:
+        """Return the simulations that were constructed and not closed yet, oldest first."""
+        return tuple(cls._open)
 
     @classmethod
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
@@ -135,12 +148,7 @@ class SimulationContext:
         self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
-        if self.cfg.physics is None:
-            self.cfg.physics = NewtonCfg()
-        elif not isinstance(self.cfg.physics, PhysicsCfg):
-            raise TypeError(
-                f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
-            )
+        prepare_simulation(self.cfg)
         self._physics = self.cfg.physics
         self._physics.class_type._prepare_stage_creation()
 
@@ -149,11 +157,10 @@ class SimulationContext:
         if self.cfg.create_stage_in_memory:
             self.stage = create_new_stage()
         else:
-            # The current stage (set by create_new_stage, open_stage or test fixtures), unless the current simulation
-            # is on it: each simulation has a stage of its own. Stages that other code cached are not taken.
-            current = getattr(stage_utils._context, "stage", None)
-            previous = SimulationContext._instance
-            if current is None or (previous is not None and previous.stage == current):
+            # The current stage (set by create_new_stage, open_stage or test fixtures), unless a simulation is on it:
+            # each simulation has a stage of its own. Stages that other code cached are not taken.
+            current = stage_utils.get_current_stage()
+            if current is None or SimulationContext.from_stage(current) is not None:
                 current = create_new_stage()
             self.stage = current
 
@@ -165,18 +172,9 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
-        self.cfg.default_visualizer_cfg = None
-        self.cfg.visualizer_cfgs = [
-            cfg.replace(backend=backend) if isinstance(cfg.backend, list) else cfg
-            for cfg in self.cfg.visualizer_cfgs
-            for backend in (cfg.backend if isinstance(cfg.backend, list) else [cfg.backend])
-        ]
-
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()
 
-        self.cfg.device = resolve_device(self.cfg.device)
         # Select the process device before constructing any physics, rendering, or visualization backend.
         if "cuda" in self.cfg.device:
             torch.cuda.set_device(self.cfg.device)
@@ -192,7 +190,7 @@ class SimulationContext:
         self.backend_manager.initialize(self)
 
         # Construct visualizers before cloning; initialize their runtime bindings after physics is ready.
-        self._scene_data_provider = SceneDataProvider(self.backend_manager.get_scene_data_backend())
+        self._scene_data_provider = SceneDataProvider(self.backend_manager.get_scene_data_backend(), self)
         self._visualizers: list[BaseVisualizer] = []
         self._pending_visualizers: list[BaseVisualizer] = []
         self._visualizers_started = False
@@ -235,9 +233,13 @@ class SimulationContext:
             lambda _payload: self._render_context.close(), PhysicsEvent.STOP, order=100
         )
 
-        # Publish the context before configured consumers register their clone requirements.
-        type(self)._instance = self
-        self._create_visualizers()
+        # Configured consumers look up the simulation of their stage when they register their clone requirements.
+        self._open.append(self)
+        try:
+            self._create_visualizers()
+        except Exception:
+            self.close()
+            raise
 
     def _init_usd_physics_scene(self) -> None:
         """Create and configure the USD physics scene."""
@@ -346,9 +348,7 @@ class SimulationContext:
 
     def _create_visualizers(self) -> None:
         """Construct cfg-owned consumers and publish their requirements before scene cloning."""
-        resolved = self.cfg.visualizer_cfgs.copy()
-
-        for cfg in resolved:
+        for cfg in self.cfg.visualizer_cfgs:
             if cfg.backend.visualizer_type is not None:
                 requires_stage, requires_model = REQUIRES_STAGE_AND_MODEL[cfg.backend.visualizer_type]
                 self.requires_usd_stage |= requires_stage
@@ -512,29 +512,30 @@ class SimulationContext:
         Args:
             soft: If True, skip full reinitialization.
         """
-        # Standalone cameras may register after scene construction but before the first reset.
-        routing = {
-            string_to_callable(context) if isinstance(context, str) else context: set()
-            for context in self._render_context.clone_contexts
-        }
-        for context in tuple(routing):
-            if context in routing:
-                context.prepare(self, routing)
-        self.backend_manager.reset(soft)
-        for _, resource in self._backend_registry:
-            if isinstance(resource, ImageView):
-                resource.invalidate()
-        for viz in self._visualizers:
-            viz.reset(soft)
-        # Initialize visualizers not prepared by a backend-specific pre-capture hook.
-        self.initialize_visualizers()
-        self._render_context.finalize_consumers(self._visualizers, rebuild=not soft)
-        # Start the timeline so the play button is pressed
-        self.backend_manager.play()
-        self._is_playing = True
-        self._is_stopped = False
-        for callback in tuple(self._reset_callbacks.values()):
-            callback(self)
+        with stage_utils.use_stage(self.stage):  # Entities resolve their prims on the current stage
+            # Standalone cameras may register after scene construction but before the first reset.
+            routing = {
+                string_to_callable(context) if isinstance(context, str) else context: set()
+                for context in self._render_context.clone_contexts
+            }
+            for context in tuple(routing):
+                if context in routing:
+                    context.prepare(self, routing)
+            self.backend_manager.reset(soft)
+            for _, resource in self._backend_registry:
+                if isinstance(resource, ImageView):
+                    resource.invalidate()
+            for viz in self._visualizers:
+                viz.reset(soft)
+            # Initialize visualizers not prepared by a backend-specific pre-capture hook.
+            self.initialize_visualizers()
+            self._render_context.finalize_consumers(self._visualizers, rebuild=not soft)
+            # Start the timeline so the play button is pressed
+            self.backend_manager.play()
+            self._is_playing = True
+            self._is_stopped = False
+            for callback in tuple(self._reset_callbacks.values()):
+                callback(self)
 
     @overload
     def step(self, *, visualize: bool = True) -> None: ...
@@ -785,20 +786,17 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
-    def close(self) -> None:
-        """Stop this simulation and clean up its resources; no simulation is current after the current one closes."""
-        _raise_teardown_errors(self._release())
+    def close(self, *, collect: bool = True) -> None:
+        """Stop this simulation and clean up its resources, including its stage; safe to call twice.
 
-    @classmethod
-    def clear_instance(cls) -> None:
-        """Close the current simulation, if there is one."""
-        if cls._instance is not None:
-            # No reference to the simulation outlives its release, so the collection that follows frees it.
-            _raise_teardown_errors(cls._instance._release())
+        Args:
+            collect: Whether to collect garbage. Otherwise Python does so later.
+        """
+        if self in self._open:
+            _raise_teardown_errors(self._release(), collect=collect)
 
     def _release(self) -> list[Exception]:
-        """Release the simulation's resources, leave no simulation current if it was the current one, and return the
-        errors that its teardown raised."""
+        """Release the simulation's resources and return the errors that its teardown raised."""
         teardown_errors: list[Exception] = []
 
         def run_cleanup(callback: Callable[[], Any]) -> None:
@@ -840,24 +838,15 @@ class SimulationContext:
             # Discard cached name-resolution data from destroyed assets.
             run_cleanup(clear_resolve_matching_names_cache)
         finally:
-            if SimulationContext._instance is self:
-                SimulationContext._instance = None
+            self._open.remove(self)
         return teardown_errors
 
-    @classmethod
-    def clear_stage(cls) -> None:
-        """Clear the current USD stage (preserving /World and PhysicsScene).
-
-        Uses a predicate that preserves /World and PhysicsScene while also
-        respecting the default deletability checks (ancestral prims, etc.).
-        """
-        if cls._instance is None:
-            return
-
-        def _predicate(prim: Usd.Prim) -> bool:
-            return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
-
-        sim_utils.clear_stage(predicate=_predicate)
+    def clear_stage(self) -> None:
+        """Clear this simulation's stage, preserving /World, physics scenes and protected prims."""
+        sim_utils.clear_stage(
+            predicate=lambda prim: prim.GetPath() != "/World" and prim.GetTypeName() != "PhysicsScene",
+            stage=self.stage,
+        )
 
     # Deprecated APIs
 
@@ -902,10 +891,11 @@ class SimulationContext:
         self.remove_post_visualization_callback(name)
 
 
-def _raise_teardown_errors(teardown_errors: list[Exception]) -> None:
-    """Collect garbage once a simulation released its resources, and raise the errors of its teardown."""
+def _raise_teardown_errors(teardown_errors: list[Exception], *, collect: bool = True) -> None:
+    """Raise the errors of a simulation's teardown, after collecting garbage with ``collect``."""
     try:
-        gc.collect()
+        if collect:
+            gc.collect()
     except Exception as exc:
         teardown_errors.append(exc)
     logger.info("SimulationContext cleared")
@@ -986,4 +976,4 @@ def build_simulation_context(
         raise
     finally:
         if sim is not None:
-            sim.clear_instance()
+            sim.close()

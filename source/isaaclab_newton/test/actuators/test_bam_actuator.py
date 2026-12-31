@@ -138,7 +138,7 @@ def test_bam_requires_the_newton_backend(monkeypatch, goldens):
     sim_ctx = SimpleNamespace(
         cfg=SimulationCfg(use_newton_actuators=True), backend_manager=SimpleNamespace(backend_name="physx")
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim_ctx)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim_ctx)
     monkeypatch.setitem(sys.modules, "isaaclab_newton", None)
     with pytest.raises(ValueError, match="BAM requires.*Newton backend"):
         define_actuator_properties("/Robot", {"servo": make_cfg(goldens)})

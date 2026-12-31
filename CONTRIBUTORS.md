@@ -67,10 +67,12 @@ Guidelines for modifications:
 * Anthony Clark
 * Anton Bjørndahl Mortensen
 * Antonin Raffin
+* ApacheWang
 * Arjun Bhardwaj
 * Asier Arranz
 * Ashwin Varghese Kuruttukulam
 * Asier Arranz
+* BasuHela
 * Bikram Pandit
 * Bingjie Tang
 * Bocheng Zou
@@ -109,6 +111,7 @@ Guidelines for modifications:
 * Fanxing Li
 * Fatima Anes
 * Felipe Mohr
+* Felix Wang
 * Felix Yu
 * Frank Lai
 * Gary Lvov
@@ -189,6 +192,7 @@ Guidelines for modifications:
 * Norbert Cygiert
 * Nuoyan Chen (Alvin)
 * Nuralem Abizov
+* Oke Iyanuoluwa E.
 * Ori Gadot
 * Oyindamola Omotuyi
 * Özhan Özen
@@ -236,6 +240,7 @@ Guidelines for modifications:
 * Song Yi
 * Stefan Van de Mosselaer
 * Stephan Pleines
+* Sudarshan Sridhar
 * Sujal
 * Sylvester Kaczmarek
 * Tianqi Tang
@@ -246,6 +251,7 @@ Guidelines for modifications:
 * Victor Khaustov
 * Vidur Vij
 * Virgilio Gómez Lambo
+* Vivaan Lakhani
 * Vladimir Fokow
 * Wang Ke
 * Wei Yang

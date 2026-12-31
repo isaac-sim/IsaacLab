@@ -18,8 +18,7 @@ from .isaac_teleop_cfg import XrCameraFeedCfg, XrCameraFeedLayoutCfg
 if TYPE_CHECKING:
     from isaaclab.sensors import CameraCfg
 
-    from .ovxr_cfg import OvLibrariesXrCameraFeedCfg
-    from .ovxr_renderer import OvxrRendererCfg
+    from .ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvxrRendererCfg
 
 logger = logging.getLogger(__name__)
 

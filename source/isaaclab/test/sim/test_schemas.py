@@ -85,7 +85,7 @@ def setup_simulation():
     yield sim, arti_cfg, rigid_cfg, collision_cfg, mass_cfg, joint_cfg
     # Teardown
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci

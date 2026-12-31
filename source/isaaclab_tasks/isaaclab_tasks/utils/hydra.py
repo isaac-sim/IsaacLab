@@ -31,7 +31,8 @@ import ast
 import enum
 import sys
 import warnings
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from itertools import product
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
@@ -51,7 +52,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.configclass import config_items, map_config_children, walk_config
+from isaaclab.utils.configclass import ConfigGraph, config_items, map_config_children, walk_config
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -121,7 +122,7 @@ def user_stacklevel() -> int:
 
 def _normalize_preset_name(
     name: str,
-    known_names: set[str],
+    known_names: Collection[str],
     aliases: Mapping[str, str] | None = None,
     quiet: Collection[str] = (),
     messages: Mapping[str, str] | None = None,
@@ -286,34 +287,32 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
+def _has_interpolations(cfg: object) -> bool:
+    """Check whether the active configuration contains OmegaConf interpolations."""
+    return any(isinstance(value, str) and "${" in value for _, value in walk_config(cfg))
+
+
 def collect_presets(cfg, path: str = "") -> dict:
-    """Discover preset alternatives, including those inside inactive branches.
+    """Map dotted config paths to preset alternatives, including inactive branches."""
+    branches = {}
 
-    Args:
-        cfg: Configuration tree to inspect.
-        path: Prefix for the returned dotted paths.
-
-    Returns:
-        A mapping from config paths to named alternatives.
-    """
-    result = {}
-    active = set()
-
-    def visit(node, path):
-        if id(node) in active:
-            return
-        active.add(id(node))
+    def children(node):
         if isinstance(node, PresetCfg):
-            result[path] = _preset_fields(node)
-            for alternative in result[path].values():
-                visit(alternative, path)
-        else:
-            for key, child in config_items(node):
-                visit(child, f"{path}.{key}" if path else str(key))
-        active.remove(id(node))
+            if id(node) not in branches:
+                branches[id(node)] = _preset_fields(node)
+            return branches[id(node)].items()
+        return config_items(node)
 
-    visit(cfg, path)
-    return result
+    def child_path(path, node, key):
+        if isinstance(node, PresetCfg):
+            return path
+        return f"{path}.{key}" if path else str(key)
+
+    groups = {}
+    for location, node in walk_config(cfg, path, children=children, child_path=child_path, every_path=True):
+        if isinstance(node, PresetCfg):
+            groups.setdefault(location, {}).update(branches[id(node)])
+    return groups
 
 
 # ============================================================================
@@ -321,109 +320,77 @@ def collect_presets(cfg, path: str = "") -> dict:
 # ============================================================================
 
 
-def _pick_alternative(
-    preset_obj: PresetCfg,
-    selected,
-    path: str = "",
-    explicit_name: str | Sequence[str] | None = None,
-    consumed_selected: set[str] | None = None,
-    on_selected: Callable[[str, object], None] | None = None,
-):
-    """Choose the best alternative from a PresetCfg.
+class PresetSelection:
+    """Apply the same name, alias and target rules during enumeration and CLI composition."""
 
-    Priority: first match in ``selected``, then ``default`` (preferring
-    class-level over instance-level).
+    def __init__(self, names, overrides=None, visualizer=None):
+        self.names = names
+        self.overrides = overrides or {}
+        self.visualizer = visualizer
+        self.matched_visualizer = False
+        self.matches = {}
+        self.used = set()
+        self.active = set()
 
-    Raises:
-        ValueError: If no matching name and no ``default`` field exists.
-    """
-    if explicit_name is not None and not isinstance(explicit_name, str):
-        choices = [
-            _pick_alternative(preset_obj, selected, path, name, consumed_selected, on_selected)
-            for name in explicit_name
-        ]
-        if len(choices) > 1 and any(choice is None or (isinstance(choice, list) and not choice) for choice in choices):
-            raise ValueError("An empty preset choice cannot be combined with other choices.")
-        return choices[0] if len(choices) == 1 else choices
-    fields = _preset_fields(preset_obj)
-    field_names = set(fields)
-    if explicit_name is not None:
-        explicit_name = _normalize_preset_name(
-            explicit_name,
-            field_names,
-            {**preset_obj._aliases, **preset_obj._explicit_aliases},
-            preset_obj._quiet_aliases | preset_obj._explicit_aliases.keys(),
-            preset_obj._alias_messages,
-        )
-        if explicit_name in fields:
-            return fields[explicit_name]
-        if explicit_name in preset_obj._removed:
-            raise ValueError(f"Unknown preset '{explicit_name}' for {path}. {preset_obj._removed[explicit_name]}")
-        avail = list(fields)
-        hint = ""
-        if explicit_name in _LEGACY_PRESET_ALIASES:
-            replacement = _LEGACY_PRESET_ALIASES[explicit_name]
-            hint = (
-                f" '{explicit_name}' was renamed to '{replacement}'; this path does not declare '{replacement}' either."
+    def pick(self, preset_obj, path, fields):
+        field_names = fields.keys()
+
+        def explicit(name):
+            name = _normalize_preset_name(
+                name,
+                field_names,
+                {**preset_obj._aliases, **preset_obj._explicit_aliases},
+                preset_obj._quiet_aliases | preset_obj._explicit_aliases.keys(),
+                preset_obj._alias_messages,
             )
-        raise ValueError(f"Unknown preset '{explicit_name}' for {path}. Available: {avail}.{hint}")
+            if name in fields:
+                return fields[name]
+            if name in preset_obj._removed:
+                raise ValueError(f"Unknown preset '{name}' for {path}. {preset_obj._removed[name]}")
+            hint = ""
+            if name in _LEGACY_PRESET_ALIASES:
+                replacement = _LEGACY_PRESET_ALIASES[name]
+                hint = f" '{name}' was renamed to '{replacement}'; this path does not declare '{replacement}' either."
+            raise ValueError(f"Unknown preset '{name}' for {path}. Available: {list(fields)}.{hint}")
 
-    match_name = None
-    match_value = None
-    for name in selected:
-        raw_name = name
-        name = _normalize_preset_name(
-            raw_name, field_names, preset_obj._aliases, preset_obj._quiet_aliases, preset_obj._alias_messages
-        )
-        if name not in fields or name == match_name:
-            continue
-        val = fields[name]
-        if consumed_selected is not None:
-            consumed_selected.add(raw_name)
-            consumed_selected.add(name)
-        if on_selected is not None:
-            on_selected(raw_name, val)
-            if name != raw_name:
-                on_selected(name, val)
-        if match_name is not None:
-            if match_value is not val and match_value != val:
-                raise ValueError(
-                    f"Conflicting global presets: '{match_name}' and '{name}' both define preset for '{path}'"
-                )
-        match_name, match_value = name, val
-    if match_name is not None:
-        return match_value
-    if "default" in fields:
-        return fields["default"]
-    raise ValueError(
-        f"PresetCfg {type(preset_obj).__name__} at '{path}' has no 'default' field "
-        f"and none of the selected presets {selected} match its fields {set(fields.keys())}."
-    )
+        choice = self.overrides.get(path)
+        if choice is not None:
+            self.used.add(path)
+        if self.visualizer and any(PresetTarget.VISUALIZER.matches(value) for value in fields.values()):
+            self.matched_visualizer = True
+            if choice is None:
+                choice = self.visualizer
+        if isinstance(choice, str):
+            return explicit(choice)
+        if choice is not None:
+            choices = [explicit(name) for name in choice]
+            if len(choices) > 1 and any(v is None or (isinstance(v, list) and not v) for v in choices):
+                raise ValueError("An empty preset choice cannot be combined with other choices.")
+            return choices[0] if len(choices) == 1 else choices
 
+        match = None
+        for raw in self.names:
+            name = _normalize_preset_name(
+                raw, field_names, preset_obj._aliases, preset_obj._quiet_aliases, preset_obj._alias_messages
+            )
+            if name not in fields or name == match:
+                continue
+            value = fields[name]
+            targets = {target for target in PresetTarget if target.matches(value)}
+            for spelling in {raw, name}:
+                self.matches.setdefault(spelling, set()).update(targets)
+            if match is not None and fields[match] is not value and fields[match] != value:
+                raise ValueError(f"Conflicting global presets: '{match}' and '{name}' both define preset for '{path}'")
+            match = name
+        if match is None and "default" not in fields:
+            raise ValueError(
+                f"PresetCfg {type(preset_obj).__name__} at '{path}' has no 'default' field "
+                f"and none of the selected presets {self.names} match its fields {set(field_names)}."
+            )
+        return fields[match] if match is not None else fields["default"]
 
-def _resolve_active_presets(
-    cfg,
-    selected=(),
-    explicit: dict[str, str | Sequence[str]] | None = None,
-    *,
-    strict_explicit: bool = True,
-    consumed_selected: set[str] | None = None,
-    on_selected: Callable[[str, object], None] | None = None,
-    consumed_explicit: set[str] | None = None,
-    selectors: Mapping[Callable[[object], bool], str | Sequence[str]] | None = None,
-    consumed_selectors: set[Callable] | None = None,
-):
-    """Resolve presets by walking only the currently active tree.
-
-    Only the selected alternative contributes descendant presets.
-    """
-    explicit = explicit or {}
-    consumed_explicit = consumed_explicit if consumed_explicit is not None else set()
-    consumed_selectors = consumed_selectors if consumed_selectors is not None else set()
-
-    active = set()
-
-    def resolve(value, path):
+    def resolve(self, value, path=""):
+        """Apply choices in place to a freshly loaded configuration."""
         seen = set()
         while isinstance(value, PresetCfg):
             if id(value) in seen:
@@ -431,27 +398,13 @@ def _resolve_active_presets(
                     f"Cyclic PresetCfg chain detected at '{path}': {type(value).__name__} was already visited."
                 )
             seen.add(id(value))
-            choice = explicit.get(path)
-            if choice is not None:
-                consumed_explicit.add(path)
-            for matches, names in (selectors or {}).items():
-                if any(matches(alternative) for alternative in _preset_fields(value).values()):
-                    if choice is None:
-                        choice = names
-                    consumed_selectors.add(matches)
-            value = _pick_alternative(value, selected, path or "<root>", choice, consumed_selected, on_selected)
-        if id(value) in active:
+            value = self.pick(value, path, _preset_fields(value))
+        if id(value) in self.active:
             return value
-        active.add(id(value))
-        resolved = map_config_children(value, lambda v, k: resolve(v, f"{path}.{k}" if path else str(k)))
-        active.remove(id(value))
+        self.active.add(id(value))
+        resolved = map_config_children(value, lambda v, k: self.resolve(v, f"{path}.{k}" if path else str(k)))
+        self.active.remove(id(value))
         return resolved
-
-    cfg = resolve(cfg, "")
-    missing = sorted(set(explicit) - consumed_explicit)
-    if strict_explicit and missing:
-        raise ValueError(f"Unknown or inactive preset group(s): {', '.join(missing)}")
-    return cfg
 
 
 def resolve_presets(
@@ -479,7 +432,12 @@ def resolve_presets(
         The resolved ``cfg`` (possibly a different object if the root itself
         was a PresetCfg).
     """
-    return _resolve_active_presets(cfg, selected, explicit=overrides)
+    selection = PresetSelection(selected, overrides)
+    cfg = selection.resolve(cfg)
+    missing = sorted(selection.overrides.keys() - selection.used)
+    if missing:
+        raise ValueError(f"Unknown or inactive preset group(s): {', '.join(missing)}")
+    return cfg
 
 
 # ============================================================================
@@ -544,9 +502,6 @@ def register_task(
 ) -> tuple:
     """Load configs, collect presets recursively, register base config to Hydra.
 
-    Presets are collected from nested configclasses and stored separately -
-    NOT registered as Hydra groups to avoid Hydra's merge behavior.
-
     Args:
         task_name: Task name (e.g., "Isaac-Reach-Franka").
         agent_entry: Agent config entry point key.
@@ -566,93 +521,55 @@ def register_task(
     env_cfg = load_cfg_from_registry(task_name, env_cfg_entry_point)
     agent_cfg = load_cfg_from_registry(task_name, agent_entry) if agent_entry else None
 
-    # CLI preset tokens: ``presets=NAME[,...]`` broadcasts (no typing claim),
-    # while ``physics=NAME`` / ``renderer=NAME`` are typed selectors that must
-    # resolve against a config of that type (enforced after resolution).
-    typed_labels = {target.value: target for target in PresetTarget if target.base_classes}
+    targets = {target.value: target for target in PresetTarget}
     global_presets: list[str] = []
     requested_targets: dict[PresetTarget, set[str]] = {}
-    selectors = {}
-    consumed_selectors = set()
-    override_items: list[tuple[str, str, str]] = []
+    visualizer = None
+    override_items: list[tuple[str, Any, str]] = []
     hydra_args: list[str] = []
     for arg in sys.argv[1:] if overrides is None else overrides:
         if "=" not in arg:
             hydra_args.append(arg)
             continue
         key, val = arg.split("=", 1)
-        token = key.lstrip("-")
-        if token == PresetTarget.DOMAIN.value:
-            global_presets.extend(v.strip() for v in val.split(",") if v.strip())
-        elif token == PresetTarget.VISUALIZER.value:
-            names = [name.strip() for name in val.split(",") if name.strip()]
+        target = targets.get(key.lstrip("-"))
+        if target is None:
+            override_items.append((key, _parse_val(val), arg))
+            continue
+        names = [v.strip() for v in val.split(",") if v.strip()]
+        if target is PresetTarget.VISUALIZER:
+            if names == ["none"]:
+                warnings.warn("Omit visualizer=none to run headlessly.", FutureWarning, stacklevel=2)
+                names = ["default"]
             if not names:
-                raise ValueError("visualizer= requires a preset name; use visualizer=none to disable viewers.")
-            selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]
-        elif token in typed_labels:
-            for name in (v.strip() for v in val.split(",") if v.strip()):
-                global_presets.append(name)
-                requested_targets.setdefault(typed_labels[token], set()).add(name)
+                raise ValueError("visualizer= requires a preset name.")
+            visualizer = names
         else:
-            override_items.append((key, val, arg))
+            global_presets.extend(names)
+            if target.base_classes:
+                requested_targets.setdefault(target, set()).update(names)
 
     # Literal values replace the resolved value after presets and play-mode overrides.
-    explicit = {key: val for key, val, _arg in override_items if isinstance(_parse_val(val), str)}
-    consumed_presets: set[str] = set()
-    typed_hits: dict[str, set[PresetTarget]] = {}
-
-    def record_selection(name, value):
-        targets = {target for target in PresetTarget if target.base_classes and target.matches(value)}
-        typed_hits.setdefault(name, set()).update(targets)
-
-    consumed_explicit: set[str] = set()
-    cfgs = {"env": env_cfg, "agent": agent_cfg}
-    _resolve_active_presets(
-        cfgs,
-        global_presets,
-        explicit,
-        strict_explicit=False,
-        consumed_selected=consumed_presets,
-        on_selected=record_selection,
-        consumed_explicit=consumed_explicit,
-        selectors=selectors,
-        consumed_selectors=consumed_selectors,
-    )
+    explicit = {key: val for key, val, _arg in override_items if isinstance(val, str)}
+    selection = PresetSelection(global_presets, explicit, visualizer)
+    cfgs = selection.resolve({"env": env_cfg, "agent": agent_cfg})
     env_cfg, agent_cfg = cfgs["env"], cfgs["agent"]
 
-    unknown_presets = set(global_presets) - consumed_presets
+    unknown_presets = set(global_presets) - selection.matches.keys()
     if unknown_presets:
-        # Build the full discovery table only on the error path, or when a
-        # selected name applies only to inactive branches and therefore has no
-        # effect in the active-tree walk.
-        all_presets = {
-            "env": collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point")),
-            "agent": collect_presets(load_cfg_from_registry(task_name, agent_entry)) if agent_entry else {},
-        }
-        available = {
-            f"{section}.{path}" if path else section: fields
-            for section, presets in all_presets.items()
-            for path, fields in presets.items()
-        }
+        # Alternate entry points (e.g. recording) can leave task presets inactive.
+        available = collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point"), "env")
+        if agent_entry:
+            available.update(collect_presets(load_cfg_from_registry(task_name, agent_entry), "agent"))
         known_names = {name for fields in available.values() for name in fields}
-        normalized_names = {
-            name: _normalize_preset_name(name, known_names, PresetCfg._aliases, PresetCfg._quiet_aliases)
+        unknown = {
+            _normalize_preset_name(name, known_names, PresetCfg._aliases, PresetCfg._quiet_aliases)
             for name in unknown_presets
-        }
-        unknown = set(normalized_names.values()) - known_names
-        unavailable_typed_names = {
-            normalized_names[name]
-            for target, names in requested_targets.items()
-            if not any(
-                target.matches(value)
-                for fields in available.values()
-                for preset_name, value in fields.items()
-                if preset_name != "default"
-            )
-            for name in names
-            if name in normalized_names
-        }
-        unknown -= unavailable_typed_names
+        } - known_names
+        # A task without this backend family reports an unmatched typed selector below.
+        for target, names in requested_targets.items():
+            if not any(target.matches(v) for fields in available.values() for k, v in fields.items() if k != "default"):
+                unknown -= names
         if unknown:
             lines = [f"Unknown preset(s): {', '.join(sorted(unknown))}"]
             for name in sorted(unknown & _LEGACY_PRESET_ALIASES.keys()):
@@ -668,7 +585,7 @@ def register_task(
         f"{target.value}={name}"
         for target, names in requested_targets.items()
         for name in sorted(names)
-        if target not in typed_hits.get(name, ())
+        if target not in selection.matches.get(name, ())
     ]
     if missing:
         raise ValueError(
@@ -676,32 +593,27 @@ def register_task(
             f"'{task_name}'. Choose a declared preset, or remove the selector(s) to use its registered default "
             "configuration."
         )
-    if PresetTarget.VISUALIZER.matches in selectors.keys() - consumed_selectors:
+    if visualizer and not selection.matched_visualizer:
         from .presets import VISUALIZER_PRESET_FIELDS, MultiBackendVisualizerCfg
 
-        env_cfg.sim.visualizer_cfgs = migrate_visualizer_cfgs(
-            env_cfg.sim.visualizer_cfgs, env_cfg.sim.default_visualizer_cfg
-        )
-        env_cfg.sim.default_visualizer_cfg = None
-        viewers = env_cfg.sim.visualizer_cfgs
-        if not viewers:
-            viewers = [VisualizerCfg()]
+        sim = env_cfg.sim
+        viewers = migrate_visualizer_cfgs(sim.visualizer_cfgs, sim.default_visualizer_cfg) or [VisualizerCfg()]
+        sim.default_visualizer_cfg = None
         for viewer in viewers:
             choices = MultiBackendVisualizerCfg()
             backends = viewer.backend if isinstance(viewer.backend, list) else [viewer.backend]
             for backend in backends:
                 vars(choices)[VISUALIZER_PRESET_FIELDS.get(backend.visualizer_type, backend.visualizer_type)] = backend
-            viewer.backend = resolve_presets(choices, overrides={"": selectors[PresetTarget.VISUALIZER.matches]})
-        env_cfg.sim.visualizer_cfgs = viewers
+            viewer.backend = resolve_presets(choices, overrides={"": visualizer})
+        sim.visualizer_cfgs = viewers
 
     # apply play-mode overrides after preset resolution so they act on the resolved
     # config, and before scalar overrides so explicit user values still win
     if play_mode and hasattr(env_cfg, "play_mode"):
         env_cfg.play_mode()
 
-    for key, val, arg in override_items:
-        value = _parse_val(val)
-        if key in consumed_explicit and isinstance(value, str):
+    for key, value, arg in override_items:
+        if key in selection.used and isinstance(value, str):
             continue
         if key.startswith(("env.", "agent.")) and not key.endswith("+"):
             sec, path = key.split(".", 1)
@@ -709,10 +621,14 @@ def register_task(
         else:
             hydra_args.append(arg)
 
-    if not hydra_args and not any(isinstance(v, str) and "${" in v for _, v in walk_config(cfgs)):
+    if not hydra_args and not _has_interpolations(cfgs):
         return env_cfg, agent_cfg, hydra_args
 
-    # Convert to dict for Hydra (handle gym spaces and slices)
+    return _compose_hydra(task_name, env_cfg, agent_cfg, hydra_args)
+
+
+def _compose_hydra(task_name, env_cfg, agent_cfg, hydra_args):
+    """Resolve interpolations or register the selected config for scalar overrides."""
     env_cfg = replace_env_cfg_spaces_with_strings(env_cfg)
     agent_dict = agent_cfg.to_dict() if agent_cfg is not None and hasattr(agent_cfg, "to_dict") else agent_cfg
     env_dict = to_dict(env_cfg)  # type: ignore[union-attr]
@@ -806,7 +722,7 @@ def setup_preset_cli(
         task_parser.add_argument("--task")
         task_args, _ = task_parser.parse_known_args(args_to_parse)
         if task_args.task:
-            variants = _enumerate_variants(task_args.task)
+            variants = _task_presets(task_args.task)
     if parser.formatter_class is argparse.HelpFormatter:
         parser.formatter_class = argparse.RawDescriptionHelpFormatter
     description = ["Select named PresetCfg alternatives via Hydra-style overrides (key=value, no leading dashes):"]
@@ -860,11 +776,15 @@ def setup_preset_cli(
 
     for key in ("physics", "renderer", "visualizer"):
         selected = {token[len(key) + 1 :] for token in overrides if token.startswith(f"{key}=")}
+        # An empty selection suppresses configured windows at launch without overriding task presets.
+        if not selected and vars(args).get(key) == []:
+            continue
         value = vars(args).pop(key, None)
-        explicit = vars(args).pop(f"{key}_explicit", False)
-        if value is not None or explicit:
-            value = (",".join(value) if isinstance(value, list) else value) or "none"
-            if (explicit or not selected) and value not in selected:
+        if selected and value is parser.get_default(key):
+            value = None
+        if value:
+            value = ",".join(value) if isinstance(value, list) else value
+            if value not in selected:
                 overrides.append(f"{key}={value}")
                 selected.add(value)
         if len(selected) > 1:
@@ -874,10 +794,6 @@ def setup_preset_cli(
 
 def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | None:
     """Return the available preset names for *task_name*, bucketed by selector type.
-
-    Loads the env config registered under *task_name* and walks its preset tree
-    using the same logic that the CLI help-text renderer uses, so the returned
-    view matches what ``--task=<name> --help`` shows at the command line.
 
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).
@@ -889,26 +805,23 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
         from every list because it is implicit, not a user-selectable name.
     """
     try:
-        return _enumerate_variants(task_name)
+        return _task_presets(task_name)
     except Exception:
         return None
 
 
-def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
-    """Load env_cfg for *task_name* and bucket its variants by target.
-
-    Uses the same walker hydra's resolver runs so help and resolve see one
-    view of the cfg tree. The env_cfg load is safe before the simulation runtime starts
-    because ``test_env_cfg_no_forbidden_imports`` blocks heavyweight imports at
-    the top level of cfg modules. Exceptions from the loader propagate
-    verbatim -- they surface as the natural error, not a buried help string.
-    """
+def _task_presets(task_name: str) -> dict[PresetTarget, list[str]]:
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    return _preset_targets(collect_presets(cfg).values())
+
+
+def _preset_targets(groups):
+    """Group the alternatives by selector type, including inactive branches."""
     typed_targets = [t for t in PresetTarget if t.base_classes]
     result: dict[PresetTarget, set[str]] = {target: set() for target in PresetTarget}
-    for path_dict in collect_presets(env_cfg).values():
+    for path_dict in groups:
         families = {target for target in typed_targets if any(target.matches(cfg) for cfg in path_dict.values())}
         for name, cfg in path_dict.items():
             if name == "default":
@@ -922,7 +835,7 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
 
         spelling = {field: name for name, field in VISUALIZER_PRESET_FIELDS.items()}
         result[PresetTarget.VISUALIZER].update(
-            spelling.get(name, name) for name in collect_presets(MultiBackendVisualizerCfg())[""] if name != "default"
+            spelling.get(name, name) for name in _preset_fields(MultiBackendVisualizerCfg()) if name != "default"
         )
     return {target: sorted(names) for target, names in result.items()}
 
@@ -935,17 +848,6 @@ def task_run_overrides(run: tuple[str | None, str | None, str | None]) -> list[s
     return [f"{selector}={name}" for selector, name in zip(_SELECTORS, run) if name is not None]
 
 
-def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str | None]):
-    """Return the resolved and launch-scanned env config of *run*, or ``None`` if it is rejected."""
-    try:
-        env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
-        validate(env_cfg)
-        validate_launch(env_cfg)
-    except ValueError:
-        return None
-    return env_cfg
-
-
 def is_task_run_launchable(task_name: str, run: tuple[str | None, str | None, str | None]) -> bool:
     """Return whether a ``(physics, renderer, presets)`` run of *task_name* resolves, passes the env config's
     checks, and can launch headless.
@@ -953,14 +855,80 @@ def is_task_run_launchable(task_name: str, run: tuple[str | None, str | None, st
     A rejected combination is one whose resolution or validation raises :class:`ValueError`; any other
     error propagates.
     """
-    return _launchable_env_cfg(task_name, run) is not None
+    try:
+        env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+        validate(env_cfg)
+        validate_launch(env_cfg, {"visualizer": []})
+    except ValueError:
+        return False
+    return True
+
+
+class TaskPresets:
+    """Index a task once and group equivalent launch requests before validating them."""
+
+    def __init__(self, task_name: str, cfg):
+        self.task_name = task_name
+        self.interpolated = False
+
+        def alternatives(node):
+            if isinstance(node, PresetCfg):
+                return _preset_fields(node)
+            if isinstance(node, str) and "${" in node:
+                self.interpolated = True
+            return None
+
+        self.graph = ConfigGraph(cfg, alternatives)
+        self.names = _preset_targets(self.graph.branches.values())
+
+    def map_launches(self, candidates, project):
+        """Yield valid runs in candidate order, computing project(config, launch) once per distinct selection."""
+        outcomes = {}
+        for run in candidates:
+            try:
+                selector = PresetSelection([name for name in run if name is not None])
+                selection, choices = self.graph.select(selector.pick, "env")
+                if any(
+                    name and target not in selector.matches.get(name, ())
+                    for name, target in zip(run, (PresetTarget.PHYSICS, PresetTarget.RENDERER))
+                ):
+                    continue
+                if self.interpolated:
+                    # Interpolations may depend on state outside the selected branches.
+                    selection = run
+                fresh = selection not in outcomes
+                if fresh:
+                    outcomes[selection] = None
+                    cfg = self.graph.materialize(choices)
+                    if self.interpolated and _has_interpolations(cfg):
+                        cfg, _, _ = _compose_hydra(self.task_name, cfg, None, [])
+                    replace_strings_with_env_cfg_spaces(cfg)
+                    validate(cfg)
+                    launch = validate_launch(cfg, {"visualizer": []})
+            except ValueError:
+                continue
+            if fresh:
+                outcomes[selection] = project(cfg, launch)
+            if outcomes[selection] is not None:
+                yield run, outcomes[selection]
+
+
+def load_task_presets(task_name: str) -> TaskPresets | None:
+    """Return the preset index or None if the task's env config cannot be loaded."""
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
+    try:
+        cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    except Exception:
+        return None
+    return TaskPresets(task_name, cfg)
 
 
 def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str | None]] | None:
     """Return the preset combinations of *task_name* that can launch, one per distinct config.
 
     Each physics and renderer preset, or leaving that axis to the config, is crossed with each domain
-    preset in turn. Every combination is resolved, validated with the env config's own checks, and
+    preset in turn. Each distinct selection is validated with the env config's own checks and
     checked with :func:`~isaaclab.app.validate_launch` for a headless launch. Combinations
     that resolve to the same config, such as ``physics=physx`` and the backend it selects, are
     reported once, by their most explicit spelling.
@@ -977,29 +945,16 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
         first run is the one the task uses when no names are passed, unless that run cannot launch.
         ``None`` if the task's env config cannot be loaded.
     """
-    preset_map = enumerate_task_presets(task_name)
-    if preset_map is None:
+    presets = load_task_presets(task_name)
+    if presets is None:
         return None
-    typed = {*preset_map[PresetTarget.PHYSICS], *preset_map[PresetTarget.RENDERER]}
-    domains = [name for name in preset_map[PresetTarget.DOMAIN] if name not in typed]
-    candidates = [
-        (physics, renderer, domain)
-        for physics in [None, *preset_map[PresetTarget.PHYSICS]]
-        for renderer in [None, *preset_map[PresetTarget.RENDERER]]
-        for domain in [None, *domains]
-    ]
+    preset_map = presets.names
+    physics, renderers = preset_map[PresetTarget.PHYSICS], preset_map[PresetTarget.RENDERER]
+    domains = [name for name in preset_map[PresetTarget.DOMAIN] if name not in physics and name not in renderers]
+    candidates = product([None, *physics], [None, *renderers], [None, *domains])
 
     runs: dict[str, tuple[str | None, str | None, str | None]] = {}
-    default_key = None
-    for run in candidates:
-        env_cfg = _launchable_env_cfg(task_name, run)
-        if env_cfg is None:
-            continue
-        # Fingerprint after launch validation resolves automatic selectors to concrete configs.
-        key = repr(to_dict(env_cfg))
-        if run == (None, None, None):
-            default_key = key
-        if key not in runs or len(task_run_overrides(run)) > len(task_run_overrides(runs[key])):
+    for run, key in presets.map_launches(candidates, lambda cfg, _: repr(to_dict(cfg))):
+        if key not in runs or run.count(None) < runs[key].count(None):
             runs[key] = run
-    default = [runs.pop(default_key)] if default_key is not None else []
-    return default + list(runs.values())
+    return list(runs.values())

@@ -161,6 +161,7 @@ def create_test_collection(
         num_joints=0,
         num_bodies=num_bodies,
         body_names=object_names,
+        asset_kind="rigid_object_collection",
     )
     binding_set.set_random_data()
     mock_view = binding_set.view
@@ -191,12 +192,11 @@ def _refresh_data(data, component: str) -> None:
 
 def _create_data_target(component, config):
     binding_kwargs = {
+        "asset_kind": component,
         "num_instances": config.num_instances,
         "num_joints": config.num_joints if component == "articulation" else 0,
         "num_bodies": config.num_bodies,
     }
-    if component == "rigid_object":
-        binding_kwargs["asset_kind"] = "rigid_object"
     binding_set = MockOvPhysxBindingSet(**binding_kwargs)
     binding_set.set_random_data()
     mock_view = binding_set.view

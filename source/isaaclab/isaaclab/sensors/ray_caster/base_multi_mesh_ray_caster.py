@@ -357,8 +357,8 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
     def _load_target_prim_warp_mesh(self, target_prim, target_cfg, reference_prim=None) -> int:
         reference_prim = target_prim if reference_prim is None else reference_prim
         prim_key = (f"{target_prim.GetPath()}@{reference_prim.GetPath()}", self._device)
-        if prim_key in BaseMultiMeshRayCaster.meshes:
-            return BaseMultiMeshRayCaster.meshes[prim_key].id
+        if prim_key in self.meshes:
+            return self.meshes[prim_key].id
 
         mesh_prims = sim_utils.get_all_matching_child_prims(
             target_prim.GetPath(), lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES + ["Mesh"]
@@ -398,7 +398,7 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
             )
 
         wp_mesh = convert_to_warp_mesh(trimesh_mesh.vertices, trimesh_mesh.faces, device=self._device)
-        BaseMultiMeshRayCaster.meshes[prim_key] = wp_mesh
+        self.meshes[prim_key] = wp_mesh
         logger.info(
             f"Read '{len(mesh_prims)}' mesh prims under path '{target_prim.GetPath()}' with"
             f" {len(trimesh_mesh.vertices)} vertices and {len(trimesh_mesh.faces)} faces."

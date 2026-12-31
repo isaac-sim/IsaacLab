@@ -85,10 +85,7 @@ its pose:
 
 .. code-block:: python
 
-    from isaaclab.sim import SimulationContext
-
-    sim = SimulationContext.instance()
-
+    # sim is the SimulationContext that the script created
     # note: the number of steps might vary depending on how complicated the scene is.
     for _ in range(12):
         sim.step_visualization()
