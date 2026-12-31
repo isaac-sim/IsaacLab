@@ -42,7 +42,6 @@ parser.add_argument(
 parser.add_argument("--log_interval", type=int, default=100, help="Steps between compact sensor summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
@@ -270,12 +269,11 @@ def main() -> None:
     """Run the multi-mesh ray-caster camera example."""
 
     sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = RaycasterSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
-        # design scene
-        scene_cfg = RaycasterSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
         scene = instantiate(scene_cfg, sim)
 
         if args_cli.asset_type == "objects":

@@ -80,7 +80,7 @@ def _make_env_and_bootstrap(task: str, device: str, active_cuda_gpus: str | None
     bootstrap = OvxrSessionBootstrap(cfg.sim, OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus))
     try:
         bootstrap.create_native_pair()
-        env = gym.make(task, cfg=cfg).unwrapped
+        env = gym.make(task, cfg=cfg, sim=bootstrap.simulation_context).unwrapped
         from isaaclab.envs import ManagerBasedRLEnv
 
         assert type(env) is ManagerBasedRLEnv

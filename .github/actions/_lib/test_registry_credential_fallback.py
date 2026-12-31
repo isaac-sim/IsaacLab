@@ -219,7 +219,7 @@ def test_helper_reports_when_nothing_matched(tmp_path: Path) -> None:
 
 
 def _run_hash(
-    tmp_path: Path, image: str, version: str, stub: str
+    tmp_path: Path, image: str, version: str, stub: str, *, manifests: dict[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
     bin_dir = tmp_path / "bin"
     _write_stub_docker(bin_dir, stub)
@@ -229,6 +229,10 @@ def _run_hash(
         subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True)
         (checkout / "Dockerfile").write_text("FROM scratch\n")
         subprocess.run(["git", "add", "Dockerfile"], cwd=checkout, check=True, capture_output=True)
+    for name, content in (manifests or {}).items():
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", name], cwd=checkout, check=True)
     script = tmp_path / "hash.sh"
     script.write_text(_step_body(_HASH_ACTION), encoding="utf-8")
     output = tmp_path / "github-output"
@@ -338,7 +342,7 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
                     for line in path.read_text().splitlines():
                         key, value = line.split("=", 1)
                         destination[prefix + key] = value
-            push = steps["Push deps tag"]
+            push = steps["Publish commit and dependency tags"]
             context = {**values, **{f"env.{key}": value for key, value in env.items()}}
             condition = re.sub(
                 r"\b(?:env|steps)\.[\w.-]+",
@@ -352,10 +356,28 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
             commands = trace.read_text().splitlines() if trace.exists() else []
             publications = [line for line in commands if line.startswith(("tag ", "push "))]
             assert publications == (
-                ["tag local:PR registry.example/lab:deps-PR", "push registry.example/lab:deps-PR"]
+                [
+                    "tag local:PR registry.example/lab:PR",
+                    "push registry.example/lab:PR",
+                    "tag local:PR registry.example/lab:deps-PR",
+                    "push registry.example/lab:deps-PR",
+                ]
                 if cache == "miss"
                 else []
             )
+
+
+def test_cleanup_only_removes_owned_docker_config(tmp_path: Path) -> None:
+    action = yaml.safe_load((_LIB_DIR.parent / "ecr-build-push-pull/action.yml").read_text())
+    cleanup = next(step["run"] for step in action["runs"]["steps"] if step["name"] == "Cleanup docker config")
+    config = tmp_path / "config"
+    config.mkdir()
+    env = {"DOCKER_CONFIG": str(config)}
+    subprocess.run(["bash", "-e", "-c", cleanup], env=env, check=True)
+    assert config.is_dir()
+    env["SETUP_DOCKER_CONFIG_OWNED"] = str(config)
+    subprocess.run(["bash", "-e", "-c", cleanup], env=env, check=True)
+    assert not config.exists()
 
 
 _PYPROJECT = '[project]\nname = "isaaclab"\nversion = "1.0.0"\ndependencies = ["torch==2.10.0"]\n'
@@ -366,21 +388,10 @@ _LOCK = (
 
 
 def _manifest_hash(tmp_path: Path, pyproject: str, lock: str) -> str:
-    """Hash a one-package repository with the action's file-hash block."""
-    repo = tmp_path / "repo"
-    (repo / "source" / "isaaclab").mkdir(parents=True, exist_ok=True)
-    (repo / "source" / "isaaclab" / "pyproject.toml").write_text(pyproject, encoding="utf-8")
-    (repo / "uv.lock").write_text(lock, encoding="utf-8")
-    (repo / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    lines = _step_body(_HASH_ACTION).splitlines()
-    pattern = next(line for line in lines if line.startswith("deps_manifest_pattern="))
-    start = next(index for index, line in enumerate(lines) if line.startswith("mapfile -t manifest_files"))
-    end = next(index for index, line in enumerate(lines) if line.startswith("deps_hash="))
-    script = "\n".join(["deps_files=(Dockerfile)", pattern, *lines[start:end], 'echo "${file_hash}"'])
-    result = subprocess.run(["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=True)
-    return result.stdout.strip()
+    manifests = {"source/isaaclab/pyproject.toml": pyproject, "uv.lock": lock}
+    result, output = _run_hash(tmp_path, "base", f"latest@{_DIGEST}", "exit 1", manifests=manifests)
+    assert result.returncode == 0, result.stderr
+    return output["hash"]
 
 
 def test_deps_hash_ignores_first_party_version_bumps(tmp_path: Path) -> None:

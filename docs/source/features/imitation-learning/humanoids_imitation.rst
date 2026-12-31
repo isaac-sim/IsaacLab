@@ -591,7 +591,7 @@ Regenerate older SDG recordings that lack these states. Install with ``--extra o
 
    uv run --extra mimic --extra ov python scripts/tools/replay_demos.py \
        --dataset_file ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 \
-       --device cuda:0 --viz none --reset_sim_buffer_each_episode --validate_states --validate_success_rate
+       --device cuda:0 --reset_sim_buffer_each_episode --validate_states --validate_success_rate
 
 The key parameters for locomanipulation dataset generation are:
 

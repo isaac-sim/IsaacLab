@@ -78,7 +78,7 @@ class TestSecurityDependencies(unittest.TestCase):
     def test_contract_workflows_use_hash_locked_dependencies(self):
         requirements = REPO_ROOT / "docker/test/requirements.txt"
         self.assertTrue(requirements.is_file())
-        for name in ("build.yaml", "kitless-docker.yml"):
+        for name in ("build.yaml", "base-docker.yml"):
             with self.subTest(workflow=name):
                 text = (REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
                 self.assertIn("uv pip sync --require-hashes --only-binary :all:", text)

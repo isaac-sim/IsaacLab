@@ -35,8 +35,7 @@ class PhysicsEvent(Enum):
     """Physics simulation lifecycle events.
 
     These are general events that apply across all physics backends.
-    Backend-specific events (e.g., PhysX step events, timeline events) are handled
-    by the respective manager classes via their own event enums (e.g., IsaacEvents).
+    Backend-specific events are handled by the respective manager classes via their own event enums.
 
     Lifecycle order: MODEL_INIT -> PHYSICS_READY -> STOP
     """
@@ -116,10 +115,10 @@ class OwnedCallback:
 
 
 def _active_manager(cls: type[PhysicsManager]) -> PhysicsManager | None:
-    """Return the active simulation's manager if it is an instance of *cls*."""
+    """Return the manager of the current stage's simulation if it is an instance of *cls*."""
     from ..sim.simulation_context import SimulationContext  # noqa: PLC0415
 
-    manager = getattr(SimulationContext.instance(), "backend_manager", None)
+    manager = getattr(SimulationContext.from_stage(), "backend_manager", None)
     return manager if isinstance(manager, cls) else None
 
 
@@ -135,7 +134,7 @@ class _PhysicsManagerMeta(ABCMeta):
     """Forward deprecated class-level runtime access to the active simulation's manager.
 
     Runtime methods and state are per instance. Class-level calls such as ``NewtonManager.forward()`` keep
-    working with a :class:`DeprecationWarning` by binding to ``SimulationContext.instance().backend_manager``.
+    working with a :class:`DeprecationWarning` by binding to ``SimulationContext.from_stage().backend_manager``.
     Instance access and explicit unbound calls with any manager (``Manager.method(manager, ...)``) are unaffected.
     """
 
@@ -637,7 +636,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         how perspective video frames are captured when no visualizer is active.
 
         Returns:
-            ``"kit"`` for backends that use Kit/Replicator (e.g. :class:`~isaaclab_isaacsim.physics.PhysxManager`),
             ``"newton"`` for backends that use a headless Newton GL viewer
             (e.g. :class:`~isaaclab_newton.physics.NewtonManager`),
             or ``None`` if the backend does not support perspective video capture.

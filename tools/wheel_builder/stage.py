@@ -22,10 +22,12 @@ def stage_package(repo_root: Path, stage_dir: Path, version: str) -> None:
     shutil.rmtree(stage_dir, ignore_errors=True)
     package_dir.mkdir(parents=True)
 
-    shutil.copytree(repo_root / "apps", package_dir / "apps")
     shutil.copytree(repo_root / "examples", package_dir / "examples")
     shutil.copytree(repo_root / "source", package_dir / "source")
     shutil.copytree(repo_root / "tools" / "template", package_dir / "tools" / "template")
+    # Projects generated from the wheel reuse the checkout's uv settings. The package root must not hold this file,
+    # because the CLI recognizes a source checkout by it.
+    shutil.copy2(repo_root / "pyproject.toml", package_dir / "tools" / "template")
     for script in (
         "scripts/reinforcement_learning/train.py",
         "scripts/reinforcement_learning/train_multigpu.py",
@@ -37,10 +39,6 @@ def stage_package(repo_root: Path, stage_dir: Path, version: str) -> None:
         destination = package_dir / script
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo_root / script, destination)
-
-    for directory in (package_dir / "apps").rglob("*"):
-        if directory.is_dir():
-            (directory / "__init__.py").touch()
 
     core_package = package_dir / "source" / "isaaclab" / "isaaclab"
     shutil.copytree(core_package, package_dir, dirs_exist_ok=True)
@@ -76,6 +74,9 @@ def stage_package(repo_root: Path, stage_dir: Path, version: str) -> None:
         shutil.rmtree(egg_info_dir, ignore_errors=True)
     for bytecode_file in stage_dir.rglob("*.pyc"):
         bytecode_file.unlink()
+
+    # Package-data globs skip hidden files, such as the project template's .gitignore and .vscode folder.
+    (stage_dir / "MANIFEST.in").write_text("graft src/isaaclab/tools/template\n", encoding="utf-8")
 
     subprocess.run(
         [

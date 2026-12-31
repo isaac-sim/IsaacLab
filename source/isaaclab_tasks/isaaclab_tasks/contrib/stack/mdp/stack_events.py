@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 import torch
 import warp as wp
-from isaaclab_newton.assets.articulation.kernels import update_default_joint_values
 
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
@@ -29,6 +28,8 @@ def set_default_joint_pose(
     default_pose: torch.Tensor,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ):
+    from isaaclab_newton.assets.articulation.kernels import update_default_joint_values
+
     # Set the default pose for robots in all envs
     asset = env.scene[asset_cfg.name]
     # Convert default_pose to 1D array and create joint indices

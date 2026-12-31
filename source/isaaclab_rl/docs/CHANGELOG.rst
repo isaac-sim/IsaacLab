@@ -3,6 +3,46 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.2 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``--checkpoint <run directory>`` in RSL-RL play and export and in TorchRL play. Play could load a sibling run
+  whose name extends the directory name and failed for a trailing slash or a relative path, and RSL-RL export failed
+  for any run directory. All three now load the newest checkpoint in that directory, as training does.
+
+
+7.0.1 (2026-12-25)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed symmetry compilation for articulations with repeated body names.
+
+
+7.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Shared configuration traversal for checkpoint renderer discovery while excluding visualizer streaming cameras.
+* Reduced redundant computation in TorchRL PPO training and added optional CUDA graph compilation
+  of the minibatch loss with ``agent.compile_loss=true``.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the unused ``--disable_fabric`` option from play and simple agents. Omit the flag when
+  launching them.
+* **Breaking:** Removed support for ``--kit_args`` in the entrypoint dispatcher. Omit this option when launching tasks.
+* **Breaking:** Removed :func:`~isaaclab_rl.entrypoints.common.enable_cameras_for_video`. Camera rendering no longer needs a
+  launcher flag.
+
+
 6.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~
 

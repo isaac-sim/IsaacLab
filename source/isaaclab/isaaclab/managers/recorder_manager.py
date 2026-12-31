@@ -16,6 +16,7 @@ import warp as wp
 from prettytable import PrettyTable
 
 from ..utils import configclass, instantiate
+from ..utils.configclass import config_items
 from ..utils.datasets import EpisodeData, HDF5DatasetFileHandler
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import RecorderTermCfg
@@ -534,12 +535,7 @@ class RecorderManager(ManagerBase):
 
     def _prepare_terms(self):
         """Prepares a list of recorder terms."""
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             # skip non-term settings
             if term_name in [
                 "dataset_file_handler_class_type",

@@ -71,8 +71,6 @@ class RigidObjectData(BaseRigidObjectData):
         #  and the data container. This is important to avoid memory leaks.
         self._root_view: ArticulationView = weakref.proxy(root_view)
 
-        # Set initial time stamp
-        self._sim_timestamp = 0.0
         self._is_primed = False
 
         # Bind ``GRAVITY_VEC_W`` to Newton's per-env ``model.gravity`` (m/s^2) so
@@ -124,13 +122,8 @@ class RigidObjectData(BaseRigidObjectData):
         Args:
             dt: The time step for the update. This must be a positive value.
         """
-        # update the simulation timestamp
-        self._sim_timestamp += dt
         # Replaying an outer capture of the step skips the backend's timestamp increments, so invalidate here.
         self._backend_manager.backend.timestamp += 1
-        # Trigger an update of the body com acceleration buffer at a higher frequency
-        # since we do finite differencing.
-        self.body_com_acc_w
 
     def _reset_pose(self) -> None:
         """Invalidate pose-dependent caches after an authoritative state write."""
@@ -395,26 +388,9 @@ class RigidObjectData(BaseRigidObjectData):
 
         Shape is (num_instances, 1), dtype = wp.spatial_vectorf. In torch this resolves to (num_instances, 1, 6).
         This quantity is the acceleration of the rigid bodies' center of mass frame relative to the world.
+
+        Averaged over the last Newton backend step, including any internal decimation.
         """
-        if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            # Finite-difference over the elapsed time, which spans the decimation when Newton owns it.
-            time_elapsed = self._sim_timestamp - self._body_com_acc_w.timestamp
-            wp.launch(
-                shared_kernels.derive_body_acceleration_from_body_com_velocities,
-                dim=(self._num_instances, 1),
-                device=self.device,
-                inputs=[
-                    self._sim_bind_body_com_vel_w,
-                    time_elapsed,
-                    self._previous_body_com_vel,
-                ],
-                outputs=[
-                    self._body_com_acc_w.data,
-                ],
-            )
-            # set the buffer data and timestamp
-            self._body_com_acc_w.timestamp = self._sim_timestamp
-            # update the previous velocity
         return self._body_com_acc_w_ta
 
     @property
@@ -843,7 +819,8 @@ class RigidObjectData(BaseRigidObjectData):
         self._num_instances = self._root_view.count
         self._num_bodies = self._root_view.link_count
 
-        model, state = self._backend_manager.backend.model, self._backend_manager.backend.state_0
+        backend = self._backend_manager.backend
+        model, state = backend.model, backend.state_0
         # -- root properties
         if self._root_view.is_fixed_base:
             self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0, 0]
@@ -859,6 +836,7 @@ class RigidObjectData(BaseRigidObjectData):
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, 0]
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]
@@ -882,24 +860,18 @@ class RigidObjectData(BaseRigidObjectData):
         super()._create_buffers()
         num_instances, device = self._num_instances, self.device
         body_shape = (num_instances, 1)
-        # Initialize history for finite differencing. If the rigid object is fixed, the root com velocity is not
-        # available, so we use zeros.
+        # Fixed objects have no root COM velocity.
         if self._root_view.get_root_velocities(self._backend_manager.backend.state_0) is None:
             logger.warning(
                 "Failed to get root com velocity. If the rigid object is fixed, this is expected. "
                 "Setting root com velocity to zeros."
             )
             self._sim_bind_root_com_vel_w = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
-            self._sim_bind_body_com_vel_w = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
+            self._sim_bind_body_com_vel_w = self._sim_bind_root_com_vel_w.reshape(body_shape)
         # -- default root pose and velocity
         self._default_root_pose = wp.zeros((num_instances,), dtype=wp.transformf, device=device)
         self._default_root_vel = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
         self._default_root_state = None  # lazily allocated by deprecated default_root_state property
-
-        # Initialize history for finite differencing
-        self._previous_body_com_vel = wp.clone(
-            self._root_view.get_link_velocities(self._backend_manager.backend.state_0)
-        )[:, 0]
 
         # Initialize the lazy buffers.
         # -- link frame w.r.t. world frame
@@ -908,7 +880,6 @@ class RigidObjectData(BaseRigidObjectData):
         self._heading_w = TimestampedBuffer()
         # -- com frame w.r.t. world frame
         self._root_com_pose_w = TimestampedBuffer()
-        self._body_com_acc_w = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.spatial_vectorf, device=device))
         self._body_com_pose_b = TimestampedBuffer()
         # Empty memory pre-allocations
         self._root_state_w = None
@@ -930,7 +901,7 @@ class RigidObjectData(BaseRigidObjectData):
 
         self._default_root_pose_ta = ProxyArray(self._default_root_pose)
         self._default_root_vel_ta = ProxyArray(self._default_root_vel)
-        self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
+        self._body_com_acc_w_ta = ProxyArray(self._sim_bind_body_com_acc_w)
 
         # Deprecated state properties and component views are allocated on first access.
         self._root_link_lin_vel_b_ta: ProxyArray | None = None

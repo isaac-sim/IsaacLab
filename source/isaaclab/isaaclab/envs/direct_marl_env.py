@@ -26,7 +26,15 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import ActionType, AgentID, EnvStepReturn, ObsType, StateType, _apply_deprecated_viewer_cfg
+from .common import (
+    ActionType,
+    AgentID,
+    EnvStepReturn,
+    ObsType,
+    StateType,
+    _apply_deprecated_viewer_cfg,
+    batch_startup_gc,
+)
 from .direct_marl_env_cfg import DirectMARLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
 from .utils.video_recorder import VideoRecorder
@@ -62,6 +70,7 @@ class DirectMARLEnv(gym.Env):
     }
     """Metadata for the environment."""
 
+    @batch_startup_gc()
     def __init__(self, cfg: DirectMARLEnvCfg, render_mode: str | None = None, **kwargs):
         """Initialize the environment.
 
@@ -69,10 +78,6 @@ class DirectMARLEnv(gym.Env):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True
@@ -97,17 +102,14 @@ class DirectMARLEnv(gym.Env):
         _apply_deprecated_viewer_cfg(self.cfg)
 
         # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            raise RuntimeError("Simulation context already exists. Cannot create a new one.")
+        self.sim: SimulationContext = SimulationContext(self.cfg.sim)
 
-        # From this point on, if __init__ fails we must tear down the SimulationContext
-        # singleton so that callers (tests, training loops) can retry or proceed.
+        # From this point on, if __init__ fails we must close the SimulationContext
+        # so that callers (tests, training loops) can retry or proceed.
         try:
             self._init_sim(render_mode, **kwargs)
         except Exception:
-            self.sim.clear_instance()
+            self.sim.close()
             raise
         self._is_closed = False
 
@@ -115,7 +117,7 @@ class DirectMARLEnv(gym.Env):
         """Complete environment initialization after the SimulationContext is created.
 
         Separated from :meth:`__init__` so that the caller can tear down the
-        :class:`SimulationContext` singleton if this method raises.
+        :class:`SimulationContext` if this method raises.
         """
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -160,7 +162,6 @@ class DirectMARLEnv(gym.Env):
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
         logger.info("Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start", activity="Starting physics"):
             # since the reset can trigger callbacks which use the stage,
@@ -191,13 +192,6 @@ class DirectMARLEnv(gym.Env):
 
         # initialize data and constants
         self._sim_step_counter = 0
-        # -- controls camera/Kit rendering in step().
-        # When False, the Kit app loop (app.update()) and camera/RTX sensor updates are
-        # skipped, but standalone visualizers (Newton, Rerun, Viser) continue to update.
-        # This is because Kit bundles camera rendering with its app loop and the two
-        # cannot be separated.  Non-Kit visualizers have independent step() methods
-        # that do not trigger camera or GUI updates, so they remain active.
-        self.render_enabled: bool = True
         # -- counter for curriculum
         self.common_step_counter = 0
         # -- init buffers
@@ -227,7 +221,6 @@ class DirectMARLEnv(gym.Env):
 
             if "startup" in self.event_manager.available_modes:
                 self.event_manager.apply(mode="startup")
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
 
         logger.info("Completed setting up the environment...")
 
@@ -296,7 +289,8 @@ class DirectMARLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
+        steps = self.max_episode_length_s / self.step_dt
+        return math.ceil(steps - 2 * math.ulp(steps))
 
     """
     Space methods
@@ -350,9 +344,6 @@ class DirectMARLEnv(gym.Env):
         indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
         self._reset_idx(indices)
         self.sim.forward()
-        if self.has_rtx_sensors:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
 
         # update observations and the list of current agents (sorted as in possible_agents)
         self.obs_dict = self._compute_observations()
@@ -378,17 +369,6 @@ class DirectMARLEnv(gym.Env):
         4. Reset environments that have terminated or reached the maximum episode length.
         5. Apply interval events if they are enabled.
         6. Compute observations.
-
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
 
         Args:
             actions: The actions to apply on the environment (keyed by the agent ID).
@@ -421,9 +401,8 @@ class DirectMARLEnv(gym.Env):
             self._apply_action()
             self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
-                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -454,9 +433,6 @@ class DirectMARLEnv(gym.Env):
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
             self.sim.forward()
-            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -530,8 +506,7 @@ class DirectMARLEnv(gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again since step already rendered
-        if not self.has_rtx_sensors and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
@@ -574,7 +549,7 @@ class DirectMARLEnv(gym.Env):
                 del self.event_manager
             del self.scene
 
-            self.sim.clear_instance()
+            self.sim.close()
 
             # Drop the per-agent observation/action space objects. gymnasium's wrapper
             # chain keeps the env referenced past close, so without this they leak — and

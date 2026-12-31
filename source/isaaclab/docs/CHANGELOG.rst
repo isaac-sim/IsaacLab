@@ -3,6 +3,215 @@ Changelog
 
 .. towncrier release notes start
 
+65.0.0 (2026-12-31)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab.sim.SimulationContext.from_stage` to find the simulation that owns a USD stage, and
+  :meth:`~isaaclab.sim.SimulationContext.open_simulations` to list the simulations that are not closed.
+* Added :func:`~isaaclab.utils.math.rigid_body_wrench_transform` and :func:`~isaaclab.utils.math.subtract_frame_velocities`.
+  Made the point offset and rotation independently optional in :func:`~isaaclab.utils.math.rigid_body_twist_transform`.
+* Added the ``collect`` argument of :meth:`SimulationContext.close` to leave the garbage collection to Python.
+
+Changed
+^^^^^^^
+
+* Mimic now reads :class:`~isaaclab.envs.SubTaskConstraintConfig` directly. The generator owns the per-attempt
+  state previously assembled by ``generate_runtime_subtask_constraints()``.
+* Articulations now publish body acceleration together with pose and velocity in public link order.
+* Changed :class:`~isaaclab.sim.SimulationContext` to hold no global instance. Environments no longer raise when another
+  simulation is open, and a simulation is kept until :meth:`~isaaclab.sim.SimulationContext.close`, also when the script
+  drops it.
+* Changed :meth:`~isaaclab.sim.SimulationContext.reset` and :class:`~isaaclab.scene.InteractiveScene` to work on the
+  stage of their own simulation when another stage is the current one.
+* Changed the :class:`~isaaclab.sim.SimulationContext` constructor to close the simulation when creating a visualizer
+  fails.
+* **Breaking:** Changed :attr:`~isaaclab.sensors.RayCaster.meshes` from a class variable to an attribute that the ray
+  casters of one simulation share, so that simulations with a mesh at the same path do not mix them up. Read it from a
+  sensor instead of the class.
+* Changed :class:`~isaaclab.envs.ManagerBasedEnv` to initialize its events and managers on the stage of its own
+  simulation.
+* **Breaking:** Changed ``SimulationContext.clear_stage()`` to an instance method. Call ``sim.clear_stage()`` to
+  clear that simulation's stage even when another stage is current.
+* Reduced repeated cyclic garbage collection during environment construction for direct and manager-based tasks.
+* Deferred Matplotlib loading until a depth image needs a color map.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``SimulationContext.instance()``. Use the simulation of the environment, scene or asset, such as
+  ``env.sim``, or :meth:`~isaaclab.sim.SimulationContext.from_stage` in functions that work on a USD stage.
+* **Breaking:** Removed ``SimulationContext.clear_instance()``. Call :meth:`~isaaclab.sim.SimulationContext.close` on
+  the simulation instead.
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL training benchmarks reporting a checkpoint from a similarly named run.
+* Fixed ``euler_xyz_from_quat`` losing the remaining rotation at gimbal lock (pitch ±π/2). Torch and Warp assign that rotation to roll and set yaw to zero.
+* Fixed :func:`~isaaclab.envs.mdp.terminations.bad_orientation` missing some upside-down roots when rounding pushed
+  the projected gravity outside the domain of ``acos``.
+* Fixed :class:`~isaaclab.devices.HaplyDevice` reporting a half turn about the z-axis instead of the identity
+  orientation until the VerseGrip sent its first orientation.
+* Fixed :class:`~isaaclab.envs.mdp.randomize_joint_parameters` adding to or scaling the armature that was set when
+  the term first ran, instead of the default cached when the term was created. The term no longer emits deprecation
+  warnings.
+* Fixed ``isaaclab --new`` failing from an installed Isaac Lab wheel, which left out the project template's hidden
+  files. Projects generated from a wheel now also get Isaac Lab's uv platforms, package indexes, dependency
+  overrides and sources, as projects generated from a source checkout do. Without them ``uv sync`` could not
+  resolve the project, and Windows would have received the CPU-only PyTorch build.
+* Fixed generated projects failing their own ``pre-commit run --all-files``, because ``pyproject.toml`` ended
+  with a blank line.
+* Fixed assets, cameras, visibility edits and frame views targeting the current USD stage when given a different one.
+* Fixed prim queries on standalone USD stages without a simulation.
+* Fixed operational-space control to measure the force exerted by the tool, account for root rotation in tool velocity,
+  and keep the commanded wrench at the tool when the task frame moves.
+
+
+64.0.0 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Isaac Sim-based Docker image. ``docker/Dockerfile.base`` and the ``base`` profile now
+  provide the image formerly named ``kitless``. Replace the ``kitless`` profile with ``base``, and rebuild the image.
+* **Breaking:** Removed ``isaaclab.cli.prebundles`` and ``isaaclab.cli.utils.extract_isaacsim_path``, which only
+  served Isaac Sim installations. Use ``sys.executable`` in place of ``extract_python_exe()``.
+
+Fixed
+^^^^^
+
+* Fixed :attr:`~isaaclab.envs.ManagerBasedRLEnv.max_episode_length`, :attr:`~isaaclab.envs.DirectRLEnv.max_episode_length`
+  and :attr:`~isaaclab.envs.DirectMARLEnv.max_episode_length` being one step too long when the episode length is a
+  multiple of the step time that does not divide exactly in floating point, e.g. 121 instead of 120 steps for
+  ``episode_length_s=3.6`` with ``sim.dt=0.005`` and ``decimation=6``.
+* Fixed cluster jobs failing to find ``.env.cluster`` because the code sync skipped the Docker environment files.
+
+
+63.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :class:`~isaaclab.utils.configclass.ConfigGraph` for indexing alternatives and materializing independent configurations while preserving shared references.
+
+Changed
+^^^^^^^
+
+* Camera settings use the nested configuration type declared by the selected renderer.
+* **Breaking:** Renderer configs declare ``supported_outputs``. Query layouts on the renderer instance.
+* Keep class variables out of serialized configuration.
+* **Breaking:** Made the total-force and aggregate-friction properties of
+  :class:`~isaaclab.sensors.BaseContactSensorData` abstract. Custom contact sensor backends must implement
+  ``net_forces_w``, ``net_forces_w_history``, ``force_matrix_w``, ``force_matrix_w_history`` and ``friction_forces_w``.
+* **Breaking:** ``launch_simulation`` yields the resolved input tree. When passing a simulation config,
+  use ``as sim_cfg`` and read ``sim_cfg.physics``. Bare physics configs still yield the selected backend.
+* **Breaking:** Removed ``launcher_type`` and ``SimulationLauncher``.
+  Manage external resources with a context manager around ``launch_simulation``.
+* **Breaking:** ``validate_launch`` now previews the selected consumers without modifying configuration.
+  Use ``launch_simulation`` to apply selections. Viewer cameras belong to the launch scope.
+* **Breaking:** Omit ``--viz`` to run headlessly, including demos. The deprecated ``--viz none`` still works for one release.
+  Pass ``--viz newton`` to open a viewer and ``--video`` to record SONIC.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``isaaclab --isaacsim_source``, ``isaaclab --sim`` and the handling of a linked ``_isaac_sim``
+  directory. Python commands always run in the active environment; delete any existing ``_isaac_sim`` link.
+* **Breaking:** Removed the ``--isaac_path`` option of ``isaaclab --editor`` and the Isaac Sim parameters of
+  :func:`~isaaclab.utils.editor.setup_editor` and :func:`~isaaclab.utils.editor.build_extra_paths`.
+  Omit simulator paths and pass ``verbose`` by keyword.
+* **Breaking:** Removed ``extract_isaacsim_exe``, ``is_isaac_sim_source_build`` and ``runs_isaac_sim_python`` from
+  ``isaaclab.cli.utils``, and ``resolve_isaacsim_dir`` and ``read_isaacsim_extra_paths`` from
+  :mod:`isaaclab.utils.editor`. Remove calls to them; Isaac Sim is no longer supported.
+* **Breaking:** Removed ``isaaclab.cloner.disabled_fabric_change_notifies``, which had no effect without Kit.
+  Remove the context manager from custom cloning code.
+
+Fixed
+^^^^^
+
+* Fixed configuration handling of native callable defaults, callable references and objects in nested sequences,
+  and array and byte payloads during dictionary updates.
+* Fixed ``isaaclab list_envs --show_presets`` printing nothing for minutes. It now reports which task it is resolving on stderr.
+* Fixed height field sampling so noise stops at the last allowed step, stone heights span a symmetric range,
+  and obstacle sides can take every grid width including fixed widths. Clear cached terrains to regenerate them.
+
+
+62.0.0 (2026-12-25)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced generated OVPhysX suffixes in public body names with authored names.
+  Use ``find_bodies("./gripper/base_link")`` to select one link or ``find_bodies("base_link")``
+  for all matches. Use ``body_paths`` to disambiguate repeated names in ``body_ordering``.
+
+
+61.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`isaaclab.utils.warp.ProxyArray.from_torch` to wrap a tensor that ``.torch`` then returns itself, so
+  that autograd follows the values that Torch code writes through one and reads through the other.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Kit backend and the remaining Kit experience. The ``isaaclab_isaacsim`` package
+  remains an empty stub. Use ``isaaclab_ov`` for OVPhysX.
+  Asset downloads use the US endpoint by default. Set ``ISAACSIM_ASSET_ROOT`` to use a local mirror.
+* **Breaking:** Removed :class:`~isaaclab.app.AppLauncher`, :func:`~isaaclab.app.sim_launcher.fuse_kit_args` and the Kit launcher
+  arguments ``--experience``, ``--kit_args`` and ``--enable_cameras``. ``require_kit`` is no longer accepted by
+  :func:`~isaaclab.app.launch_simulation`, and :func:`~isaaclab.app.validate_launch` now returns only the configs.
+* **Breaking:** Removed the ``physx`` (``isaaclab_isaacsim``) backend from the asset, sensor and frame-view factories and from the
+  benchmark physics and asset-suite choices. Use ``newton`` or ``ovphysx``.
+* **Breaking:** Removed the Kit extension helpers :func:`~isaaclab.sim.utils.enable_extension`,
+  :func:`~isaaclab.sim.utils.disable_extension` and :func:`~isaaclab.sim.utils.get_extension_path`, and
+  :func:`~isaaclab.utils.version.get_isaac_sim_version`, ``isaaclab.bootstrap_kernel`` and
+  ``SettingsManager``. Select GPUs with ``SimulationCfg.device`` or ``--device``. Bare ``cuda`` selects GPU 0.
+* **Breaking:** Removed the simulation settings accessors, ``has_gui``, ``has_offscreen_render``, and
+  ``ViewerCfg.cam_prim_path``. Use ``needs_visualization_step`` for periodic viewer updates and
+  ``can_render_rgb_array()`` for capture availability. Backend launchers now implement ``close()`` without an exit code.
+* **Breaking:** Removed ``skip_app_pumping``, ``pumps_app_update()``, ``render_enabled``, ``has_rtx_sensors``,
+  ``rerender_on_reset``, ``num_rerenders_on_reset`` and ``wait_for_textures``. Camera sensors refresh on demand
+  after reset. Omit these options from environment configurations.
+* **Breaking:** Removed the Kit marker backend of :class:`~isaaclab.markers.VisualizationMarkers`, the Kit prim-deletion callback of
+  assets and sensors, and the Kit stage backend of :class:`~isaaclab.sim.SimulationContext`.
+* **Breaking:** Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
+  ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
+  and the Kit and Isaac Sim entries of the benchmark version metadata. Pass the ``backend_type`` alias
+  by keyword so a positional frametime flag cannot be mistaken for a formatter.
+* **Breaking:** Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
+  :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
+  on the USD stage.
+* **Breaking:** Removed ``SimulationCfg.use_fabric``. Omit this setting when creating the simulation
+  configuration.
+
+Fixed
+^^^^^
+
+* Fixed required-field validation for callable objects, mesh converters and declared private fields.
+  Validation now skips runtime function state and reports missing fields at the first path to each shared object.
+* Fixed repeated resolution of shared scene entities and prevented discarded term settings from hiding later
+  scene selections. Managers now finalize selections after all class terms are constructed.
+* Fixed :func:`~isaaclab.envs.mdp.reset_scene_to_default` leaving every
+  :class:`~isaaclab.assets.RigidObjectCollection` where the last episode ended. The event now restores the default
+  poses and velocities of the collection's objects, as it does for the other assets.
+* Fixed :meth:`~isaaclab.scene.InteractiveScene.get_state` and :meth:`~isaaclab.scene.InteractiveScene.reset_to`
+  ignoring every :class:`~isaaclab.assets.RigidObjectCollection`, so recorded episodes lost the poses and velocities
+  of its objects and could not be replayed from them. The state now holds them under ``rigid_object_collection``.
+  Restoring a state recorded without this entry into a scene with a collection raises a ``KeyError``, so datasets of
+  such scenes must be recorded again.
+* Fixed :class:`~isaaclab.envs.mdp.UniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.
+
+
 60.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~~
 

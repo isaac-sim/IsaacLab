@@ -20,9 +20,6 @@ import argparse
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Pick and lift state machine for cabinet environments.")
-parser.add_argument(
-    "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-)
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 add_launcher_args(parser)
 # parse the arguments, forwarding unrecognized ones as Hydra-style task config overrides
@@ -267,7 +264,6 @@ def main():
         "IsaacContrib-Open-Drawer-Franka-IK-Abs",
         device=args_cli.device,
         num_envs=args_cli.num_envs,
-        use_fabric=not args_cli.disable_fabric,
         overrides=hydra_overrides,
     )
     with launch_simulation(env_cfg, args_cli):

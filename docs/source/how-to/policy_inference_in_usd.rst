@@ -32,11 +32,10 @@ following changes to the config before passing it to the ``ManagerBasedRLEnv``.
    .. literalinclude:: ../../../scripts/tutorials/03_envs/policy_inference_in_usd.py
       :language: python
       :linenos:
-      :emphasize-lines: 48-55
+      :emphasize-lines: 48-54
 
 
-The policy loads on the environment's device, so ``--device`` selects both. The script disables
-Fabric only when ``--device cpu`` is given.
+The policy loads on the environment's device, so ``--device`` selects both.
 The height scanner starts below the warehouse roof so its downward rays measure the floor.
 
 Keep the same physics preset for training, export, and inference. The commands below use

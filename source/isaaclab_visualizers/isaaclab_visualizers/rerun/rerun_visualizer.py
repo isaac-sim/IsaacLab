@@ -44,7 +44,6 @@ logger = logging.getLogger(__name__)
 
 
 _BACKEND_DISPLAY_NAMES = {
-    "physx": "PhysX",
     "ovphysx": "OVPhysX",
     "newton": "Newton MJWarp",
 }

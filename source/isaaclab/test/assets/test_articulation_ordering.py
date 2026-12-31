@@ -20,11 +20,7 @@ from isaaclab.assets.articulation.ordering import (
     build_articulation_name_map,
     parse_articulation_ordering_convention,
 )
-from isaaclab.assets.articulation.ordering_resolvers import (
-    _resolve_articulation_convention_name_ordering,
-    _resolve_articulation_ordering_names,
-    get_articulation_name_ordering,
-)
+from isaaclab.assets.articulation.ordering_resolvers import get_articulation_name_ordering
 
 sim_stub = types.ModuleType("isaaclab.sim")
 
@@ -93,56 +89,9 @@ def test_parse_articulation_ordering_convention_rejects_unknown_string() -> None
         parse_articulation_ordering_convention("backend")
 
 
-@pytest.mark.parametrize("entrypoint", ["resolve_names", "resolve_convention", "get_ordering"])
-def test_ordering_resolvers_reject_invalid_kind(entrypoint: str) -> None:
-    """Reject a misspelled element kind at each distinct resolver validation site.
-
-    ``get_articulation_name_ordering`` validates ``kind`` before parsing the convention, so its
-    ``physx``/``mjwarp``/``robot_schema`` aliases all reach one guard; a single public call covers
-    them.
-    """
-
-    class _Articulation:
-        __backend_name__ = "physx"
-        backend_joint_names = ("joint",)
-        backend_body_names = ("body",)
-
-    articulation = _Articulation()
-    with pytest.raises(ValueError, match="kind must be 'joint' or 'body'; got 'dof'"):
-        if entrypoint == "resolve_names":
-            _resolve_articulation_ordering_names(
-                kind="dof",  # type: ignore[arg-type]
-                backend_names=("joint",),
-                ordering=None,
-                active_backend_name="physx",
-            )
-        elif entrypoint == "resolve_convention":
-            _resolve_articulation_convention_name_ordering(
-                articulation=articulation,
-                convention="physx",
-                kind="dof",  # type: ignore[arg-type]
-            )
-        else:
-            get_articulation_name_ordering(articulation, "physx", kind="dof")  # type: ignore[arg-type]
-
-
-def test_articulation_element_kind_registry_enforces_singletons() -> None:
-    """Resolve and enumerate registered kinds while rejecting duplicate labels."""
-    kind_cls = ordering_resolvers._ArticulationElementKind
-
-    assert kind_cls.resolve("joint") is ordering_resolvers._JOINT_KIND
-    assert kind_cls.resolve(ordering_resolvers._BODY_KIND) is ordering_resolvers._BODY_KIND
-    assert kind_cls.all() == (ordering_resolvers._JOINT_KIND, ordering_resolvers._BODY_KIND)
-
-    with pytest.raises(ValueError, match="duplicate articulation element kind 'joint'"):
-        kind_cls(
-            label="joint",
-            backend_names_attr="backend_joint_names",
-            relationship_name="isaac:physics:robotJoints",
-            name_override_attrs=("isaac:NameOverride", "isaac:nameOverride"),
-            config_field="joint_ordering",
-            matches_backend_spelling=True,
-        )
+def test_invalid_axis_rejected_before_discovery() -> None:
+    with pytest.raises(ValueError, match="kind must be 'joint' or 'body'"):
+        get_articulation_name_ordering(None, "physx", kind="dof")  # type: ignore[arg-type]
 
 
 def test_apply_articulation_ordering_preset_sets_joint_and_body_ordering() -> None:
@@ -183,106 +132,16 @@ def test_build_articulation_name_map_reports_non_string_name_element() -> None:
         )
 
 
-@pytest.mark.parametrize("sequence_type", [list, tuple])
-def test_resolve_articulation_ordering_names_accepts_list_and_tuple(sequence_type) -> None:
-    """Resolve explicit orderings from both plain sequence forms, normalized to a tuple."""
-    user_names = _resolve_articulation_ordering_names(
-        kind="joint",
-        backend_names=("joint_0", "joint_1", "joint_2"),
-        ordering=sequence_type(["joint_2", "joint_0", "joint_1"]),
-        active_backend_name="physx",
-    )
-
-    assert user_names == ("joint_2", "joint_0", "joint_1")
-    assert type(user_names) is tuple
+@pytest.mark.parametrize("ordering", [UserList(["base", "foot"]), ("base", 7), 7, b"base"])
+def test_invalid_explicit_ordering_rejected_at_initialization(ordering) -> None:
+    articulation = _make_ordering_resolution_articulation(body_ordering=ordering, is_fixed_base=False)
+    with pytest.raises(TypeError, match="body_ordering"):
+        BaseArticulation._resolve_and_install_ordering_maps(articulation)
 
 
-def test_resolve_articulation_ordering_names_rejects_generic_sequence() -> None:
-    """Reject explicit orderings that are not plain lists or tuples."""
-    with pytest.raises(
-        TypeError, match=r"joint_ordering must be a name list or tuple, convention string/enum, or None"
-    ):
-        _resolve_articulation_ordering_names(
-            kind="joint",
-            backend_names=("joint_0", "joint_1", "joint_2"),
-            ordering=UserList(["joint_2", "joint_0", "joint_1"]),
-            active_backend_name="physx",
-        )
-
-
-def test_resolve_articulation_ordering_names_reports_non_string_element() -> None:
-    """Report the location and type of invalid explicit ordering elements."""
-    with pytest.raises(TypeError) as exc_info:
-        _resolve_articulation_ordering_names(
-            kind="joint",
-            backend_names=("joint_0", "joint_1", "joint_2"),
-            ordering=("joint_1", 7),
-            active_backend_name="physx",
-        )
-
-    assert str(exc_info.value) == "joint_ordering element 1 must be str; got 7 (int)."
-
-
-@pytest.mark.parametrize(
-    ("ordering", "type_name"),
-    [
-        pytest.param(7, "int", id="scalar-int"),
-        pytest.param(b"joint_0", "bytes", id="bytes-like"),
-    ],
-)
-def test_resolve_articulation_ordering_names_reports_unsupported_type(ordering, type_name: str) -> None:
-    """Report the offending type for unsupported scalar orderings.
-
-    All unsupported scalars hit one ``else`` branch, so a plain scalar and a bytes-like value -- which
-    must not be silently iterated into per-character names -- pin the rule and its error message.
-    """
-    with pytest.raises(TypeError) as exc_info:
-        _resolve_articulation_ordering_names(
-            kind="joint",
-            backend_names=("joint_0", "joint_1", "joint_2"),
-            ordering=ordering,
-            active_backend_name="physx",
-        )
-
-    assert str(exc_info.value) == (
-        f"joint_ordering must be a name list or tuple, convention string/enum, or None; got {type_name}."
-    )
-
-
-def test_resolve_articulation_ordering_names_keeps_matching_backend_preset_identity() -> None:
-    """Resolve same-backend symbolic presets without requiring traversal helpers."""
-
-    class _Articulation:
-        __backend_name__ = "physx"
-        __backend_native_orderings__ = ("physx",)
-
-    user_names = _resolve_articulation_ordering_names(
-        kind="body",
-        backend_names=("base", "left_foot", "right_foot"),
-        ordering=ArticulationOrderingConvention.PHYSX,
-        active_backend_name="physx",
-        articulation=_Articulation(),
-    )
-
-    assert user_names == ("base", "left_foot", "right_foot")
-
-
-@pytest.mark.parametrize(
-    ("convention", "builder_name"),
-    [
-        ("physx", "_get_physx_names_from_newton_usd_builder"),
-        ("mjwarp", "_get_mjwarp_names_from_newton_usd_builder"),
-    ],
-)
-def test_backend_native_orderings_declaration_drives_identity_fast_path(
-    monkeypatch: pytest.MonkeyPatch, convention: str, builder_name: str
-) -> None:
-    """A backend self-declares the conventions its native order satisfies.
-
-    The resolver keys the same-backend identity fast path off
-    ``__backend_native_orderings__`` rather than a hardcoded backend-name set,
-    so a fourth backend opts into a convention purely by declaring it.
-    """
+@pytest.mark.parametrize("convention", ["physx", "mjwarp"])
+def test_backend_native_orderings_declaration_drives_identity_fast_path(convention: str) -> None:
+    """A native convention requires no USD stage or discovery cache."""
 
     class _Articulation:
         __backend_name__ = "fourth_backend"
@@ -291,50 +150,24 @@ def test_backend_native_orderings_declaration_drives_identity_fast_path(
         backend_joint_names = ("shoulder", "elbow")
         backend_body_names = ("base", "arm")
 
-    monkeypatch.setattr(
-        ordering_resolvers,
-        builder_name,
-        lambda _: pytest.fail("a declared native convention must not invoke the USD builder"),
-    )
-
     articulation = _Articulation()
     assert get_articulation_name_ordering(articulation, convention, kind="joint") == articulation.backend_joint_names
     assert get_articulation_name_ordering(articulation, convention, kind="body") == articulation.backend_body_names
+    articulation._body_paths = (".", "./arm")
+    assert get_articulation_name_ordering(articulation, convention, kind="body") == articulation.backend_body_names
 
 
-@pytest.mark.parametrize(
-    ("kind", "config_field"),
-    [
-        ("joint", "joint_ordering"),
-        ("body", "body_ordering"),
-    ],
-)
-def test_mjwarp_ordering_helper_reports_actionable_cross_backend_failure(
-    monkeypatch: pytest.MonkeyPatch,
-    kind: str,
-    config_field: str,
-) -> None:
-    """Explain how to recover when MJWarp ordering discovery is unavailable."""
-
-    class _Articulation:
-        __backend_name__ = "physx"
-        # A convention absent from the native declaration bypasses the identity fast path.
-        __backend_native_orderings__ = ("physx",)
-        _ordering_convention_name_cache: dict = {}
-        backend_joint_names = ("hip", "knee")
-        backend_body_names = ("base", "foot")
-
-    monkeypatch.setattr(ordering_resolvers, "_get_mjwarp_names_from_newton_usd_builder", lambda _: None)
-
-    with pytest.raises(NotImplementedError) as exc_info:
-        get_articulation_name_ordering(_Articulation(), "mjwarp", kind=kind)  # type: ignore[arg-type]
-
-    message = str(exc_info.value)
-    assert f"Unable to resolve 'mjwarp' {kind} ordering" in message
-    assert "active backend 'physx'" in message
-    assert f"ArticulationCfg.{config_field}" in message
-    assert f"explicit {kind}-name permutation" in message
-    assert "mjwarp_usd_builder: the Newton USD builder returned no articulation names" in message
+@pytest.mark.parametrize("stage", [None, Usd.Stage.CreateInMemory()], ids=["missing-stage", "missing-source"])
+def test_missing_usd_reports_cause_without_repeating_discovery(monkeypatch, stage) -> None:
+    """Report the source failure together with the ordering field the caller can change."""
+    articulation = _make_ordering_resolution_articulation(body_ordering="mjwarp", is_fixed_base=False)
+    _install_newton_usd_builder_mocks(monkeypatch, stage, {}, {})
+    _install_source_asset_resolver(monkeypatch, lambda *args, **kwargs: [])
+    with pytest.raises(NotImplementedError) as exc:
+        get_articulation_name_ordering(articulation, "mjwarp", kind="body")
+    assert "ArticulationCfg.body_ordering" in str(exc.value)
+    cause = "no current USD stage" if stage is None else "source asset prim matching '/World/Robot' was not found"
+    assert cause in str(exc.value)
 
 
 def test_mjwarp_ordering_helper_reports_incomplete_usd_builder_names_reason(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -348,8 +181,8 @@ def test_mjwarp_ordering_helper_reports_incomplete_usd_builder_names_reason(monk
 
     monkeypatch.setattr(
         ordering_resolvers,
-        "_get_mjwarp_names_from_newton_usd_builder",
-        lambda _: {"joint": ("hip",), "body": ("base", "foot")},
+        "_usd_ordering",
+        lambda *_: {"joint": ("hip",), "body": ("base", "foot")},
     )
 
     with pytest.raises(NotImplementedError) as exc_info:
@@ -359,106 +192,6 @@ def test_mjwarp_ordering_helper_reports_incomplete_usd_builder_names_reason(monk
     assert "mjwarp_usd_builder: joint names are not a complete permutation" in message
     assert "missing=['knee']" in message
     assert "extra=[]" in message
-
-
-def test_mjwarp_ordering_helper_surfaces_specific_usd_builder_unavailability_reason(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Forward the specific unavailability reason instead of a generic one when known."""
-
-    class _Articulation:
-        __backend_name__ = "physx"
-        _ordering_convention_name_cache: dict = {}
-        backend_joint_names = ("hip", "knee")
-        backend_body_names = ("base", "foot")
-
-    monkeypatch.setattr(ordering_resolvers, "_get_mjwarp_names_from_newton_usd_builder", lambda _: None)
-    monkeypatch.setattr(
-        ordering_resolvers,
-        "_describe_newton_usd_builder_unavailability",
-        lambda _: "no current USD stage is available",
-    )
-
-    with pytest.raises(NotImplementedError) as exc_info:
-        get_articulation_name_ordering(_Articulation(), "mjwarp", kind="joint")
-
-    assert "mjwarp_usd_builder: no current USD stage is available" in str(exc_info.value)
-
-
-def test_describe_newton_usd_builder_unavailability_falls_back_without_cfg() -> None:
-    """Return a generic reason instead of raising when the articulation has no cfg."""
-
-    class _Articulation:
-        pass
-
-    reason = ordering_resolvers._describe_newton_usd_builder_unavailability(_Articulation())
-
-    assert reason == "the Newton USD builder returned no articulation names"
-
-
-def test_describe_newton_usd_builder_unavailability_reports_missing_stage(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Identify a missing current USD stage as the reason resolution could not proceed."""
-
-    class _UsdPhysics:
-        class ArticulationRootAPI:
-            pass
-
-    pxr_mod = types.ModuleType("pxr")
-    pxr_mod.UsdPhysics = _UsdPhysics
-    stage_mod = types.ModuleType("isaaclab.sim.utils.stage")
-    stage_mod.get_current_stage = lambda: None
-    queries_mod = types.ModuleType("isaaclab.sim.utils.queries")
-    queries_mod.resolve_matching_prims_from_source = lambda *args, **kwargs: pytest.fail(
-        "must not resolve prims when the stage is unavailable"
-    )
-    sim_utils_mod = types.ModuleType("isaaclab.sim.utils")
-    monkeypatch.setattr(sim_stub, "__path__", [], raising=False)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim", sim_stub)
-    monkeypatch.setitem(sys.modules, "pxr", pxr_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils", sim_utils_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils.stage", stage_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils.queries", queries_mod)
-
-    class _Articulation:
-        cfg = types.SimpleNamespace(prim_path="/World/Robot", articulation_root_prim_path=None)
-
-    reason = ordering_resolvers._describe_newton_usd_builder_unavailability(_Articulation())
-
-    assert reason == "no current USD stage is available"
-
-
-def test_describe_newton_usd_builder_unavailability_reports_missing_source_asset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Identify a missing source asset prim as the reason resolution could not proceed."""
-
-    class _UsdPhysics:
-        class ArticulationRootAPI:
-            pass
-
-    class _Stage:
-        pass
-
-    pxr_mod = types.ModuleType("pxr")
-    pxr_mod.UsdPhysics = _UsdPhysics
-    stage_mod = types.ModuleType("isaaclab.sim.utils.stage")
-    stage_mod.get_current_stage = lambda: _Stage()
-    queries_mod = types.ModuleType("isaaclab.sim.utils.queries")
-    queries_mod.resolve_matching_prims_from_source = lambda *args, **kwargs: []
-    sim_utils_mod = types.ModuleType("isaaclab.sim.utils")
-    monkeypatch.setattr(sim_stub, "__path__", [], raising=False)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim", sim_stub)
-    monkeypatch.setitem(sys.modules, "pxr", pxr_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils", sim_utils_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils.stage", stage_mod)
-    monkeypatch.setitem(sys.modules, "isaaclab.sim.utils.queries", queries_mod)
-
-    class _Articulation:
-        cfg = types.SimpleNamespace(prim_path="/World/envs/env_[^/]+/Robot", articulation_root_prim_path=None)
-
-    reason = ordering_resolvers._describe_newton_usd_builder_unavailability(_Articulation())
-
-    assert reason == "source asset prim matching '/World/envs/env_[^/]+/Robot' was not found"
 
 
 def _install_source_asset_resolver(monkeypatch: pytest.MonkeyPatch, resolve_matching_prims_from_source) -> None:
@@ -548,14 +281,17 @@ def test_robot_schema_ordering_helper_resolves_canonical_name_override_spelling(
         "joint_a",
         "joint_c",
     )
-    # The public resolver entry point routes through the same authored-relationship discovery.
-    assert _resolve_articulation_ordering_names(
-        kind="joint",
-        backend_names=tuple(articulation.backend_joint_names),
-        ordering="robot_schema",
-        active_backend_name=articulation.__backend_name__,
-        articulation=articulation,
-    ) == ("joint_b", "joint_a", "joint_c")
+
+
+def test_robot_schema_resolves_repeated_leaves_by_target_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    stage, prim = _author_robot_schema_stage(("base", "gripper/base"))
+    _author_robot_schema_relationship(
+        prim, "isaac:physics:robotLinks", [f"{prim.GetPath()}/gripper/base", f"{prim.GetPath()}/base"]
+    )
+    _install_robot_schema_source_asset(monkeypatch, prim)
+    robot = _make_robot_schema_articulation(backend_body_names=("base", "base"))
+    robot._body_paths = ("./base", "./gripper/base")
+    assert get_articulation_name_ordering(robot, "robot_schema", "body") == ("./gripper/base", "./base")
 
 
 def test_robot_schema_ordering_helper_resolves_fallback_name_override_spelling(
@@ -701,7 +437,7 @@ def _install_newton_usd_builder_mocks(
         def __init__(self, model, pattern, **kwargs):
             calls["views"].append((pattern, kwargs))
             self.joint_dof_names = list(view_names["joint"])
-            self.link_names = list(view_names["body"])
+            self.link_labels = [f"/World/envs/env_0/Robot/{name}" for name in view_names["body"]]
             self.articulation_ids = types.SimpleNamespace(numpy=lambda: np.array([[0]]))
 
     newton_mod = types.ModuleType("newton")
@@ -835,6 +571,14 @@ def test_physx_ordering_helper_builds_bfs_newton_view_from_usd_source(monkeypatc
     assert calls["views"] == [("/World/envs/env_0/Robot/base", {"verbose": False, "exclude_joint_types": [0, 1]})]
 
 
+def test_physx_ordering_preserves_distinct_paths_for_repeated_body_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve both bases by their authored paths even when the builder lists the gripper first."""
+    joints = (("world", -1, 1, 1), ("mount", 1, 0, 1))
+    articulation, _ = _install_newton_model_case(monkeypatch, ("gripper/base", "base"), joints)
+    articulation._body_paths = ("./gripper/base", "./base")
+    assert get_articulation_name_ordering(articulation, "physx", kind="body") == ("./base", "./gripper/base")
+
+
 def test_physx_ordering_helper_roots_at_the_root_api_body_before_world_joints(monkeypatch: pytest.MonkeyPatch) -> None:
     """Root the "physx" order at the ArticulationRootAPI body even when another body is jointed to the world."""
     joints = (("a_world", -1, 0, 1), ("ab", 0, 1, 2))
@@ -867,39 +611,6 @@ def test_physx_ordering_helper_rejects_root_choices_it_does_not_emulate(
         get_articulation_name_ordering(articulation, "physx", kind="joint")
 
 
-def test_symbolic_cross_backend_resolver_uses_newton_builder_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Resolve a cross-backend symbolic preset through the Newton USD builder."""
-    calls = []
-
-    class _Articulation:
-        __backend_name__ = "physx"
-        _ordering_convention_name_cache: dict = {}
-        backend_joint_names = ("hip", "knee", "ankle")
-        backend_body_names = ("foot", "base", "thigh")
-
-    articulation = _Articulation()
-
-    def _build_names(candidate):
-        calls.append(candidate)
-        return {
-            "joint": ("knee", "hip", "ankle"),
-            "body": ("base", "thigh", "foot"),
-        }
-
-    monkeypatch.setattr(ordering_resolvers, "_get_mjwarp_names_from_newton_usd_builder", _build_names)
-
-    user_names = _resolve_articulation_ordering_names(
-        kind="joint",
-        backend_names=articulation.backend_joint_names,
-        ordering=ArticulationOrderingConvention.MJWARP,
-        active_backend_name=articulation.__backend_name__,
-        articulation=articulation,
-    )
-
-    assert user_names == ("knee", "hip", "ankle")
-    assert calls == [articulation]
-
-
 def test_symbolic_resolver_skips_incomplete_cached_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """Continue to the Newton USD builder when cached names are incomplete."""
 
@@ -913,8 +624,8 @@ def test_symbolic_resolver_skips_incomplete_cached_names(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(
         ordering_resolvers,
-        "_get_mjwarp_names_from_newton_usd_builder",
-        lambda _: {
+        "_usd_ordering",
+        lambda *_: {
             "joint": ("joint_1", "joint_0"),
             "body": ("body_1", "body_0"),
         },
@@ -939,11 +650,11 @@ def test_symbolic_resolver_does_not_cache_incomplete_builder_names(monkeypatch: 
         "body": ("body_1", "body_0"),
     }
 
-    def _build_names(candidate):
+    def _build_names(candidate, convention):
         calls.append(candidate)
         return builder_names
 
-    monkeypatch.setattr(ordering_resolvers, "_get_mjwarp_names_from_newton_usd_builder", _build_names)
+    monkeypatch.setattr(ordering_resolvers, "_usd_ordering", _build_names)
 
     with pytest.raises(NotImplementedError, match="Unable to resolve 'mjwarp' joint ordering"):
         get_articulation_name_ordering(articulation, "mjwarp", kind="joint")
@@ -969,20 +680,14 @@ def test_symbolic_cross_backend_resolver_normalizes_newton_multi_dof_joint_names
     articulation = _Articulation()
     monkeypatch.setattr(
         ordering_resolvers,
-        "_get_mjwarp_names_from_newton_usd_builder",
-        lambda _: {
+        "_usd_ordering",
+        lambda *_: {
             "joint": ("ball:rot_x", "ball:rot_y", "ball:rot_z", "hinge"),
             "body": ("base",),
         },
     )
 
-    user_names = _resolve_articulation_ordering_names(
-        kind="joint",
-        backend_names=articulation.backend_joint_names,
-        ordering=ArticulationOrderingConvention.MJWARP,
-        active_backend_name=articulation.__backend_name__,
-        articulation=articulation,
-    )
+    user_names = get_articulation_name_ordering(articulation, "mjwarp", "joint")
 
     assert user_names == ("ball_rot_x", "ball_rot_y", "ball_rot_z", "hinge")
     name_map = build_articulation_name_map(
@@ -1178,8 +883,8 @@ def test_fixed_base_body_ordering_rejects_root_relocation(ordering, monkeypatch:
     """Reject explicit and symbolic fixed-base orders that move the root from public index zero."""
     monkeypatch.setattr(
         ordering_resolvers,
-        "_get_mjwarp_names_from_newton_usd_builder",
-        lambda _: {"joint": ("joint",), "body": ("foot", "base")},
+        "_usd_ordering",
+        lambda *_: {"joint": ("joint",), "body": ("foot", "base")},
     )
     articulation = _make_ordering_resolution_articulation(body_ordering=ordering, is_fixed_base=True)
 
@@ -1191,6 +896,20 @@ def test_fixed_base_body_ordering_rejects_root_relocation(ordering, monkeypatch:
         "index 0, but was requested at index 1. Put 'base' first; all remaining bodies may be reordered freely."
     )
     assert articulation.data.body_ordering is None
+
+
+def test_explicit_body_paths_permute_duplicate_names_without_losing_short_names() -> None:
+    """Allow a complete path list recorded from another traversal to select each body once."""
+    articulation = _make_ordering_resolution_articulation(
+        body_ordering=("./base", "./gripper/base", "./arm"),
+        backend_body_names=("base", "arm", "base"),
+        is_fixed_base=True,
+    )
+    articulation.backend_body_paths = ("./base", "./arm", "./gripper/base")
+    articulation._body_paths = articulation.backend_body_paths
+    BaseArticulation._resolve_and_install_ordering_maps(articulation)
+    assert articulation.data.body_names == ["base", "base", "arm"]
+    assert articulation.data.body_ordering.user_to_backend_indices == (0, 2, 1)
 
 
 def test_floating_base_body_ordering_accepts_root_relocation() -> None:

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
+_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov"}
 """Packages hosting backends whose name is not ``isaaclab_<backend>``."""
 
 
@@ -53,14 +53,14 @@ class FactoryBase:
         """Return the backend of the simulation passed to the constructor.
 
         Entities receive their simulation as an argument, by keyword or position. Factories built without one use
-        the active simulation, and fall back to ``"newton"`` when no simulation context is initialized yet.
+        the simulation of the current stage, and fall back to ``"newton"`` when it has none yet.
         """
         # Import lazily to avoid import cycles at module load time.
         from ..sim.simulation_context import SimulationContext
 
         sim_context = sim if sim is not None else next((a for a in args if isinstance(a, SimulationContext)), None)
         if sim_context is None:
-            sim_context = SimulationContext.instance()
+            sim_context = SimulationContext.from_stage()
         if sim_context is None:
             return "newton"
 

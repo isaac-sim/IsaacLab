@@ -7,9 +7,6 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
 from isaaclab.benchmark.dispatch import run_training_cli
 
 _TRAINING_CHECKPOINTS = {
@@ -28,14 +25,8 @@ def _resolve_training_checkpoint_path(log_dir: str, backend: str) -> str | None:
     from isaaclab_tasks.utils import get_checkpoint_path
 
     checkpoint_dir, checkpoint_pattern = _TRAINING_CHECKPOINTS[backend]
-    run_path = Path(log_dir)
     try:
-        return get_checkpoint_path(
-            str(run_path.parent),
-            rf"^{re.escape(run_path.name)}$",
-            checkpoint_pattern,
-            other_dirs=[checkpoint_dir],
-        )
+        return get_checkpoint_path(log_dir, run_dir=None, checkpoint=checkpoint_pattern, other_dirs=[checkpoint_dir])
     except (FileNotFoundError, ValueError):
         return None
 

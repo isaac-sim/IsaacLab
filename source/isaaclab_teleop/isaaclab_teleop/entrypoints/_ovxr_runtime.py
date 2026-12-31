@@ -29,13 +29,6 @@ waits for it before it exits.
 """
 
 
-def requires_hard_sim_reset(physics_backend: str | None) -> bool:
-    """Return whether the simulator must be rebuilt before an environment reset."""
-    # Only Kit PhysX needs articulation-view rebinding for Pink IK. Both kitless
-    # backends retain their constructed solver and any leased presentation stage.
-    return physics_backend in (None, "physx")
-
-
 def pace_ovxr_control_loop(
     using_ovxr: bool,
     action_applied: bool,
@@ -125,8 +118,6 @@ def close_teleop_resources(
     presentation: OvxrPresentation | None,
     previous_shutdown_handlers,
     teleop_interface=None,
-    *,
-    previous_context=None,
 ) -> None:
     """Preserve the first failure, drain XR, then close the environment on this thread.
 
@@ -165,16 +156,6 @@ def close_teleop_resources(
                 environment_closed = True
             except Exception as error:
                 report_cleanup_error(error)
-        else:
-            from isaaclab.sim import SimulationContext
-
-            # Construction may have created a context before returning env; preserve older contexts.
-            context = SimulationContext.instance()
-            if context is not None and context is not previous_context:
-                try:
-                    SimulationContext.clear_instance()
-                except Exception as error:
-                    report_cleanup_error(error)
     finally:
         # Keep repeated SIGINT/SIGTERM on the owner throughout this cleanup attempt.
         try:

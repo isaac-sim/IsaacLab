@@ -5,7 +5,6 @@
 
 """OVXR bootstrap retirement across the teleoperation/renderer boundary."""
 
-import builtins
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +26,7 @@ def test_bootstrap_failed_transfer_cancellation_keeps_owner_retryable(bootstrap,
     from isaaclab_teleop import ovxr_session
 
     bootstrap.offer_render_owner_transfer()
-    context = ovxr_session.SimulationContext.instance()
+    context = bootstrap.simulation_context
     errors = []
 
     def wrong_owner():
@@ -42,11 +41,11 @@ def test_bootstrap_failed_transfer_cancellation_keeps_owner_retryable(bootstrap,
     assert not thread.is_alive()
     assert len(errors) == 1 and "owner thread must cancel" in errors[0]
     assert not bootstrap.closed
-    assert ovxr_session.SimulationContext.instance() is context
+    assert ovxr_session.SimulationContext.open_simulations() == (context,)
     # The real owner must still be able to retire the real renderer lease.
     getattr(bootstrap, operation)()
     assert bootstrap.closed
-    assert ovxr_session.SimulationContext.instance() is (None if operation == "abort" else context)
+    assert ovxr_session.SimulationContext.open_simulations() == (() if operation == "abort" else (context,))
 
 
 @pytest.fixture
@@ -54,10 +53,8 @@ def bootstrap(monkeypatch):
     """Run the real bootstrap constructor and renderer lease; only the physics-backed context is replaced."""
     from isaaclab_teleop import ovxr_session
 
-    from isaaclab.app import get_settings_manager
     from isaaclab.renderers import RenderContext
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     renderer = OvxrRenderer(
         OvxrRendererCfg(),
         sim=SimpleNamespace(
@@ -66,39 +63,32 @@ def bootstrap(monkeypatch):
     )
 
     class Context:
-        current = None
+        opened = []
 
         def __init__(self, cfg):
             self.cfg = cfg
             self.render_context = RenderContext([(renderer.cfg, renderer)])
-            type(self).current = self
+            self.opened.append(self)
 
         @classmethod
-        def instance(cls):
-            return cls.current
+        def open_simulations(cls):
+            return tuple(cls.opened)
 
-        @classmethod
-        def clear_instance(cls):
-            cls.current = None
+        def close(self):
+            if self in self.opened:
+                self.opened.remove(self)
 
         def get_or_create_backend(self, _cfg):
             return renderer
 
     monkeypatch.setattr(ovxr_session, "SimulationContext", Context)
-    # SimulationContext resolves a bare "cuda" device from this setting.
-    settings = get_settings_manager()
-    previous_cuda_device = settings.get("/physics/cudaDevice")
-    settings.set("/physics/cudaDevice", 1)
-    try:
-        bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:1", dt=0.01))
-        yield bootstrap
-        bootstrap.abort()
-        assert renderer._render_lease.active is None
-    finally:
-        settings.set("/physics/cudaDevice", previous_cuda_device)
+    bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:0", dt=0.01))
+    yield bootstrap
+    bootstrap.abort()
+    assert renderer._render_lease.active is None
 
 
-def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
+def _environment(bootstrap, *, num_envs=1, device="cuda:0", dt=0.01):
     return SimpleNamespace(
         sim=bootstrap.simulation_context,
         scene=SimpleNamespace(stage=object()),
@@ -111,9 +101,9 @@ def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
     ("num_envs", "device", "dt", "error"),
     [
         (1, "cuda", 0.01, None),
-        (2, "cuda:1", 0.01, "exactly one environment"),
-        (1, "cuda:0", 0.01, r"sim\.device='cuda:0'"),
-        (1, "cuda:1", 0.02, r"sim\.dt=0\.02"),
+        (2, "cuda:0", 0.01, "exactly one environment"),
+        (1, "cuda:1", 0.01, r"sim\.device='cuda:1'"),
+        (1, "cuda:0", 0.02, r"sim\.dt=0\.02"),
     ],
 )
 def test_environment_validation_resolves_devices_and_requires_one_environment(bootstrap, num_envs, device, dt, error):
@@ -145,11 +135,9 @@ def test_bootstrap_rejects_an_ordinary_renderer_configuration(monkeypatch):
     from isaaclab_ov.renderers import OVRTXRendererCfg
     from isaaclab_teleop import ovxr_session
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     monkeypatch.setattr(ovxr_session, "SimulationContext", _UnusedContext)
     with pytest.raises(TypeError, match="OvxrRendererCfg"):
         ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cpu", dt=0.01), OVRTXRendererCfg())
-    assert _UnusedContext.current is None
 
 
 def test_camera_panels_must_use_the_session_renderer_configuration(bootstrap):
@@ -163,18 +151,12 @@ def test_camera_panels_must_use_the_session_renderer_configuration(bootstrap):
 
 
 class _UnusedContext:
-    current = None
-
     def __init__(self, _cfg):
         pytest.fail("created a simulation context")
 
     @classmethod
-    def instance(cls):
-        return cls.current
-
-    @classmethod
-    def clear_instance(cls):
-        cls.current = None
+    def open_simulations(cls):
+        return ()
 
     def get_or_create_backend(self, _cfg):
         pytest.fail("created a renderer")
@@ -220,13 +202,12 @@ def ovxr_simulation(monkeypatch):
     import isaaclab_ov.stage as stage_module
     import ovstage
     from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_teleop import ovxr_scene, ovxr_session
+    from isaaclab_ov.renderers import ovrtx_backend
+    from isaaclab_teleop import ovxr_session
     from isaaclab_teleop.ov_libraries_xr import OvLibrariesXrCfg, OvLibrariesXrSession
 
     from isaaclab.physics import PhysicsEvent
-    from isaaclab.sim import SimulationContext
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     monkeypatch.setattr(ovxr_session, "_RETAINED_NATIVE_PAIRS", [])
     events = []
     native, stage, paths = MagicMock(), MagicMock(), MagicMock()
@@ -242,8 +223,10 @@ def ovxr_simulation(monkeypatch):
         yield stage
         events.append("stage-close")
 
-    monkeypatch.setattr(ovxr_scene, "Renderer", lambda _cfg: native)
-    monkeypatch.setattr(ovxr_scene, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _cfg: native)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", create_ovstage)
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
     monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)
@@ -278,19 +261,14 @@ def ovxr_simulation(monkeypatch):
             session=session, bootstrap=bootstrap, sim=sim, owner=owner, native=native, stage=stage, events=events
         )
     finally:
-        if SimulationContext.instance() is not None:
-            with contextlib.suppress(Exception):
-                SimulationContext.clear_instance()
-        if hasattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL):
-            delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL)
+        with contextlib.suppress(Exception):
+            sim.close()
 
 
 def test_simulation_stop_retires_ovxr_before_cameras_renderers_and_native_backends(ovxr_simulation):
     """Clearing the context drains the XR worker before any Isaac Lab STOP listener or native backend closes."""
-    from isaaclab.sim import SimulationContext
-
     state = ovxr_simulation
-    SimulationContext.clear_instance()
+    state.sim.close()
     events = state.events
     assert events[0] == "xr-drain"
     order = [events.index(name) for name in ("camera-cleanup", "render-context-close", "native-destroy", "stage-close")]
@@ -303,12 +281,11 @@ def test_simulation_stop_retires_ovxr_before_cameras_renderers_and_native_backen
 def test_simulation_stop_retirement_runs_once(ovxr_simulation):
     """Repeated STOP events, as a later teardown dispatches, do not repeat the drain."""
     from isaaclab.physics import PhysicsEvent
-    from isaaclab.sim import SimulationContext
 
     state = ovxr_simulation
     state.sim.backend_manager.dispatch_event(PhysicsEvent.STOP)
     state.sim.backend_manager.dispatch_event(PhysicsEvent.STOP)
-    SimulationContext.clear_instance()
+    state.sim.close()
     assert state.owner.closes == 1
     assert state.events.count("xr-drain") == 1
     state.native.destroy.assert_called_once_with()
@@ -317,7 +294,6 @@ def test_simulation_stop_retirement_runs_once(ovxr_simulation):
 def test_simulation_stop_while_running_leaves_the_session_open_and_its_pair_usable(ovxr_simulation):
     """A hard reset with the session open is refused without quarantining the pair or consuming the retirement."""
     from isaaclab.physics import PhysicsEvent
-    from isaaclab.sim import SimulationContext
 
     state = ovxr_simulation
     # A hard Newton reset or an OvPhysX re-warm dispatches STOP while the simulation runs.
@@ -330,7 +306,7 @@ def test_simulation_stop_while_running_leaves_the_session_open_and_its_pair_usab
     assert "camera-cleanup" not in state.events
     state.bootstrap._lease.validate_live()
     # The later shutdown still retires the session and destroys the pair normally.
-    SimulationContext.clear_instance()
+    state.sim.close()
     assert state.owner.closes == 1
     assert state.session.retirement_complete and state.bootstrap.closed
     state.native.destroy.assert_called_once_with()
@@ -339,8 +315,6 @@ def test_simulation_stop_while_running_leaves_the_session_open_and_its_pair_usab
 
 def test_simulation_stop_is_clean_after_a_reported_worker_failure_with_complete_retirement(ovxr_simulation):
     """The worker failure reaches the host once; the teardown that follows a complete retirement reports nothing."""
-    from isaaclab.sim import SimulationContext
-
     state = ovxr_simulation
     failure = state.owner.failure = RuntimeError("OVXR begin_frame failed")
     state.owner.fails_after_retirement = True
@@ -349,7 +323,7 @@ def test_simulation_stop_is_clean_after_a_reported_worker_failure_with_complete_
     assert caught.value is failure
     assert state.session.retirement_complete and state.bootstrap.closed
     state.session.close()
-    SimulationContext.clear_instance()
+    state.sim.close()
     assert state.owner.closes == 1
     assert state.bootstrap._retained_pair == ()
     state.native.destroy.assert_called_once_with()
@@ -373,8 +347,8 @@ def test_unproved_simulation_stop_retirement_keeps_the_native_pair(ovxr_simulati
         # XR input borrowed the session's OpenXR handles and the host never confirmed they stopped.
         assert state.session.external_oxr_handles() == "handles"
     with caplog.at_level(logging.ERROR, logger=ovxr_session.logger.name), pytest.raises(RuntimeError) as caught:
-        SimulationContext.clear_instance()
-    assert SimulationContext.instance() is None
+        state.sim.close()
+    assert SimulationContext.open_simulations() == ()
     if refusal == "worker":
         assert state.owner.closes == 1
         assert caught.value.__cause__.__cause__ is failure

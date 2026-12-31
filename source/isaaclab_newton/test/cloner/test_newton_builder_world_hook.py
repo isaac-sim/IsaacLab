@@ -137,7 +137,7 @@ def test_explicit_global_import_uses_global_world(
         _backend_registry=[],
     )
     sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(2, dtype=np.int64), np.empty((0, 2), dtype=np.bool_)
@@ -200,7 +200,7 @@ def test_import_skips_registered_exclusions(monkeypatch):
         _backend_registry=[],
     )
     sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(1, dtype=np.int64), np.empty((0, 1), dtype=np.bool_)

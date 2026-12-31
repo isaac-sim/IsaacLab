@@ -7,6 +7,7 @@
 
 import inspect
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -60,8 +61,7 @@ def simulation(monkeypatch):
     sim.clone_contexts[_Context] = _Context(sim)
     sim.get_clone_plan = lambda: sim.plan
     sim.set_clone_plan = lambda plan: setattr(sim, "plan", plan)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
-    monkeypatch.setattr(replicate_session, "has_kit", lambda: False)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     return sim
 
 
@@ -126,7 +126,8 @@ def test_empty_and_shared_only_worlds(simulation, shared, opt_out):
 def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_env_0):
     """Camera requirements enter both workflows; an attached ray caster does not own a clone source."""
     constructed = []
-    provider = SceneDataProvider(SimpleNamespace())
+    sim = Mock(get_clone_plan=simulation.get_clone_plan)
+    provider = SceneDataProvider(SimpleNamespace(), sim)
     assert provider.num_envs == 0
 
     def factory(cfg, *, sim):
@@ -294,9 +295,8 @@ def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_vari
 
 
 @pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/envs/env_{}_robot/Scene"])
-def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env_template):
+def test_usd_replicate_orders_environments_by_index(simulation, env_template):
     """Simulation views follow stage child order, which must match environment indices."""
-    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
     for name in ("aux_a", "aux_b"):
         UsdGeom.Xform.Define(simulation.stage, f"/World/envs/{name}")
     parent = simulation.stage.GetPrimAtPath("/World/envs")
@@ -306,6 +306,7 @@ def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env
     object_cfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Object",
         spawn=MultiAssetSpawnerCfg(assets_cfg=[CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]),
+        cloning_contexts=(_Context, UsdReplicateContext),
     )
     with ReplicateSession(
         (object_cfg,), 12, 2.0, env_template=env_template, clone_strategy=lambda weights, n: np.repeat([0, 1], 6)

@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -177,7 +178,13 @@ def run_benchmark(manifest: dict, root: Path, output_dir: Path, argv: list[str])
     output_dir.mkdir(parents=True, exist_ok=True)
     before = _output_state(output_dir)
     with tempfile.TemporaryDirectory(prefix="isaaclab-source-pycache-") as pycache:
+        # Only the image's installed dependencies are shared. The mounted checkout always starts fresh.
         sys.pycache_prefix = pycache
+        if (cache := os.getenv("PERF_DEPENDENCY_CACHE")) and not root.is_relative_to(sys.prefix):
+            venv = Path(pycache, *Path(sys.prefix).parts[1:])
+            venv.parent.mkdir(parents=True, exist_ok=True)
+            venv.symlink_to(cache, target_is_directory=True)
+            sys.dont_write_bytecode = False
         try:
             sys.argv = ["isaaclab", *argv]
             from isaaclab.cli import cli

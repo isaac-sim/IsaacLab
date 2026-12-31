@@ -12,7 +12,7 @@ import posixpath
 import numpy as np
 import warp as wp
 
-from pxr import UsdPhysics
+from pxr import Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
@@ -206,13 +206,14 @@ class NewtonSiteFrameView(BaseFrameView):
         self._prim_path = prim_path if isinstance(prim_path, str) else ", ".join(self._prim_paths)
         self._device = device
         self._prims = []
-        self._backend_manager = sim_utils.SimulationContext.instance().backend_manager
-        self._scene_data_provider = sim_utils.SimulationContext.instance().get_scene_data_provider()
+        stage = sim_utils.get_current_stage() if stage is None else stage
+        sim = sim_utils.SimulationContext.from_stage(stage)
+        self._backend_manager = sim.backend_manager
+        self._scene_data_provider = sim.get_scene_data_provider()
         self._body_transforms = SceneDataFormat.Transform()
         self._contains_physics_frames = False
 
-        stage = sim_utils.get_current_stage() if stage is None else stage
-        self._site_specs = self._resolve_site_specs(stage, validate_xform_ops)
+        self._site_specs = self._resolve_site_specs(stage, sim.get_clone_plan(), validate_xform_ops)
         self._site_body: wp.array | None = None
         self._site_local: wp.array | None = None
         self._site_xform_scale: wp.array | None = None
@@ -238,9 +239,10 @@ class NewtonSiteFrameView(BaseFrameView):
                 self._on_physics_ready, PhysicsEvent.PHYSICS_READY, name=f"site_view_{self._prim_path}", owner=self
             )
 
-    def _resolve_site_specs(self, stage, validate_xform_ops: bool) -> list[tuple[int, _SiteSpec]]:
+    def _resolve_site_specs(
+        self, stage: Usd.Stage, plan: cloner.ClonePlan | None, validate_xform_ops: bool
+    ) -> list[tuple[int, _SiteSpec]]:
         """Resolve source prims into frame specs paired with their input expression index."""
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
         groups = ()
         if plan is not None:
             sources = cloner.path.get_asset_prototype_paths(plan)
