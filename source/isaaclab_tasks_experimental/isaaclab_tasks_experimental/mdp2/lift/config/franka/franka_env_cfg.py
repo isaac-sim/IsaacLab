@@ -16,6 +16,7 @@ from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots import FRANKA_PANDA_CFG
 
+from ... import lift_env_cfg as shared
 from ... import mdp as lift
 from ... import reset
 from ...lift_env_cfg import (
@@ -91,164 +92,161 @@ class FrankaLiftSceneCfg(LiftSceneCfg):
     )
 
 
-GENERATOR = mdp2.TaskCfg(
-    events={
-        "reset_robot_joints": mdp2.Event(
-            mdp.reset_joints,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "default_joint_vel": robot.default_joint_vel,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": arm,
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"offset": ((-0.2, 0.2), (0.0, 0.0))},
-        ),
-        "reset_robot_wrist_joint": mdp2.Event(
-            mdp.reset_joints,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "default_joint_vel": robot.default_joint_vel,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": robot.joints("panda_joint7"),
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"offset": ((-3.0, 3.0), (0.0, 0.0))},
-        ),
-        "reset_gripper_width": mdp2.Event(
-            reset.reset_joints_shared_offset,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "joint_ids": gripper,
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"position_range": (-0.04, 0.0)},
-        ),
-        "reset_object": RESET_OBJECT,
-        "reset_object_to_grasp": mdp2.Event(
-            reset.reset_to_grasp,
-            inputs={
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": robot.bodies("panda_hand"),
-                "joint_ids": gripper,
-            },
-            outputs={
-                "joint_pos": robot.joint_pos,
-                "joint_vel": robot.joint_vel,
-                "object_pose_w": target.root_link_pose_w,
-                "object_vel_w": target.root_com_vel_w,
-            },
-            params={
-                "grasps": ((CUBE, 0.026, (0.0, 0.0, 0.0, 1.0)),),
-                "position_range": ((-0.002, 0.002), (-0.002, 0.002), (0.1, 0.1)),
-                "probability": 0.75,
-            },
-        ),
-    },
-)
-
-TASK = replace(
-    LIFT_TASK,
-    commands={
-        "object_pose": mdp2.Command(
-            mdp.uniform_pose_command,
-            resampling_time_range=(4.0, 6.0),
-            params={
-                "pose_range": (*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
-                "make_quat_unique": False,
-            },
-        ),
-    },
-    quantities={
-        **LIFT_TASK.quantities,
-        "thumb_force": mdp2.Quantity(
-            lift.max_contact_force,
-            inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": thumb},
-        ),
-        "finger_force": mdp2.Quantity(
-            lift.max_contact_force,
-            inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingers},
-        ),
-        "abnormal_robot": mdp2.Quantity(
-            lift.abnormal_robot,
-            inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
-            params={"factor": 2.0},
-        ),
-        "motion_penalty_scale": mdp2.Quantity(
-            mdp.interpolate,
-            inputs={"fraction": fraction},
-            params={"initial": 1e-3, "final": 1.0},
-            record="Curriculum/motion_penalty_scale",
-        ),
-    },
-    observations={
-        **LIFT_TASK.observations,
-        "proprio": {
-            **LIFT_TASK.observations["proprio"],
-            "hand_tips_state_b": mdp2.Observation(
-                lift.body_state_b,
-                inputs={
-                    "body_link_pose_w": robot.body_link_pose_w,
-                    "root_link_pose_w": robot.root_link_pose_w,
-                    "body_ids": hand,
-                },
-                noise=noise(0.01),
-                clip=(-2.0, 2.0),
-                history_length=5,
-            ),
+@configclass
+class GeneratorEventsCfg:
+    reset_robot_joints = mdp.reset_joints(arm, offset=((-0.2, 0.2), (0.0, 0.0)))
+    reset_robot_wrist_joint = mdp.reset_joints(robot.joints("panda_joint7"), offset=((-3.0, 3.0), (0.0, 0.0)))
+    reset_gripper_width = mdp2.Event(
+        reset.reset_joints_shared_offset,
+        inputs={
+            "default_joint_pos": robot.default_joint_pos,
+            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+            "joint_ids": gripper,
         },
-    },
-    rewards={
-        **LIFT_TASK.rewards,
-        "fingers_to_object": mdp2.Reward(
-            lift.object_ee_distance,
-            inputs={
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": hand,
-                "object_pose_w": target.root_link_pose_w,
-                "thumb_force": mdp2.quantities.thumb_force,
-                "finger_force": mdp2.quantities.finger_force,
-            },
-            params={"std": 0.4, "contact_threshold": 1.0, "offset": (0.0, 0.0, 0.0), "no_contact_scale": 0.1},
-            weight=0.05,
-        ),
-        "good_finger_contact": replace(LIFT_TASK.rewards["good_finger_contact"], weight=0.75),
-        "action_rate": mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, **motion_penalty),
-        "joint_vel": mdp2.Reward(
-            mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": joints}, **motion_penalty
-        ),
-    },
-    events={
-        **LIFT_TASK.events,
-        "joint_stiffness_and_damping": replace(
-            LIFT_TASK.events["joint_stiffness_and_damping"], inputs={"asset": robot, "joint_ids": arm}
-        ),
-        "finger_closing_speed": mdp2.Event(
-            mdp.randomize_actuator_gains,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": robot, "joint_ids": robot.joints("panda_finger_joint1")},
-            params={
-                "damping_distribution_params": (
-                    0.0,
-                    FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
-                    - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
-                ),
-                "operation": "add",
-            },
-        ),
-        "reset": reset_bank(GENERATOR),
-    },
-)
+        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+        params={"position_range": (-0.04, 0.0)},
+    )
+    reset_object = RESET_OBJECT
+    reset_object_to_grasp = mdp2.Event(
+        reset.reset_to_grasp,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": robot.bodies("panda_hand"),
+            "joint_ids": gripper,
+        },
+        outputs={
+            "joint_pos": robot.joint_pos,
+            "joint_vel": robot.joint_vel,
+            "object_pose_w": target.root_link_pose_w,
+            "object_vel_w": target.root_com_vel_w,
+        },
+        params={
+            "grasps": ((CUBE, 0.026, (0.0, 0.0, 0.0, 1.0)),),
+            "position_range": ((-0.002, 0.002), (-0.002, 0.002), (0.1, 0.1)),
+            "probability": 0.75,
+        },
+    )
+
+
+@configclass
+class GeneratorTaskCfg(mdp2.TaskCfg):
+    events: GeneratorEventsCfg = GeneratorEventsCfg()
+
+
+GENERATOR = GeneratorTaskCfg()
+
+
+@configclass
+class CommandsCfg:
+    object_pose = mdp2.Command(
+        mdp.uniform_pose_command,
+        resampling_time_range=(4.0, 6.0),
+        params={
+            "pose_range": (*GOAL_RANGE, (-3.14, 3.14), (-3.14, 3.14), (0.0, 0.0)),
+            "make_quat_unique": False,
+        },
+    )
+
+
+@configclass
+class QuantitiesCfg(shared.QuantitiesCfg):
+    thumb_force = mdp2.Quantity(
+        lift.max_contact_force,
+        inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": thumb},
+    )
+    finger_force = mdp2.Quantity(
+        lift.max_contact_force,
+        inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingers},
+    )
+    abnormal_robot = mdp2.Quantity(
+        lift.abnormal_robot,
+        inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
+        params={"factor": 2.0},
+    )
+    motion_penalty_scale = mdp2.Quantity(
+        mdp.interpolate,
+        inputs={"fraction": fraction},
+        params={"initial": 1e-3, "final": 1.0},
+        record="Curriculum/motion_penalty_scale",
+    )
+
+
+@configclass
+class ProprioCfg(shared.ProprioCfg):
+    hand_tips_state_b = mdp2.Observation(
+        lift.body_state_b,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_ids": hand,
+        },
+        noise=noise(0.01),
+        clip=(-2.0, 2.0),
+        history_length=5,
+    )
+
+
+@configclass
+class ObservationsCfg(shared.ObservationsCfg):
+    proprio: ProprioCfg = ProprioCfg()
+
+
+@configclass
+class RewardsCfg(shared.RewardsCfg):
+    fingers_to_object = mdp2.Reward(
+        lift.object_ee_distance,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": hand,
+            "object_pose_w": target.root_link_pose_w,
+            "thumb_force": mdp2.quantities.thumb_force,
+            "finger_force": mdp2.quantities.finger_force,
+        },
+        params={"std": 0.4, "contact_threshold": 1.0, "offset": (0.0, 0.0, 0.0), "no_contact_scale": 0.1},
+        weight=0.05,
+    )
+    good_finger_contact = replace(LIFT_TASK.rewards.good_finger_contact, weight=0.75)
+    action_rate = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, **motion_penalty)
+    joint_vel = mdp2.Reward(
+        mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": joints}, **motion_penalty
+    )
+
+
+@configclass
+class EventsCfg(shared.EventsCfg):
+    joint_stiffness_and_damping = replace(
+        LIFT_TASK.events.joint_stiffness_and_damping, inputs={"asset": robot, "joint_ids": arm}
+    )
+    finger_closing_speed = mdp2.Event(
+        mdp.randomize_actuator_gains,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "joint_ids": robot.joints("panda_finger_joint1")},
+        params={
+            "damping_distribution_params": (
+                0.0,
+                FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
+                - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
+            ),
+            "operation": "add",
+        },
+    )
+    reset = reset_bank(GENERATOR)
+
+
+@configclass
+class FrankaLiftTaskCfg(shared.LiftTaskCfg):
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    events: EventsCfg = EventsCfg()
 
 
 @configclass
 class FrankaLiftEnvCfg(LiftEnvCfg):
     scene: FrankaLiftSceneCfg = FrankaLiftSceneCfg(num_envs=4096, env_spacing=3)
-    task: mdp2.TaskCfg = TASK
+    task: FrankaLiftTaskCfg = FrankaLiftTaskCfg()
 
     def play_mode(self) -> None:
         super().play_mode()
-        self.task = replace(self.task, events={**self.task.events, "finger_closing_speed": None})
+        self.task.events.finger_closing_speed = None

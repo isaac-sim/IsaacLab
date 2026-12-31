@@ -11,12 +11,17 @@ including both fixed base and mobile configurations for upper body manipulation.
 
 from isaaclab.controllers.pink_ik import LocalFrameTaskCfg, NullSpacePostureTaskCfg, PinkIKControllerCfg
 from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 ##
 # Pink IK Controller Configuration for G1
 ##
 
 G1_UPPER_BODY_IK_CONTROLLER_CFG = PinkIKControllerCfg(
+    urdf_path=(
+        f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/"
+        "g1_29dof_with_hand_only_kinematics.urdf"
+    ),
     articulation_name="robot",
     base_link_name="pelvis",
     num_hand_joints=14,

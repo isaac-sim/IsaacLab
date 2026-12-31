@@ -10,8 +10,7 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 from collections import OrderedDict
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from functools import cache
 from typing import TYPE_CHECKING
 
@@ -23,13 +22,13 @@ if TYPE_CHECKING:
     import numpy as np
     import ovstage
     import warp as wp
-    from ovrtx import RendererConfig
 
     from isaaclab.utils.warp import ProxyArray
 
     from ..stage import OvstageBackend
-    from .ovrtx_renderer import OVRTXCameraRenderData
-    from .ovrtx_renderer_cfg import OVRTXBackendCfg
+    from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXLidarRenderData
+
+    SensorRenderData = OVRTXCameraRenderData | OVRTXLidarRenderData
 
 logger = logging.getLogger(__name__)
 
@@ -68,34 +67,39 @@ def requires_ovstage() -> bool:
     return OVRTX_VERSION is not None and OVRTX_VERSION.major >= 1
 
 
-class CameraPoseWriter:
-    """Publish camera poses through the installed OVRTX scene API."""
+class SensorPoseWriter:
+    """Publish camera and lidar poses through the installed OVRTX scene API."""
 
     def __init__(self) -> None:
         import warp
         from ovstage import AttributeSemantic
 
         from .. import stage
-        from .ovrtx_renderer_kernels import create_camera_transforms_kernel
+        from .ovrtx_renderer_kernels import create_sensor_transforms_kernel
 
         self._warp = warp
         self._stage_support = stage
         self._matrix_semantic = AttributeSemantic.MATRIX
         self._token_semantic = AttributeSemantic.TOKEN_ID
-        self._convert_pose = create_camera_transforms_kernel
+        self._convert_pose = create_sensor_transforms_kernel
         self._coalesce = requires_ovstage()
-        self._pending: OrderedDict[OVRTXCameraRenderData, tuple[wp.array, wp.Stream]] = OrderedDict()
+        self._pending: OrderedDict[SensorRenderData, tuple[wp.array, wp.Stream]] = OrderedDict()
         self._stage: ovstage.Stage | None = None
         self._ordinal = -1
         self._known_paths: set[str] = set()
         self._shared_paths = False
         self._written: dict[str, set[str]] = {}
 
-    def initialize_binding(self, scene: OvstageBackend, data: OVRTXCameraRenderData, partitions: Sequence[str]) -> None:
-        """Set camera metadata, skipping cells already written at this ordinal on OVStage 1.0."""
+    def initialize_binding(
+        self,
+        scene: OvstageBackend,
+        data: SensorRenderData,
+        partitions: Sequence[str],
+    ) -> None:
+        """Set sensor metadata, skipping cells already written at this ordinal on OVStage 1.0."""
         import numpy as np
 
-        paths = data.camera_paths
+        paths = data.prim_paths
         if self._coalesce:
             self._begin_ordinal(scene)
             self._shared_paths |= not self._known_paths.isdisjoint(paths)
@@ -107,7 +111,7 @@ class CameraPoseWriter:
 
     def update(
         self,
-        data: OVRTXCameraRenderData,
+        data: SensorRenderData,
         positions: ProxyArray,
         orientations: ProxyArray,
         *,
@@ -115,32 +119,35 @@ class CameraPoseWriter:
         warp_device: wp.Device,
         asynchronous: bool,
     ) -> None:
-        """Convert camera poses and publish them immediately or queue them for the next OVStage render.
+        """Convert sensor poses and publish them immediately or queue them for the next OVStage render.
 
         Args:
-            data: Capture and pose buffers in resolved camera path order.
+            data: Capture and pose buffers in resolved sensor path order.
             positions: World-frame positions in meters. Shape ``(N,)`` with dtype ``wp.vec3f``.
                 The Torch view has shape ``(N, 3)``.
-            orientations: Camera-to-world quaternions in ``(x, y, z, w)`` order, with +X forward and +Z up.
+            orientations: Sensor-to-world quaternions in ``(x, y, z, w)`` order, in the sensor's native axes.
                 Shape ``(N,)`` with dtype ``wp.quatf``. The Torch view has shape ``(N, 4)``.
             scene: Attached OVStage, or None for a renderer-owned scene.
             warp_device: Device whose current stream produced the poses.
             asynchronous: Whether renderer-owned scene writes may complete asynchronously.
         """
-        binding = data.camera_xform_binding
+        binding = data.xform_binding
         if binding is None:
             return
         stream = warp_device.stream
-        matrices = data.camera_writes.acquire(stream)
+        matrices = data.pose_writes.acquire(stream)
         if scene is not None and self._coalesce:
             previous = self._pending.get(data)
             if previous is not None and previous[1] != stream:
                 stream.wait_stream(previous[1])
         self._warp.launch(
-            self._convert_pose, len(matrices), [positions, orientations, matrices], device=matrices.device
+            self._convert_pose,
+            len(matrices),
+            [positions, orientations, data.basis, matrices],
+            device=matrices.device,
         )
         if scene is None:
-            operation = data.camera_writes.submit(binding, matrices, stream)
+            operation = data.pose_writes.submit(binding, matrices, stream)
             if not asynchronous:
                 operation.wait()
         elif self._coalesce:
@@ -151,7 +158,7 @@ class CameraPoseWriter:
             self._write_pose(scene, data, matrices, stream, unique=False)
 
     def flush(self, scene: OvstageBackend) -> None:
-        """Publish pending poses for all registered cameras before the stage commit."""
+        """Publish pending sensor poses before the stage commit."""
         if not self._pending:
             return
         pending = tuple(self._pending.items())
@@ -165,8 +172,8 @@ class CameraPoseWriter:
                 self._warp.synchronize_stream(stream)
             del self._pending[data]
 
-    def discard(self, data: OVRTXCameraRenderData) -> None:
-        """Wait for a discarded pose's conversion before releasing its camera buffers."""
+    def discard(self, data: SensorRenderData) -> None:
+        """Wait for a discarded pose's conversion before releasing its pose buffers."""
         pending = self._pending.pop(data, None)
         if pending is not None:
             self._warp.synchronize_stream(pending[1])
@@ -182,7 +189,13 @@ class CameraPoseWriter:
             self._written.clear()
 
     def _write_pose(
-        self, scene: OvstageBackend, data: OVRTXCameraRenderData, matrices: wp.array, stream: wp.Stream, *, unique: bool
+        self,
+        scene: OvstageBackend,
+        data: SensorRenderData,
+        matrices: wp.array,
+        stream: wp.Stream,
+        *,
+        unique: bool,
     ) -> bool:
         return self._write_attribute(
             scene,
@@ -197,7 +210,7 @@ class CameraPoseWriter:
     def _write_attribute(
         self,
         scene: OvstageBackend,
-        data: OVRTXCameraRenderData,
+        data: SensorRenderData,
         attribute: str,
         tensors: np.ndarray | ovstage.DLTensor,
         *,
@@ -206,7 +219,7 @@ class CameraPoseWriter:
     ) -> bool:
         written = None
         if self._coalesce and unique:
-            paths = data.camera_paths
+            paths = data.prim_paths
             written = self._written.setdefault(attribute, set())
             new_paths: set[str] = set()
             mask = [0] * ((len(paths) + 63) // 64)
@@ -219,51 +232,11 @@ class CameraPoseWriter:
             if len(new_paths) != len(paths):
                 options.update(mask=mask, count=len(paths))
         scene.stage.write_attribute(
-            data.camera_xform_binding, attribute, ordinal=scene.ordinal, tensors=tensors, is_array=False, **options
+            data.xform_binding, attribute, ordinal=scene.ordinal, tensors=tensors, is_array=False, **options
         ).wait()
         if written is not None:
             written.update(new_paths)
         return True
-
-
-@contextmanager
-def ovrtx_1_0_renderer_config(cfg: OVRTXBackendCfg, active_cuda_gpus: str | None) -> Iterator[RendererConfig | None]:
-    """Initialize process-wide OVRTX 1.0 settings while the caller creates a renderer.
-
-    The renderer retains the runtime after the startup reference is released. Global
-    settings are released when the last renderer is destroyed.
-
-    Args:
-        cfg: Configuration of the backend creating the renderer.
-        active_cuda_gpus: Simulation CUDA ordinal as a string, or None for OVRTX's default.
-
-    Yields:
-        Per-renderer configuration for the initialized runtime, or None for the combined configuration API.
-    """
-    if not requires_ovstage():
-        yield None
-        return
-
-    from ovrtx import GlobalConfig, RendererConfig, TextureStreamingMode, initialize, shutdown
-
-    native_cfg = RendererConfig(motion_bvh=cfg.motion_bvh, suppress_deprecation_warnings=True)
-    initialize(
-        GlobalConfig(
-            active_cuda_gpus=active_cuda_gpus,
-            log_file_path=cfg.log_file_path,
-            log_level=cfg.log_level,
-            read_gpu_transforms=cfg.read_gpu_transforms,
-            keep_system_alive=False,
-            texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-            enable_minimal=True,
-            enable_realtimepathtracing=not cfg._minimal_only,
-            enable_pathtracing=not cfg._minimal_only,
-        )
-    )
-    try:
-        yield native_cfg
-    finally:
-        shutdown()
 
 
 def validate_ovrtx_stage_route(*, use_ovstage: bool, share_ovstage: bool = False) -> None:

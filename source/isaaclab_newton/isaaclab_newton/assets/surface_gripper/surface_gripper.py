@@ -265,6 +265,7 @@ class SurfaceGripper(BaseSurfaceGripper):
         validate(cfg)
         self.cfg = clone(cfg)
         self._manager: NewtonManager = sim.backend_manager
+        self._stage = sim.stage
         for name, value in (
             ("max_grip_distance", cfg.max_grip_distance),
             ("coaxial_force_limit", cfg.coaxial_force_limit),
@@ -448,7 +449,7 @@ class SurfaceGripper(BaseSurfaceGripper):
 
     def _cups(self) -> tuple[re.Pattern, list[Gf.Matrix4d]]:
         """Return the tool-body pattern and the cup frames on that body."""
-        grippers = _isaac_grippers(self._prim_expr, SimulationContext.instance().stage)
+        grippers = _isaac_grippers(self._prim_expr, self._stage)
         if not grippers:
             return re.compile(self._prim_expr), [Gf.Matrix4d().SetTranslate(Gf.Vec3d(*self.cfg.tool_offset))]
         if any(self.cfg.tool_offset):

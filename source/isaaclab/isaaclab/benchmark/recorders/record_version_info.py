@@ -6,7 +6,6 @@
 import importlib.metadata
 import os
 import subprocess
-import sys
 
 from ...paths import ISAACLAB_ROOT
 from ..interfaces import MeasurementData, MeasurementDataRecorder
@@ -49,42 +48,6 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         except Exception:
             return None
 
-    def _get_kit_version(self) -> str | None:
-        """Get the version from the active Kit application."""
-        app_module = sys.modules.get("omni.kit.app")
-        if app_module is None:
-            return None
-        try:
-            app = app_module.get_app()
-            get_version = getattr(app, "get_kit_version", None)
-            if not callable(get_version):
-                get_version = getattr(app, "get_build_version", None)
-            return str(get_version()) if callable(get_version) else None
-        except Exception:
-            return None
-
-    def _get_isaacsim_version(self) -> str | None:
-        """Get the Isaac Sim version from an install or active Kit runtime."""
-        try:
-            with open(os.path.join(os.environ["ISAAC_PATH"], "VERSION")) as file:
-                return file.read().strip()
-        except Exception:
-            pass
-        try:
-            from isaacsim.core.version import get_version
-
-            core, prerelease, _, _, _, _, _, buildtag = get_version()
-            if core:
-                version = str(core)
-                if prerelease:
-                    version += f"-{prerelease}"
-                if buildtag:
-                    version += f"+{buildtag}"
-                return version
-        except Exception:
-            pass
-        return self._get_pkg_version("isaacsim")
-
     def _record(self, key: str, version: str | None, *, nullable: bool = False) -> None:
         """Store a version entry, preserving null for explicitly nullable keys."""
         if version or nullable:
@@ -97,17 +60,11 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         version = self._get_version("warp", "config.version") or self._get_version("warp")
         self._record("warp", version)
 
-        # Kit and Isaac Sim are meaningful only for an active Kit runtime.
-        version = self._get_kit_version()
-        self._record("kit", version, nullable=True)
-        self._record("isaacsim", self._get_isaacsim_version() if version else None, nullable=True)
-
         self._record("torch", self._get_version("torch"))
         self._record("numpy", self._get_version("numpy"))
 
         # IsaacLab sub-packages
         self._record("isaaclab_newton", self._get_pkg_version("isaaclab_newton"))
-        self._record("isaaclab_isaacsim", self._get_pkg_version("isaaclab_isaacsim"))
         self._record("isaaclab_ov", self._get_pkg_version("isaaclab_ov"))
         self._record("isaaclab_tasks", self._get_pkg_version("isaaclab_tasks"))
         self._record("isaaclab_rl", self._get_pkg_version("isaaclab_rl"))

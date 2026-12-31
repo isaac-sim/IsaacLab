@@ -95,185 +95,217 @@ def noise(bound: float) -> mdp2.UniformNoise:
     return mdp2.UniformNoise(-bound, bound, scale=progress)
 
 
-LIFT_TASK = mdp2.TaskCfg(
-    actions={
-        "action": mdp2.DirectAction(robot.joint_pos_target, scale=0.1, offset=robot.joint_pos),
-    },
-    commands={"object_pose": MISSING},
-    quantities={
-        "thumb_force": MISSING,
-        "finger_force": MISSING,
-        "goal_error": mdp2.Quantity(
-            lift.goal_error,
-            inputs={
-                "command": mdp2.commands.object_pose,
-                "root_link_pose_w": robot.root_link_pose_w,
-                "object_pose_w": target.root_link_pose_w,
-            },
-            record="Metrics/object_pose/position_error",
-        ),
-        "success": mdp2.Quantity(
-            lift.succeeded,
-            inputs={
-                "goal_error": mdp2.quantities.goal_error,
-                "thumb_force": mdp2.quantities.thumb_force,
-                "finger_force": mdp2.quantities.finger_force,
-            },
-            params={"distance": 0.05, "contact_threshold": 0.01},
-            record="Metrics/success_rate",
-        ),
-        "abnormal_robot": MISSING,
-        "adr_fraction": mdp2.Quantity(mdp.value, inputs={"value": fraction}, record="Curriculum/adr"),
-    },
-    observations={
-        "policy": {
-            "object_pose_b": mdp2.Observation(
-                lift.object_pose_b,
-                inputs={"root_link_pose_w": robot.root_link_pose_w, "object_pose_w": target.root_link_pose_w},
-                noise=noise(0.01),
-                history_length=5,
-            ),
-            "target_object_pose_b": mdp2.Observation(
-                mdp.generated_commands, inputs={"command": mdp2.commands.object_pose}, history_length=5
-            ),
-            "actions": mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}, history_length=5),
+@configclass
+class ActionsCfg:
+    action = mdp2.DirectAction(robot.joint_pos_target, scale=0.1, offset=robot.joint_pos)
+
+
+@configclass
+class CommandsCfg:
+    object_pose: mdp2.Command = MISSING
+
+
+@configclass
+class QuantitiesCfg:
+    thumb_force: mdp2.Quantity = MISSING
+    finger_force: mdp2.Quantity = MISSING
+    goal_error = mdp2.Quantity(
+        lift.goal_error,
+        inputs={
+            "command": mdp2.commands.object_pose,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "object_pose_w": target.root_link_pose_w,
         },
-        "proprio": {
-            "joint_pos": mdp2.Observation(
-                mdp.joint_pos,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": joints},
-                noise=noise(0.1),
-                history_length=5,
-            ),
-            "joint_vel": mdp2.Observation(
-                mdp.joint_vel,
-                inputs={"joint_vel": robot.joint_vel, "joint_ids": joints},
-                noise=noise(0.2),
-                history_length=5,
-            ),
-            "hand_tips_state_b": MISSING,
-            "contact": mdp2.Observation(
-                lift.fingers_contact_force_b,
-                inputs={
-                    "normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w,
-                    "root_link_pose_w": robot.root_link_pose_w,
-                    "body_ids": fingertips,
-                },
-                clip=(-20.0, 20.0),
-                history_length=5,
-            ),
+        record="Metrics/object_pose/position_error",
+    )
+    success = mdp2.Quantity(
+        lift.succeeded,
+        inputs={
+            "goal_error": mdp2.quantities.goal_error,
+            "thumb_force": mdp2.quantities.thumb_force,
+            "finger_force": mdp2.quantities.finger_force,
         },
-    },
-    rewards={
-        "action_l2": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01),
-        "fingers_to_object": MISSING,
-        "position_tracking": mdp2.Reward(
-            lift.position_command_progress,
-            inputs={
-                "command": mdp2.commands.object_pose,
-                "goal_error": mdp2.quantities.goal_error,
-                "thumb_force": mdp2.quantities.thumb_force,
-                "finger_force": mdp2.quantities.finger_force,
-            },
-            params={"min_improvement": 0.0025, "contact_threshold": 0.1},
-            weight=5.0,
-        ),
-        "success": mdp2.Reward(
-            lift.success_reward,
-            inputs={
-                "goal_error": mdp2.quantities.goal_error,
-                "thumb_force": mdp2.quantities.thumb_force,
-                "finger_force": mdp2.quantities.finger_force,
-            },
-            params={"pos_std": 0.05, "contact_threshold": 0.01},
-            weight=10.0,
-        ),
-        "early_termination": mdp2.Reward(mdp.value, inputs={"value": mdp2.quantities.abnormal_robot}, weight=-50.0),
-        "good_finger_contact": mdp2.Reward(
-            lift.contacts,
-            inputs={"thumb_force": mdp2.quantities.thumb_force, "finger_force": mdp2.quantities.finger_force},
-            params={"threshold": 0.01},
-        ),
-        "contact_count": mdp2.Reward(
-            lift.contact_count,
-            inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingertips},
-            params={"threshold": 0.01},
-            weight=0.1,
-        ),
-    },
-    terminations={
-        "time_out": mdp2.TimeLimit(episode_length_s=12.0),
-        "object_out_of_bound": mdp2.Termination(
-            lift.out_of_bound,
-            inputs={
-                "object_pose_w": target.root_link_pose_w,
-                "object_vel_w": target.root_com_vel_w,
-                "env_origins": scene.env_origins,
-                "progress": progress,
-            },
-            params={
-                "in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
-                "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
-            },
-        ),
-        "abnormal_robot": mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot}),
-    },
-    events={
-        "robot_physics_material": mdp2.Event(
-            mdp.randomize_rigid_body_material,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": robot, "body_ids": robot.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
-        ),
-        "object_physics_material": mdp2.Event(
-            mdp.randomize_rigid_body_material,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
-        ),
-        "object_physics_inertia": mdp2.Event(
-            mdp.randomize_rigid_body_inertia,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"inertia_distribution_params": (0.8, 1.2), "operation": "scale", "diagonal_only": True},
-        ),
-        "joint_stiffness_and_damping": mdp2.Event(
-            mdp.randomize_actuator_gains,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": robot, "joint_ids": joints},
-            params={
-                "stiffness_distribution_params": (0.5, 2.0),
-                "damping_distribution_params": (0.5, 2.0),
-                "operation": "scale",
-            },
-        ),
-        "joint_friction": mdp2.Event(
-            mdp.randomize_joint_parameters,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": robot, "joint_ids": joints},
-            params={"friction_distribution_params": (0.0, 5.0), "operation": "scale"},
-        ),
-        "object_scale_mass": mdp2.Event(
-            mdp.randomize_rigid_body_mass,
-            mode=mdp2.EventMode.STARTUP,
-            inputs={"asset": target, "body_ids": target.bodies(".*")},
-            params={"mass_distribution_params": (0.2, 2.5), "operation": "scale"},
-        ),
-        "finger_closing_speed": MISSING,
-        "adr": mdp2.Event(
-            mdp.difficulty_scheduler,
-            inputs={"succeeded": mdp2.quantities.success},
-            params={"min_difficulty": 0, "max_difficulty": 10},
-        ),
-        "variable_gravity": mdp2.Event(
-            lift.curriculum_gravity,
-            inputs={"progress": progress},
-            outputs={"gravity_w": scene.gravity_w},
-            params={"initial_gravity": (0.0, 0.0, 0.0), "final_gravity": (0.0, 0.0, -9.81)},
-        ),
-        "reset": MISSING,
-    },
-)
+        params={"distance": 0.05, "contact_threshold": 0.01},
+        record="Metrics/success_rate",
+    )
+    abnormal_robot: mdp2.Quantity = MISSING
+    adr_fraction = mdp2.Quantity(mdp.value, inputs={"value": fraction}, record="Curriculum/adr")
+
+
+@configclass
+class PolicyCfg:
+    object_pose_b = mdp2.Observation(
+        lift.object_pose_b,
+        inputs={"root_link_pose_w": robot.root_link_pose_w, "object_pose_w": target.root_link_pose_w},
+        noise=noise(0.01),
+        history_length=5,
+    )
+    target_object_pose_b = mdp2.Observation(
+        mdp.generated_commands, inputs={"command": mdp2.commands.object_pose}, history_length=5
+    )
+    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}, history_length=5)
+
+
+@configclass
+class ProprioCfg:
+    joint_pos = mdp2.Observation(
+        mdp.joint_pos,
+        inputs={"joint_pos": robot.joint_pos, "joint_ids": joints},
+        noise=noise(0.1),
+        history_length=5,
+    )
+    joint_vel = mdp2.Observation(
+        mdp.joint_vel,
+        inputs={"joint_vel": robot.joint_vel, "joint_ids": joints},
+        noise=noise(0.2),
+        history_length=5,
+    )
+    hand_tips_state_b: mdp2.Observation = MISSING
+    contact = mdp2.Observation(
+        lift.fingers_contact_force_b,
+        inputs={
+            "normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_ids": fingertips,
+        },
+        clip=(-20.0, 20.0),
+        history_length=5,
+    )
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+    proprio: ProprioCfg = ProprioCfg()
+
+
+@configclass
+class RewardsCfg:
+    action_l2 = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01)
+    fingers_to_object: mdp2.Reward = MISSING
+    position_tracking = mdp2.Reward(
+        lift.position_command_progress,
+        inputs={
+            "command": mdp2.commands.object_pose,
+            "goal_error": mdp2.quantities.goal_error,
+            "thumb_force": mdp2.quantities.thumb_force,
+            "finger_force": mdp2.quantities.finger_force,
+        },
+        params={"min_improvement": 0.0025, "contact_threshold": 0.1},
+        weight=5.0,
+    )
+    success = mdp2.Reward(
+        lift.success_reward,
+        inputs={
+            "goal_error": mdp2.quantities.goal_error,
+            "thumb_force": mdp2.quantities.thumb_force,
+            "finger_force": mdp2.quantities.finger_force,
+        },
+        params={"pos_std": 0.05, "contact_threshold": 0.01},
+        weight=10.0,
+    )
+    early_termination = mdp2.Reward(mdp.value, inputs={"value": mdp2.quantities.abnormal_robot}, weight=-50.0)
+    good_finger_contact = mdp2.Reward(
+        lift.contacts,
+        inputs={"thumb_force": mdp2.quantities.thumb_force, "finger_force": mdp2.quantities.finger_force},
+        params={"threshold": 0.01},
+    )
+    contact_count = mdp2.Reward(
+        lift.contact_count,
+        inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingertips},
+        params={"threshold": 0.01},
+        weight=0.1,
+    )
+
+
+@configclass
+class TerminationsCfg:
+    time_out = mdp2.TimeLimit(episode_length_s=12.0)
+    object_out_of_bound = mdp2.Termination(
+        lift.out_of_bound,
+        inputs={
+            "object_pose_w": target.root_link_pose_w,
+            "object_vel_w": target.root_com_vel_w,
+            "env_origins": scene.env_origins,
+            "progress": progress,
+        },
+        params={
+            "in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
+            "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
+        },
+    )
+    abnormal_robot = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot})
+
+
+@configclass
+class EventsCfg:
+    robot_physics_material = mdp2.Event(
+        mdp.randomize_rigid_body_material,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "body_ids": robot.bodies(".*")},
+        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
+    )
+    object_physics_material = mdp2.Event(
+        mdp.randomize_rigid_body_material,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": target, "body_ids": target.bodies(".*")},
+        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
+    )
+    object_physics_inertia = mdp2.Event(
+        mdp.randomize_rigid_body_inertia,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": target, "body_ids": target.bodies(".*")},
+        params={"inertia_distribution_params": (0.8, 1.2), "operation": "scale", "diagonal_only": True},
+    )
+    joint_stiffness_and_damping = mdp2.Event(
+        mdp.randomize_actuator_gains,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "joint_ids": joints},
+        params={
+            "stiffness_distribution_params": (0.5, 2.0),
+            "damping_distribution_params": (0.5, 2.0),
+            "operation": "scale",
+        },
+    )
+    joint_friction = mdp2.Event(
+        mdp.randomize_joint_parameters,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "joint_ids": joints},
+        params={"friction_distribution_params": (0.0, 5.0), "operation": "scale"},
+    )
+    object_scale_mass = mdp2.Event(
+        mdp.randomize_rigid_body_mass,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": target, "body_ids": target.bodies(".*")},
+        params={"mass_distribution_params": (0.2, 2.5), "operation": "scale"},
+    )
+    finger_closing_speed: mdp2.Event = MISSING
+    adr = mdp2.Event(
+        mdp.difficulty_scheduler,
+        inputs={"succeeded": mdp2.quantities.success},
+        params={"min_difficulty": 0, "max_difficulty": 10},
+    )
+    variable_gravity = mdp2.Event(
+        lift.curriculum_gravity,
+        inputs={"progress": progress},
+        outputs={"gravity_w": scene.gravity_w},
+        params={"initial_gravity": (0.0, 0.0, 0.0), "final_gravity": (0.0, 0.0, -9.81)},
+    )
+    reset: mdp2.Event = MISSING
+
+
+@configclass
+class LiftTaskCfg(mdp2.TaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+
+
+LIFT_TASK = LiftTaskCfg()
 
 RESET_OBJECT = mdp2.Event(
     mdp.reset_root_state_uniform,
@@ -328,12 +360,8 @@ class LiftEnvCfg(MDP2RLEnvCfg):
     def play_mode(self) -> None:
         super().play_mode()
         self.scene.num_envs = 16
-        adr = self.task.events["adr"]
-        params = {**adr.params, "init_difficulty": adr.params["max_difficulty"], "promotion_only": True}
-        reset = self.task.events["reset"]
-        source = replace(reset.params["source"], num_states=32, oversample_factor=1.0)
-        events = {
-            "adr": replace(adr, params=params),
-            "reset": replace(reset, params={**reset.params, "source": source}),
-        }
-        self.task = replace(self.task, events={**self.task.events, **events})
+        events = self.task.events
+        params = {**events.adr.params, "init_difficulty": events.adr.params["max_difficulty"], "promotion_only": True}
+        events.adr = replace(events.adr, params=params)
+        source = replace(events.reset.params["source"], num_states=32, oversample_factor=1.0)
+        events.reset = replace(events.reset, params={**events.reset.params, "source": source})

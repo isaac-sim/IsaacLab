@@ -3,6 +3,25 @@ Changelog
 
 .. towncrier release notes start
 
+8.0.3 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render.compute_penetration_depth` clipping depths
+  before scaling them, so depths beyond the display range now saturate at 1.0.
+
+
+8.0.2 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the Kit launch arguments (``enable_cameras``, ``multi_gpu``) from the RLinf extension launch.
+
+
 8.0.1 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~
 

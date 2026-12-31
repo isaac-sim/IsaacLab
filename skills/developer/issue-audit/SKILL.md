@@ -44,7 +44,7 @@ A comment that reads well is not evidence that its claims are true. Verify every
 ## URL Traps
 
 - Use `github.com/isaac-sim/IsaacLab/blob/HEAD/...` for current default-branch source links, or cite the path in backticks with no link. Package layout shifts over time (e.g. `isaaclab_ovphysx` was merged into `isaaclab_ov`), so verify the path exists on the ref you link.
-- Use `isaac-sim.github.io/IsaacLab/main/...` for current development documentation and `release/3.0.0/...` for release-specific claims. Confirm the anchor still exists because several 2.x anchors were removed in the 3.x reorganisation.
+- Use `isaac-sim.github.io/IsaacLab/main/...` for current development documentation and the matching `release/<version>/...` path for release-specific claims. Confirm the anchor still exists because several 2.x anchors were removed in the 3.x reorganisation.
 
 ## Do Not Close
 

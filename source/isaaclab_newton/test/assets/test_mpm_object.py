@@ -17,14 +17,16 @@ newton = pytest.importorskip("newton")
 
 from isaaclab_newton.assets.mpm_object import MPMObject, MPMObjectCfg
 from isaaclab_newton.assets.mpm_object.mpm_object_data import MPMObjectData
+from isaaclab_newton.envs.mdp import MPMMaterialRangesCfg, randomize_mpm_material
 from isaaclab_newton.physics import MPMSolverCfg, NewtonCfg, NewtonManager
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 from newton.solvers import SolverImplicitMPM
 
 from isaaclab.assets import RigidObjectCfg
+from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, validate
 
 
 def test_mpm_object_initializes_from_interactive_scene():
@@ -67,6 +69,26 @@ def test_mpm_object_initializes_from_interactive_scene():
         expected = density.clone()
         expected[0] *= 2
         torch.testing.assert_close(media.data.particle_material("density").torch, expected)
+
+        with pytest.raises(ValueError, match="device"):
+            media.set_material_mask(material={"density": density, "friction": torch.ones(2, 1)}, env_mask=mask)
+        torch.testing.assert_close(media.data.particle_material("density").torch, expected)
+
+        env = SimpleNamespace(scene=scene, num_envs=2, device=sim.device)
+        ranges = MPMMaterialRangesCfg(uniform={"friction": (0.75, 0.75)})
+        params = {"asset_cfg": SceneEntityCfg("media"), "ranges": ranges}
+        cfg = EventTermCfg(func=randomize_mpm_material, mode="reset", params=params)
+        term = randomize_mpm_material(cfg, env)
+        term(env, None, **cfg.params)  # Warm up sampling and scatter before delaying the producer.
+        media.set_material_index(material={"friction": torch.zeros_like(density)})
+        stream = torch.cuda.Stream(device=sim.device)
+        stream.wait_stream(torch.cuda.current_stream(sim.device))
+        with torch.cuda.stream(stream):
+            # Delay the producer so a scatter on an unrelated stream would read stale samples.
+            torch.cuda._sleep(30_000_000)
+            term(env, None, **cfg.params)
+        friction = media.data.particle_material("friction").torch
+        torch.testing.assert_close(friction, torch.full_like(friction, 0.75))
 
         callback_count = len(sim.backend_manager._callbacks)
         for _ in range(2):
@@ -282,5 +304,47 @@ def test_density_sets_the_masses_and_keeps_kinematic_particles(mpm_object: MPMOb
     mass, inv_mass = model.particle_mass.numpy().copy(), model.particle_inv_mass.numpy().copy()
     mpm_object.set_material_index(material={"density": torch.tensor([[0.0], [float("nan")]])})
     mpm_object.set_material_mask(material={"density": torch.tensor([[-1.0], [float("inf")]])})
+    mpm_object.set_material_index(material={"density": torch.tensor([[1e-43], [1e-37]])})
     np.testing.assert_array_equal(model.particle_mass.numpy(), mass)
     np.testing.assert_array_equal(model.particle_inv_mass.numpy(), inv_mass)
+
+
+def test_material_event_samples_per_environment(mpm_object: MPMObject) -> None:
+    """A reset shares each draw across particles and leaves unselected environments untouched."""
+    env = SimpleNamespace(scene={"sand": mpm_object}, num_envs=2, device="cpu")
+    ranges = MPMMaterialRangesCfg(uniform={"density": (1000, 3000)}, log_uniform={"friction": (0.3, 0.9)})
+    params = {"asset_cfg": SceneEntityCfg("sand"), "ranges": ranges}
+    cfg = EventTermCfg(func=randomize_mpm_material, mode="reset", params=params)
+    term = randomize_mpm_material(cfg, env)
+    before = mpm_object.data.particle_material("friction").torch.clone()
+    term(env, slice(1, 2), **cfg.params)
+    friction = mpm_object.data.particle_material("friction").torch
+    torch.testing.assert_close(friction[0], before[0])
+    assert 0.3 <= friction[1, 0] <= 0.9 and torch.all(friction[1] == friction[1, 0])
+
+    cfg.params["ranges"].log_uniform["friction"] = (0.01, 1.0)
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(42)
+        term(env, None, **cfg.params)
+    draws = torch.rand((2, 2), generator=torch.Generator().manual_seed(42))
+    friction = mpm_object.data.particle_material("friction").torch
+    expected = 0.01 ** (1.0 - draws[:, 1:])
+    torch.testing.assert_close(friction, expected.expand_as(friction))
+    density = mpm_object.data.particle_material("density").torch
+    expected = 1000 + 2000 * draws[:, :1]
+    torch.testing.assert_close(density[:, ::2], expected.expand(-1, 2))
+    assert torch.all(density[:, 1] == 0)
+
+
+def test_mpm_material_ranges_validate_before_scene_creation():
+    cfg = EventTermCfg(func=randomize_mpm_material, mode="reset", params={"asset_cfg": SceneEntityCfg("sand")})
+    for ranges, error in (
+        (MPMMaterialRangesCfg(), "at least one"),
+        (MPMMaterialRangesCfg(uniform={"typo": (0, 1)}), "typo"),
+        (MPMMaterialRangesCfg(uniform={"young_modulus": (0, 1e9)}), "young_modulus"),
+        (MPMMaterialRangesCfg(log_uniform={"friction": (0, 1)}), "friction"),
+        (MPMMaterialRangesCfg(uniform={"density": (1, 2)}, log_uniform={"density": (1, 2)}), "Multiple"),
+    ):
+        cfg.params["ranges"] = ranges
+        with pytest.raises(ValueError, match=error):
+            validate(cfg)

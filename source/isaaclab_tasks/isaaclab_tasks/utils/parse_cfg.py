@@ -172,7 +172,7 @@ def parse_env_cfg(
     task_name: str,
     device: str | None = None,
     num_envs: int | None = None,
-    use_fabric: bool | None = None,
+    *,
     overrides: Sequence[str] = (),
 ) -> ManagerBasedRLEnvCfg | DirectRLEnvCfg:
     """Parse configuration for an environment and override based on inputs.
@@ -181,9 +181,6 @@ def parse_env_cfg(
         task_name: The name of the environment.
         device: The device to run the simulation on. Defaults to None, in which case it is left unchanged.
         num_envs: Number of environments to create. Defaults to None, in which case it is left unchanged.
-        use_fabric: Whether to enable/disable fabric interface. If false, all read/write operations go through USD.
-            This slows down the simulation but allows seeing the changes in the USD through the USD stage.
-            Defaults to None, in which case it is left unchanged.
         overrides: Hydra-style ``key=value`` overrides (e.g. ``["physics=ovphysx"]``) applied on top of the
             task's registered configuration, using the same syntax as the ``physics=``/``renderer=``/``presets=``
             selectors documented for Hydra-driven scripts. Defaults to an empty sequence, in which case the task's
@@ -216,9 +213,6 @@ def parse_env_cfg(
     # simulation device
     if device is not None:
         cfg.sim.device = device
-    # disable fabric to read/write through USD
-    if use_fabric is not None:
-        cfg.sim.use_fabric = use_fabric
     # number of environments
     if num_envs is not None:
         cfg.scene.num_envs = num_envs
@@ -228,7 +222,7 @@ def parse_env_cfg(
 
 def get_checkpoint_path(
     log_path: str,
-    run_dir: str = ".*",
+    run_dir: str | None = ".*",
     checkpoint: str = ".*",
     other_dirs: list[str] = None,
     sort_alpha: bool = True,
@@ -245,7 +239,7 @@ def get_checkpoint_path(
     Args:
         log_path: The log directory path to find models in.
         run_dir: The regex expression for the name of the directory containing the run. Defaults to the most
-            recent directory created inside :attr:`log_path`.
+            recent directory created inside :attr:`log_path`. Pass None when :attr:`log_path` is the run itself.
         other_dirs: The intermediate directories between the run directory and the checkpoint file. Defaults to
             None, which implies that checkpoint file is directly under the run directory.
         checkpoint: The regex expression for the model checkpoint file. Defaults to ``".*"``, which matches all
@@ -266,43 +260,26 @@ def get_checkpoint_path(
         ValueError: When no checkpoints are found in the input directory.
 
     """
-    # check if runs present in directory
-    try:
-        # find all runs in the directory that match the regex expression
-        runs = [
-            os.path.join(log_path, run) for run in os.scandir(log_path) if run.is_dir() and re.match(run_dir, run.name)
-        ]
-        # sort matched runs by alphabetical order (latest run should be last)
-        if sort_alpha:
-            runs.sort()
-        else:
-            runs = sorted(runs, key=os.path.getmtime)
-        # create last run file path
-        if other_dirs is not None:
-            run_path = os.path.join(runs[-1], *other_dirs)
-        else:
-            run_path = runs[-1]
-    # os.scandir raises FileNotFoundError when the directory is absent; same meaning: no runs.
-    except (IndexError, FileNotFoundError):
-        raise ValueError(f"No runs present in the directory: '{log_path}' match: '{run_dir}'.")
+    run_path = log_path
+    if run_dir is not None:
+        try:
+            runs = [run.path for run in os.scandir(log_path) if run.is_dir() and re.match(run_dir, run.name)]
+        except FileNotFoundError:
+            runs = []
+        if not runs:
+            raise ValueError(f"No runs present in the directory: '{log_path}' match: '{run_dir}'.")
+        run_path = max(runs) if sort_alpha else sorted(runs, key=os.path.getmtime)[-1]
 
-    # prefer ``preferred_checkpoint`` when given and it matches; otherwise fall back to the general
-    # ``checkpoint`` pattern (e.g. resolve the latest numbered checkpoint when the preferred best/final
-    # checkpoint file has not been written yet)
-    model_checkpoints = []
-    if preferred_checkpoint is not None:
-        model_checkpoints = [f for f in os.listdir(run_path) if re.match(preferred_checkpoint, f)]
-    if len(model_checkpoints) == 0:
-        model_checkpoints = [f for f in os.listdir(run_path) if re.match(checkpoint, f)]
-    # check if any checkpoints are present
-    if len(model_checkpoints) == 0:
-        patterns = f"'{checkpoint}'"
-        if preferred_checkpoint is not None:
-            patterns = f"'{preferred_checkpoint}' nor '{checkpoint}'"
-        raise ValueError(f"No checkpoints in the directory: '{run_path}' match {patterns}.")
-    # sort naturally so numbered checkpoints such as *_10 come after *_9 even with long filename prefixes
-    model_checkpoints.sort(key=lambda m: [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", m)])
-    # get latest matched checkpoint file
-    checkpoint_file = model_checkpoints[-1]
+    if other_dirs:
+        run_path = os.path.join(run_path, *other_dirs)
 
-    return os.path.join(run_path, checkpoint_file)
+    files = [entry.name for entry in os.scandir(run_path) if entry.is_file()]
+    patterns = [checkpoint] if preferred_checkpoint is None else [preferred_checkpoint, checkpoint]
+    for pattern in patterns:
+        matches = [name for name in files if re.match(pattern, name)]
+        if matches:
+            latest = max(matches, key=lambda name: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)])
+            return os.path.join(run_path, latest)
+
+    expected = " nor ".join(repr(pattern) for pattern in patterns)
+    raise ValueError(f"No checkpoints in the directory: '{run_path}' match {expected}.")

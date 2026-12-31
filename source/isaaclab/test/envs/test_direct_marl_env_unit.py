@@ -83,7 +83,6 @@ def test_reset_observations(enable_noise):
     env.scene.reset = lambda ids: None
     env.scene.write_data_to_sim = lambda: None
     env.sim.forward = lambda: None
-    env.has_rtx_sensors = False
     env.sim.render_context = SimpleNamespace(reset_scene_state_cadence=lambda: None)
     env.episode_length_buf = torch.ones(2, dtype=torch.long)
     env.extras = {agent: {} for agent in cfg.possible_agents}

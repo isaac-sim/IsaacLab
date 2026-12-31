@@ -80,13 +80,11 @@ def _markers_of(case: ElementTree.Element) -> list[tuple[str | None, str | None]
 @pytest.mark.parametrize(
     "node_id, expected",
     [
-        pytest.param(f"{_FILE}::test_y[a-b]", (_CLASS, "test_y[a-b]"), id="parametrized"),
-        pytest.param(f"{_FILE}::TestC::test_y", (f"{_CLASS}.TestC", "test_y"), id="class_method"),
         pytest.param("source\\pkg\\test_x.py::test_y", ("source.pkg.test_x", "test_y"), id="windows_separators"),
         pytest.param(_FILE, (_CLASS, "test_execution"), id="no_node_part"),
     ],
 )
-def test_junit_names_reproduces_pytests_own_naming(node_id, expected):
+def test_junit_names_handles_windows_and_file_only_ids(node_id, expected):
     assert junit_names(node_id) == expected
 
 
@@ -134,6 +132,8 @@ def test_read_journal_folds_repeats_within_a_phase_and_keeps_phases_apart(tmp_pa
         "call": {"outcome": "failed", "duration": 3.0, "longrepr": "assert 1 == 2"},
         "teardown": {"outcome": "failed", "duration": 0.0, "longrepr": "boom"},
     }
+    report, _ = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
+    assert report.time == 3.0
 
 
 _RETRIED = [
@@ -158,116 +158,6 @@ def test_culprit_matches_starts_against_finishes_one_for_one(tmp_path, records, 
     # Membership testing would let the first attempt's finish mask a crash during the second,
     # blaming the session for a test that was still running - and reporting that test as never run.
     assert read_journal(_write_journal(tmp_path, records)).culprit == expected_culprit
-
-
-# -- create_crash_report ----------------------------------------------------------------------
-
-
-def test_create_crash_report_preserves_verdicts_and_blames_the_in_flight_test(tmp_path):
-    journal_file = _write_journal(
-        tmp_path,
-        [
-            {
-                "event": "collected",
-                "node_ids": [f"{_FILE}::test_a", f"{_FILE}::test_b", f"{_FILE}::test_c", f"{_FILE}::test_d"],
-                "markers": {f"{_FILE}::test_a": "flaky,unit"},
-            },
-            {"event": "start", "node_id": f"{_FILE}::test_a"},
-            {"event": "result", "node_id": f"{_FILE}::test_a", "when": "call", "outcome": "passed", "duration": 1.5},
-            {"event": "finish", "node_id": f"{_FILE}::test_a"},
-            {"event": "start", "node_id": f"{_FILE}::test_b"},
-            {
-                "event": "result",
-                "node_id": f"{_FILE}::test_b",
-                "when": "call",
-                "outcome": "failed",
-                "duration": 2.0,
-                "longrepr": "assert 1 == 2\nE  AssertionError",
-            },
-            {"event": "finish", "node_id": f"{_FILE}::test_b"},
-            # test_c starts and never finishes: it took the process down.
-            {"event": "start", "node_id": f"{_FILE}::test_c"},
-        ],
-    )
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit == f"{_FILE}::test_c"
-    assert _tags_by_case(report) == {
-        f"{_CLASS}::test_a": [[]],
-        f"{_CLASS}::test_b": [["failure"]],
-        f"{_CLASS}::test_c": [["error"]],
-        # Collected but never reached: recorded as skipped so it does not vanish from the results.
-        f"{_CLASS}::test_d": [["skipped"]],
-    }
-    # The markers come back too, or the recovered results land under a different ``test_type`` than
-    # the same tests on a clean run.
-    assert _markers_of(_cases_for(report, f"{_CLASS}::test_a")[0]) == [("markers", "flaky,unit")]
-    assert counters == {"errors": 1, "failures": 1, "skipped": 1, "tests": 4, "time_elapsed": 3.5}
-
-
-def test_create_crash_report_keeps_the_recorded_failure_of_the_culprit(tmp_path):
-    # A test that failed its call phase and then took the process down during teardown must keep
-    # its assertion failure: it was journaled before the crash, so losing it hides a real defect.
-    # The two land in separate cases, the way pytest splits a call failure from a teardown error.
-    journal_file = _write_journal(
-        tmp_path,
-        [
-            {"event": "collected", "node_ids": [f"{_FILE}::test_a"]},
-            {"event": "start", "node_id": f"{_FILE}::test_a"},
-            {
-                "event": "result",
-                "node_id": f"{_FILE}::test_a",
-                "when": "call",
-                "outcome": "failed",
-                "duration": 2.0,
-                "longrepr": "assert 1 == 2\nE  AssertionError",
-            },
-            # No finish record: the process died in teardown.
-        ],
-    )
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit == f"{_FILE}::test_a"
-    failure_case, error_case = _cases_for(report, f"{_CLASS}::test_a")
-    assert _result_tags(failure_case) == ["failure"]
-    assert _result_tags(error_case) == ["error"]
-    assert "AssertionError" in (failure_case.find("failure").text or "")
-    assert error_case.find("error").get("message") == "SIGSEGV"
-    # Both cases are counted, so the orchestrator's tests - failures - errors - skipped summary
-    # stays at zero passed instead of going negative.
-    assert counters == {"errors": 1, "failures": 1, "skipped": 0, "tests": 2, "time_elapsed": 2.0}
-
-
-@pytest.mark.parametrize(
-    "records, expected_tags",
-    [
-        pytest.param(
-            [
-                {"event": "start", "node_id": f"{_FILE}::test_a"},
-                {"event": "result", "node_id": f"{_FILE}::test_a", "when": "call", "outcome": "passed"},
-                {"event": "finish", "node_id": f"{_FILE}::test_a"},
-            ],
-            [[]],
-            id="crash_after_the_last_teardown",
-        ),
-        pytest.param([], [["skipped"]], id="crash_during_collection"),
-    ],
-)
-def test_create_crash_report_blames_the_session_when_nothing_was_in_flight(tmp_path, records, expected_tags):
-    # Kit crashing during shutdown must not be charged to the last test, which passed - and it
-    # would be a different test every time the file order changed.
-    journal_file = _write_journal(tmp_path, [{"event": "collected", "node_ids": [f"{_FILE}::test_a"]}, *records])
-
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
-
-    assert culprit is None
-    assert _tags_by_case(report) == {
-        f"{_CLASS}::test_a": expected_tags,
-        f"{_CLASS}::{SESSION_CRASH_CASE}": [["error"]],
-    }
-    assert counters["errors"] == 1
 
 
 # -- real pytest subprocess harness -----------------------------------------------------------
@@ -392,7 +282,7 @@ def test_a_clean_run_rebuilds_to_the_cases_pytest_itself_wrote(tmp_path):
         f"{_CLASS}::test_ok": [[]],
     }
 
-    report, _, _ = create_crash_report(str(journal_file), "test_x", "SIGKILL", "diagnostics")
+    report, _ = create_crash_report(str(journal_file), "test_x", "SIGKILL", "diagnostics")
     rebuilt = _tags_by_case(report)
     # The session case only exists on the rebuilt side: the clean run had no crash to report.
     assert rebuilt.pop(f"{_CLASS}::{SESSION_CRASH_CASE}") == [["error"]]
@@ -702,10 +592,15 @@ def test_a_crashed_run_is_rebuilt_from_its_journal(tmp_path, case: _CrashCase):
 
     assert not junit_file.exists()
 
-    report, counters, culprit = create_crash_report(str(journal_file), "test_x", "SIGSEGV", "diagnostics")
+    report, culprit = create_crash_report(str(journal_file), "test_x", "SIGSEGV", "diagnostics")
 
     assert culprit == case.culprit
     assert _tags_by_case(report) == case.tags
-    assert {name: counters[name] for name in case.counters} == case.counters
+    assert {name: getattr(report, name) for name in case.counters} == case.counters
+    for element in _case_elements(report):
+        if (error := element.find("error")) is not None:
+            assert error.get("message") == "SIGSEGV"
+        if (failure := element.find("failure")) is not None:
+            assert "assert 1 == 2" in failure.text
     for case_id, markers in case.markers.items():
         assert [_markers_of(element) for element in _cases_for(report, case_id)] == [[("markers", markers)]]

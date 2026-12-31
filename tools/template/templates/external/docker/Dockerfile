@@ -12,7 +12,7 @@ COPY --chown=isaaclab:isaaclab scripts/ ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PAT
 COPY --chown=isaaclab:isaaclab source/ ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/source/
 
 # # Install whatever you need as additional dependencies.
-RUN uv pip install -e ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/source/{{ name }}
+RUN uv pip install --python ${VIRTUAL_ENV}/bin/python -e ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/source/{{ name }}
 
 # make working directory as the Isaac Lab directory
 # this is the default directory when the container is run

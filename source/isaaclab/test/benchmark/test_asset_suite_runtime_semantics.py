@@ -15,10 +15,10 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.benchmark.assets import runtime as physx_runtime
 from isaaclab_newton.benchmark.assets import runtime as newton_runtime
 from isaaclab_ov.benchmark.assets import runtime as ovphysx_runtime
 
+from isaaclab.benchmark.asset_suites import AssetBenchmarkRequest, get_asset_benchmark_adapter
 from isaaclab.benchmark.method_benchmark import MethodBenchmarkRunnerConfig
 
 pytestmark = pytest.mark.benchmark
@@ -48,132 +48,27 @@ _CONFIG = MethodBenchmarkRunnerConfig(
 )
 
 
-class _RecordingView:
-    def __init__(self) -> None:
-        self.calls: dict[str, tuple[int, ...]] = {}
-        self._attributes: dict[str, object] = {}
+@pytest.mark.parametrize(("component", "num_bodies"), [("rigid_object", 1), ("rigid_object_collection", 3)])
+def test_newton_rigid_body_refresh(component, num_bodies, tmp_path) -> None:
+    """Refreshing benchmark inputs must also invalidate the cached center-of-mass pose."""
+    config = replace(_CONFIG, num_bodies=num_bodies, num_joints=0)
+    adapter = get_asset_benchmark_adapter("newton_mjwarp", component)
+    request = AssetBenchmarkRequest(config, adapter.physics_variant, "json", tmp_path)
 
-    def _record(self, name: str, value) -> None:
-        self.calls[name] = tuple(value.shape)
-        self._attributes[name] = value.numpy()
+    with adapter.open_targets(request, config, config) as targets:
+        data = targets.data_target
+        names = ("body_link_pose_w", "body_com_vel_w", "body_com_pos_b", "body_mass", "body_inertia", "body_com_pose_w")
+        before = {name: getattr(data, name).torch.clone() for name in names}
 
-    def set_mock_transforms(self, value) -> None:
-        self._record("transforms", value)
+        targets.refresh_data(config)
 
-    def set_mock_velocities(self, value) -> None:
-        self._record("velocities", value)
-
-    def set_mock_accelerations(self, value) -> None:
-        self._record("accelerations", value)
-
-    def set_mock_coms(self, value) -> None:
-        self._record("coms", value)
-
-    def set_mock_root_transforms(self, value) -> None:
-        self._record("root_transforms", value)
-
-    def set_mock_root_velocities(self, value) -> None:
-        self._record("root_velocities", value)
-
-    def set_mock_link_transforms(self, value) -> None:
-        self._record("link_transforms", value)
-
-    def set_mock_link_velocities(self, value) -> None:
-        self._record("link_velocities", value)
-
-    def set_mock_inertias(self, value) -> None:
-        self._record("inertias", value)
-
-    def set_mock_masses(self, value) -> None:
-        self._record("masses", value)
-
-
-def test_physx_rigid_object_refresh_regenerates_all_source_buffers(monkeypatch) -> None:
-    """PhysX rigid-object preparation should refresh transforms, velocities, accelerations, and CoMs."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0)
-    monkeypatch.setattr(physx_runtime, "torch", torch, raising=False)
-    monkeypatch.setattr(physx_runtime, "wp", wp, raising=False)
-    refresh = getattr(physx_runtime, "_refresh_rigid_object_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "transforms": (2, 7),
-        "velocities": (2, 6),
-        "accelerations": (2, 6),
-        "coms": (2, 7),
-    }
-    assert data._sim_timestamp == 1.0
-
-
-def test_physx_collection_refresh_uses_flattened_body_count(monkeypatch) -> None:
-    """PhysX collection preparation should regenerate one source record per environment/body pair."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0)
-    monkeypatch.setattr(physx_runtime, "torch", torch, raising=False)
-    monkeypatch.setattr(physx_runtime, "wp", wp, raising=False)
-    refresh = getattr(physx_runtime, "_refresh_collection_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "transforms": (6, 7),
-        "velocities": (6, 6),
-        "accelerations": (6, 6),
-        "coms": (6, 7),
-    }
-    assert data._sim_timestamp == 1.0
-
-
-def test_newton_rigid_object_refresh_regenerates_kinematics_and_mass_properties(monkeypatch) -> None:
-    """Newton rigid-object preparation should refresh sources with consistent root/body kinematics."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0, _backend_manager=SimpleNamespace(backend=SimpleNamespace(timestamp=0)))
-    monkeypatch.setattr(newton_runtime, "np", np, raising=False)
-    monkeypatch.setattr(newton_runtime, "wp", wp, raising=False)
-    refresh = getattr(newton_runtime, "_refresh_rigid_object_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "root_transforms": (2, 1),
-        "root_velocities": (2, 1),
-        "link_transforms": (2, 1, 3),
-        "link_velocities": (2, 1, 3),
-        "coms": (2, 1, 3),
-        "inertias": (2, 1, 3),
-        "masses": (2, 1, 3),
-    }
-    assert data._sim_timestamp == 1.0
-    np.testing.assert_array_equal(view._attributes["root_transforms"], view._attributes["link_transforms"][:, :, 0])
-    np.testing.assert_array_equal(view._attributes["root_velocities"], view._attributes["link_velocities"][:, :, 0])
-    assert data._backend_manager.backend.timestamp == 1
-
-
-def test_newton_collection_refresh_regenerates_kinematics_and_mass_properties(monkeypatch) -> None:
-    """Newton collection preparation should refresh every source buffer."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0, _backend_manager=SimpleNamespace(backend=SimpleNamespace(timestamp=0)))
-    monkeypatch.setattr(newton_runtime, "np", np, raising=False)
-    monkeypatch.setattr(newton_runtime, "wp", wp, raising=False)
-    refresh = getattr(newton_runtime, "_refresh_collection_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "root_transforms": (2, 3),
-        "root_velocities": (2, 3),
-        "coms": (2, 3, 1),
-        "masses": (2, 3, 1),
-        "inertias": (2, 3, 1),
-    }
-    assert data._sim_timestamp == 1.0
-    assert data._backend_manager.backend.timestamp == 1
+        for name, previous in before.items():
+            current = getattr(data, name).torch
+            assert current.shape[:2] == (config.num_instances, num_bodies)
+            assert not torch.equal(current, previous), name
+        if component == "rigid_object":
+            torch.testing.assert_close(data.root_link_pose_w.torch, data.body_link_pose_w.torch[:, 0])
+            torch.testing.assert_close(data.root_com_vel_w.torch, data.body_com_vel_w.torch[:, 0])
 
 
 @pytest.mark.ov
@@ -185,7 +80,6 @@ def test_ovphysx_data_targets_are_independent_and_properties_preflight_when_avai
     from isaaclab_ov.benchmark.assets import runtime as ovphysx_runtime
 
     from isaaclab.benchmark.asset_suites import (
-        get_asset_benchmark_adapter,
         get_asset_benchmark_suite,
         resolve_property_benchmarks,
     )
@@ -224,8 +118,6 @@ def test_ovphysx_data_targets_are_independent_and_properties_preflight_when_avai
 
 def test_newton_articulation_open_targets_constructs_real_method_and_data_targets(monkeypatch) -> None:
     """Both Newton targets should retain model dimensions for lazily allocated dynamics quantities."""
-    from isaaclab.benchmark.asset_suites import get_asset_benchmark_adapter
-
     _hide_app_launcher(monkeypatch)
     adapter = get_asset_benchmark_adapter("newton_mjwarp", "articulation")
     request = SimpleNamespace(launcher_args=None, check_shapes=True)
@@ -239,71 +131,6 @@ def test_newton_articulation_open_targets_constructs_real_method_and_data_target
         sim_timestamp = targets.data_target._sim_timestamp
         targets.refresh_data(_CONFIG)
         assert targets.data_target._sim_timestamp == sim_timestamp + 1.0
-
-
-def test_physx_cpu_boundary_reuses_int32_scratch_for_int64_env_ids(monkeypatch) -> None:
-    physx_runtime._load_runtime_symbols()
-    zeros = wp.zeros
-    empty = wp.empty
-    monkeypatch.setattr(wp, "zeros", lambda *args, **kwargs: zeros(*args, **(kwargs | {"pinned": False})))
-    monkeypatch.setattr(wp, "empty", lambda *args, **kwargs: empty(*args, **(kwargs | {"pinned": False})))
-    physx_runtime.PhysxManager.get_physics_sim_view.return_value.get_gravity.return_value = (0.0, 0.0, -9.81)
-    target = physx_runtime.create_test_rigid_object(num_instances=2, num_bodies=1, device="cpu")[0]
-    env_ids = wp.array([1, 0], dtype=wp.int64, device="cpu")
-    sim_env_ids = wp.array([1, 0], dtype=wp.int32, device="cpu")
-
-    assert target._get_cpu_env_ids(env_ids, sim_env_ids).ptr == sim_env_ids.ptr
-
-    # The PhysX CPU API receives int32 simulation ids even when the caller passes int64 env ids.
-    set_masses_indices = []
-    monkeypatch.setattr(target.root_view, "set_masses", lambda masses, indices=None: set_masses_indices.append(indices))
-    target.set_masses_index(masses=wp.ones((2, 1), dtype=wp.float32, device="cpu"), env_ids=env_ids)
-    (indices,) = set_masses_indices
-    assert indices.dtype == wp.int32
-    assert str(indices.device) == "cpu"
-    np.testing.assert_array_equal(indices.numpy(), [1, 0])
-
-
-def test_physx_collection_reuses_bounded_flat_view_id_scratch(monkeypatch) -> None:
-    physx_runtime._load_runtime_symbols()
-    physx_runtime.PhysxManager.get_physics_sim_view.return_value.get_gravity.return_value = (0.0, 0.0, -9.81)
-    zeros = wp.zeros
-    empty = wp.empty
-    monkeypatch.setattr(wp, "zeros", lambda *args, **kwargs: zeros(*args, **(kwargs | {"pinned": False})))
-    monkeypatch.setattr(wp, "empty", lambda *args, **kwargs: empty(*args, **(kwargs | {"pinned": False})))
-    target = physx_runtime.create_test_collection(num_instances=2, num_bodies=2, device="cpu")[0]
-    env_ids = wp.array([1, 0], dtype=wp.int64, device="cpu")
-    body_ids = wp.array([0, 1], dtype=wp.int64, device="cpu")
-
-    first = target._env_body_ids_to_view_ids(env_ids, body_ids, device="cpu")
-    second = target._env_body_ids_to_view_ids(env_ids, body_ids, device="cpu")
-
-    assert first.ptr == second.ptr
-    np.testing.assert_array_equal(first.numpy(), [1, 0, 3, 2])
-
-    with pytest.raises(AssertionError, match="env_ids"):
-        target.set_masses_index(
-            masses=wp.ones((3, 2), dtype=wp.float32, device="cpu"),
-            env_ids=wp.array([0, 0, 1], dtype=wp.int64, device="cpu"),
-            body_ids=body_ids,
-        )
-
-    target._device = "cuda:0"
-    gpu_ids = SimpleNamespace(device="cuda:0", shape=(1,))
-    sim_ids = object()
-    cpu_ids = object()
-    calls = []
-    monkeypatch.setattr(target, "_sim_view_ids_view", lambda count: sim_ids)
-    monkeypatch.setattr(target, "_cpu_view_ids_view", lambda count: cpu_ids)
-    monkeypatch.setattr(
-        importlib.import_module(target.__class__.__module__), "resolve_view_ids_kernel", lambda *_: None
-    )
-    monkeypatch.setattr(wp, "launch", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wp, "copy", lambda *args: calls.append("copy"))
-    monkeypatch.setattr(wp, "synchronize_stream", lambda device: calls.append(("sync", device)))
-
-    assert target._env_body_ids_to_view_ids(gpu_ids, gpu_ids, device="cpu") is cpu_ids
-    assert calls == ["copy", ("sync", "cuda:0")]
 
 
 @pytest.mark.parametrize(

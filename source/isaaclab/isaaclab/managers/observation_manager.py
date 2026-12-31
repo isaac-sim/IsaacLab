@@ -19,6 +19,7 @@ from prettytable import PrettyTable
 from ..envs.utils.io_descriptors import _warn_io_descriptors_deprecated
 from ..utils import instantiate, noise, tensor_processors, to_dict
 from ..utils.buffers import CircularBuffer, DelayBuffer
+from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ObservationGroupCfg, ObservationTermCfg
 
@@ -615,13 +616,7 @@ class ObservationManager(ManagerBase):
                 " observation manager."
             )
 
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            group_cfg_items = self.cfg.items()
-        else:
-            group_cfg_items = self.cfg.__dict__.items()
-        # iterate over all the groups
-        for group_name, group_cfg in group_cfg_items:
+        for group_name, group_cfg in config_items(self.cfg):
             # check for non config
             if group_cfg is None:
                 continue
@@ -657,13 +652,7 @@ class ObservationManager(ManagerBase):
                 and group_cfg.concatenate_dim == -1
             )
 
-            # check if config is dict already
-            if isinstance(group_cfg, dict):
-                term_cfg_items = group_cfg.items()
-            else:
-                term_cfg_items = group_cfg.__dict__.items()
-            # iterate over all the terms in each group
-            for term_name, term_cfg in term_cfg_items:
+            for term_name, term_cfg in config_items(group_cfg):
                 # skip non-obs settings
                 if term_name in [
                     "enable_corruption",

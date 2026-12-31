@@ -14,6 +14,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..utils import index_fill_
+from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import RewardTermCfg
 
@@ -210,13 +211,7 @@ class RewardManager(ManagerBase):
     """
 
     def _prepare_terms(self):
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        # iterate over all the terms
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             # check for non config
             if term_cfg is None:
                 continue

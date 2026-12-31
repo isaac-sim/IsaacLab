@@ -178,7 +178,6 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
     monkeypatch.setattr(ovrtx.Renderer, "step", record_products)
     cfg = SimulationCfg(device="cuda:0", dt=1 / 60, gravity=(0.0, 0.0, 0.0), physics=OvPhysxCfg())
     with build_simulation_context(sim_cfg=cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=0.0), sim)
         sim.register_interactive_scene(scene)
         # Default-priority user callbacks run before cameras, including after forced reinitialization.

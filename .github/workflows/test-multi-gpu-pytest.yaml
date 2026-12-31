@@ -78,7 +78,7 @@ jobs:
             ^source/isaaclab_tasks/isaaclab_tasks/(__init__\.py$|utils/|core/cartpole/(agents/|__init__\.py$|cartpole_direct_)) :: Direct Cartpole envs, their registration and agent configs, plus the preset resolution the presets= selector goes through
             ^source/isaaclab_assets/isaaclab_assets/robots/cartpole\.py$ :: CARTPOLE_CFG, the only asset these envs load
             ^scripts/reinforcement_learning/ :: Multi-GPU training entry point
-            ^docker/Dockerfile\.kitless$ :: CI image definition
+            ^docker/Dockerfile\.base$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|run-package-tests|ecr-build-push-pull|multi-gpu|detect-changes)/ :: Shared actions
@@ -94,7 +94,7 @@ jobs:
             ^source/isaaclab_teleop/isaaclab_teleop/(ovxr_renderer|ovxr_scene|ovxr_gpu_publication|tools/check_cuda_peer)\.py$ :: Split-GPU publication
             ^source/isaaclab_teleop/test/test_(ovxr_renderer|check_cuda_peer)\.py$ :: Split-GPU tests
             ^source/isaaclab_ov/ :: OVStage and OVRTX helpers used by split-GPU publication
-            ^docker/Dockerfile\.kitless$ :: CI image definition
+            ^docker/Dockerfile\.base$ :: CI image definition
             ^(pyproject\.toml|uv\.lock)$ :: Dependency graph (image identity)
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|ecr-build-push-pull|detect-changes)/ :: Shared actions
@@ -156,9 +156,7 @@ jobs:
         run: |
           # File-level opt-out: a test file can exclude itself from multi-GPU CI
           # by declaring a module-level ``MULTI_GPU_SKIP_REASON = "..."`` line.
-          # Used for files with known Kit/Isaac-Sim concurrency issues; the file
-          # still runs in single-GPU CI. Excluded files are reported as a notice
-          # below for visibility. No workflow edit needed to add/remove a file.
+          # Excluded files still run in single-GPU CI. Report the reason below.
           device_scope_pattern='test_devices\(\)|test_devices\([^)]*DeviceScope\.(ALL|CUDA|NON_DEFAULT_CUDA)|test_devices\("[^"]*X"\)'
           mapfile -t candidates < <(grep -rlE "$device_scope_pattern" source/ --include='test_*.py' | sort -u)
           discovered=()
@@ -178,34 +176,21 @@ jobs:
             echo "::error::No tests with a non-default-capable device scope were discovered"
             exit 1
           fi
-          basenames=$(printf '%s\n' "${discovered[@]}" | xargs -n1 basename | sort -u | paste -sd,)
-          echo "include=$basenames" >> "$GITHUB_OUTPUT"
-          # Full relative paths too, to seed the shared work queue (the run step
-          # needs runnable paths, not just basenames).
           echo "paths=$(printf '%s,' "${discovered[@]}")" >> "$GITHUB_OUTPUT"
           echo "::notice::Discovered ${#discovered[@]} opt-in test files"
           printf '  %s\n' "${discovered[@]}"
 
       - name: Pull image from ECR
-        # Pulls the per-commit image the build job pushed. ecr-build-push-pull
-        # handles ECR auth via the EC2 IAM role and, on the exact-tag hit, leaves
-        # the image locally as ``$CI_IMAGE_TAG`` for the ``docker run`` block below.
         uses: ./.github/actions/ecr-build-push-pull
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
         with:
+          pull-on-deps-hit: 'true'
           image-tag: ${{ env.CI_IMAGE_TAG }}
 
-      - name: Resolve Warp cache key
-        id: warp-cache-key
-        uses: ./.github/actions/warp-cache-key
-
       - name: Restore Warp kernel cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.warp-cache-key.outputs.host-dir }}
-          key: ${{ steps.warp-cache-key.outputs.key }}
-          restore-keys: ${{ steps.warp-cache-key.outputs.restore-keys }}
+        id: caches
+        uses: ./.github/actions/gpu-cache
 
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
@@ -215,11 +200,10 @@ jobs:
         # 1-docker-N-shard tradeoffs live in the script header.
         env:
           IMAGE_TAG: ${{ env.CI_IMAGE_TAG }}
-          INCLUDE_FILES: ${{ steps.discover.outputs.include }}
           PATHS: ${{ steps.discover.outputs.paths }}
           # Files per shard at once, as the package jobs in build.yaml run them.
           TEST_JOBS: "4"
-          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
+          WARP_CACHE_HOST_DIR: ${{ steps.caches.outputs.warp }}
         run: bash .github/actions/multi-gpu/multi_gpu_host_launcher.sh
 
       - name: Aggregated test summary
@@ -253,7 +237,7 @@ jobs:
           fetch-depth: 1
           lfs: true
 
-      - name: Pull kit-less image from ECR
+      - name: Pull base image from ECR
         # ``build`` pushes to ECR from whichever multi-GPU runner it landed on, so the
         # image is not necessarily present locally here. Without this the kitless step's
         # ``docker run`` fails with ``pull access denied`` whenever the two jobs are scheduled
@@ -264,6 +248,12 @@ jobs:
         with:
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pull-on-deps-hit: 'true'
+
+      - name: Restore GPU caches
+        id: caches
+        uses: ./.github/actions/gpu-cache
+        with:
+          ovrtx: ${{ needs.changes.outputs.smoke == 'true' && 'restore' || '' }}
 
       - name: Multi-GPU training smoke (kitless renderer)
         if: needs.changes.outputs.smoke == 'true'
@@ -276,7 +266,8 @@ jobs:
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pytest-options: -n 4
-          volume-mount-source: ${{ github.workspace }}
+          ovrtx-shader-cache-host-dir: ${{ steps.caches.outputs.ovrtx }}
+          warp-cache-host-dir: ${{ steps.caches.outputs.warp }}
 
       - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they
@@ -293,13 +284,12 @@ jobs:
           pytest-options: >-
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_rigid_publication_uses_target_device_and_retains_failed_producer
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_geometry_publication_cuda_devices_resize_and_failed_consumption
-          volume-mount-source: ${{ github.workspace }}
 
       - name: Require the split-GPU cases to run
         # Every case above skips on a runner without two GPUs; fail instead of passing vacuously.
         if: ${{ !cancelled() }}
         run: |
-          python3 - reports/multi-gpu-split-rendering-report.xml <<'PY'
+          python3 - tests/multi-gpu-split-rendering-report.xml <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 

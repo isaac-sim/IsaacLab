@@ -153,11 +153,11 @@ def test_teleop_rejects_unknown_workflow():
     run_python.assert_not_called()
 
 
-@pytest.mark.parametrize("task", ["Reach", "Lift"])
-def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_checkout_root, monkeypatch, task):
+@pytest.mark.parametrize("width", [6, 7])
+def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_checkout_root, monkeypatch, width):
     """Capture's flat command reaches the action queue; missing/paused input stops motion without opening a grip."""
     script = source_checkout_root / "scripts/imitation_learning/isaaclab_mimic/consolidated_demo.py"
-    monkeypatch.setattr(sys, "argv", [str(script), "--task", task])
+    monkeypatch.setattr(sys, "argv", [str(script)])
     namespace = runpy.run_path(str(script))
     run = namespace["run_teleop_robot"]
     handler = mock.Mock()
@@ -194,7 +194,9 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
             if len(actions) == 5:
                 raise Finished
 
-    env = SimpleNamespace(device="cpu", cfg=SimpleNamespace(env_name=task))
+    env = SimpleNamespace(
+        device="cpu", cfg=SimpleNamespace(env_name="Demo"), action_space=SimpleNamespace(shape=(3, width))
+    )
     env.unwrapped = env
     with pytest.raises(Finished):
         asyncio.run(run(env, 2, ActionQueue(), None, None, "output.hdf5", teleop))
@@ -207,14 +209,45 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
             [-0.1, -0.2, -0.3, -0.4, -0.5, -0.6, 1],
         ]
     )
-    torch.testing.assert_close(torch.cat(actions), expected[:, :6] if task == "Reach" else expected)
+    torch.testing.assert_close(torch.cat(actions), expected[:, :width])
+
+
+def test_consolidated_demo_guards_teleop_on_generation_only_task(source_checkout_root, monkeypatch):
+    """Teleop fails fast on generation-only tasks while --teleop_env_index -1 keeps generation working."""
+    script = source_checkout_root / "scripts/imitation_learning/isaaclab_mimic/consolidated_demo.py"
+    task = "Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0"
+    rec_task = "Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0"
+
+    def _run_main(teleop_env_index: int):
+        monkeypatch.setattr(sys, "argv", [str(script), "--task", task, "--teleop_env_index", str(teleop_env_index)])
+        namespace = runpy.run_path(str(script))
+        cfg = SimpleNamespace(
+            terminations=SimpleNamespace(success=object()),
+            observations=SimpleNamespace(policy=SimpleNamespace(concatenate_terms=True)),
+            recording_task=rec_task,
+        )
+        launch = mock.MagicMock()
+        run_demo = mock.Mock()
+        monkeypatch.setitem(namespace["main"].__globals__, "parse_env_cfg", lambda *a, **kw: cfg)
+        monkeypatch.setitem(namespace["main"].__globals__, "launch_simulation", launch)
+        monkeypatch.setitem(namespace["main"].__globals__, "run_consolidated_demo", run_demo)
+        namespace["main"]()
+        return launch, run_demo
+
+    with pytest.raises(ValueError, match=rec_task):
+        _run_main(0)
+
+    launch, run_demo = _run_main(-1)
+    launch.assert_called_once()
+    run_demo.assert_called_once()
+    assert run_demo.call_args.args[2] is None
 
 
 @pytest.mark.parametrize("has_keyboard", [False, True], ids=["windowless", "standalone-window"])
 def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     source_checkout_root, monkeypatch, capsys, has_keyboard
 ):
-    """A standalone window enables controls even when Kit is headless."""
+    """A standalone window enables the keyboard controls."""
     import isaaclab_teleop
 
     script = source_checkout_root / "examples/demos/pick_and_place.py"
@@ -222,7 +255,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     run = runpy.run_path(str(script))["main"]
     closed = []
     keyboard = KeyEventSource() if has_keyboard else None
-    sim = mock.Mock(has_gui=False, visualizers=[SimpleNamespace(key_event_source=keyboard)])
+    sim = mock.Mock(visualizers=[SimpleNamespace(key_event_source=keyboard)])
     env = mock.Mock(sim=sim, num_envs=1, device="cpu")
     env.close.side_effect = lambda: closed.append("environment")
     monkeypatch.setitem(run.__globals__, "PickAndPlaceEnv", lambda cfg: env)

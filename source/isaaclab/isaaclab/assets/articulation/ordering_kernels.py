@@ -269,34 +269,22 @@ def reorder_body_wrench_user_to_backend(
 def reorder_body_state_backend_to_user(
     backend_pose: wp.array2d(dtype=wp.transformf),
     backend_vel: wp.array2d(dtype=wp.spatial_vectorf),
+    backend_acc: wp.array2d(dtype=wp.spatial_vectorf),
     user_to_backend: wp.array(dtype=wp.int32),
     user_pose: wp.array2d(dtype=wp.transformf),
     user_vel: wp.array2d(dtype=wp.spatial_vectorf),
+    user_acc: wp.array2d(dtype=wp.spatial_vectorf),
 ) -> None:
-    """Gather backend-order body pose and COM velocity into public order in one launch.
+    """Gather link poses, COM velocities and accelerations into public body order in one launch.
 
-    This fuses the two :func:`reorder_2d_backend_to_user` launches that the
-    post-step publish would otherwise issue for the Tier-1 body-state shadows.
-    Both outputs share the single ``user_to_backend`` gather.
-
-    Args:
-        backend_pose: Body link poses as [position, quaternion] transforms
-            (position [m], orientation a unit quaternion), shaped
-            [num_envs, num_bodies] in backend body order.
-        backend_vel: Body center-of-mass spatial velocities [m/s, rad/s], shaped
-            [num_envs, num_bodies] in backend body order.
-        user_to_backend: Read-only map shaped [num_bodies] from each public body
-            index to its backend body index.
-        user_pose: Pose destination (position [m], orientation a unit quaternion)
-            in public body order. It must not alias backend_pose for a
-            nonidentity permutation.
-        user_vel: Velocity destination [m/s, rad/s] in public body order. It must
-            not alias backend_vel for a nonidentity permutation.
+    All state arrays have shape (num_envs, num_bodies). Destinations must not alias sources
+    for nonidentity permutations.
     """
     env_id, user_id = wp.tid()
     backend_id = user_to_backend[user_id]
     user_pose[env_id, user_id] = backend_pose[env_id, backend_id]
     user_vel[env_id, user_id] = backend_vel[env_id, backend_id]
+    user_acc[env_id, user_id] = backend_acc[env_id, backend_id]
 
 
 @wp.kernel

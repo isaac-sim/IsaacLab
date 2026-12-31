@@ -108,6 +108,7 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
         model_changes=set(),
         model=model,
         state_0=state,
+        state_derivative=model.state(),
         control=control,
         solver=None,
         actuators=None,

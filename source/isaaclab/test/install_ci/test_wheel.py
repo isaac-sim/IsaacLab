@@ -45,7 +45,6 @@ assert all((ISAACLAB_ROOT / script).is_file() for script in (
     'scripts/tools/record_demos.py',
     'scripts/tools/replay_demos.py',
 ))
-assert (ISAACLAB_ROOT / 'apps/isaaclab.python.kit').is_file()
 assert (Path(isaaclab.__file__).parent / 'examples/assets/nvidia_logo_domino_poses.pth').is_file()
 assert importlib.util.find_spec('pytetwild') is None
 """,
@@ -59,6 +58,21 @@ assert importlib.util.find_spec('pytetwild') is None
     )
     output = run(str(python), "-m", "isaaclab", "--help", cwd=directory)
     assert "train" in output
+
+    run(
+        str(python),
+        "-m",
+        "isaaclab",
+        "--new",
+        "--non_interactive",
+        "--name",
+        "wheel_project",
+        "--project_path",
+        str(directory / "projects"),
+        "--author",
+        "Isaac Lab",
+        cwd=directory,
+    )
 
 
 @pytest.mark.gpu

@@ -53,7 +53,6 @@ def test_ray_caster_binding_ownership(source_checkout_root):
         source / "isaaclab/isaaclab/sensors/ray_caster/base_multi_mesh_ray_caster.py",
         source / "isaaclab_ov/isaaclab_ov/sensors/ray_caster/ray_caster.py",
         source / "isaaclab_newton/isaaclab_newton/sensors/ray_caster/newton_raycast_sensor.py",
-        source / "isaaclab_isaacsim/isaaclab_isaacsim/sensors/ray_caster/ray_caster.py",
     )
     for path in consumers:
         for node in ast.walk(ast.parse(path.read_text())):
@@ -67,7 +66,7 @@ def test_ray_caster_binding_ownership(source_checkout_root):
                     "_initialize_static_pose_tracking",
                 }, path
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"instance", "get_scene_data_provider"}, path
+                assert node.func.attr not in {"from_stage", "get_scene_data_provider"}, path
             if isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Attribute) and target.attr == "_mesh_body_indices" for target in node.targets
             ):
