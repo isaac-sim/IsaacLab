@@ -18,13 +18,19 @@ import torch
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
 
-_DEFAULT_GC_THRESHOLDS = (700, 10, 10)  # CPython 3.12 defaults
-_STARTUP_GC_THRESHOLD = 20_000
+_DEFAULT_GC_THRESHOLDS = (700, 10, 10)  # CPython 3.12 exposes only the current thresholds.
 
 
 @contextmanager
-def batch_startup_collections() -> Iterator[None]:
-    """Reduce cyclic garbage collection frequency during environment initialization."""
+def batch_startup_gc(*, threshold: int = 20_000) -> Iterator[None]:
+    """Batch young-generation GC during environment construction.
+
+    The threshold is process-wide. Disabled GC and custom thresholds are left alone.
+    On exit, restore the original thresholds unless the caller changed them during construction.
+
+    Args:
+        threshold: Net allocations before a young-generation collection during startup.
+    """
     thresholds = gc.get_threshold()
 
     # Respect applications that manage their own garbage collection.
@@ -33,7 +39,7 @@ def batch_startup_collections() -> Iterator[None]:
         return
 
     # Kernel imports and scene construction allocate many long-lived objects.
-    startup_thresholds = (_STARTUP_GC_THRESHOLD, *thresholds[1:])
+    startup_thresholds = (threshold, *thresholds[1:])
     gc.set_threshold(*startup_thresholds)
     try:
         yield
