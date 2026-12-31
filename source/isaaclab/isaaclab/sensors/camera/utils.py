@@ -9,10 +9,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from numbers import Integral
 
 import numpy as np
 import torch
-import warp as wp
 
 from ...utils import math as math_utils
 from ...utils.array import TensorData, convert_to_torch
@@ -77,8 +77,8 @@ def transform_points(
 
 
 def create_pointcloud_from_depth(
-    intrinsic_matrix: np.ndarray | torch.Tensor | wp.array,
-    depth: np.ndarray | torch.Tensor | wp.array,
+    intrinsic_matrix: TensorData,
+    depth: TensorData,
     keep_invalid: bool = False,
     position: Sequence[float] | None = None,
     orientation: Sequence[float] | None = None,
@@ -116,46 +116,14 @@ def create_pointcloud_from_depth(
         The returned datatype is torch if input depth is of type torch.tensor or wp.array. Otherwise, a np.ndarray
         is returned.
     """
-    # We use PyTorch here for matrix multiplication since it is compiled with Intel MKL while numpy
-    # by default uses OpenBLAS. With PyTorch (CPU), we could process a depth image of size (480, 640)
-    # in 0.0051 secs, while with numpy it took 0.0292 secs.
-
-    # convert to numpy matrix
-    is_numpy = isinstance(depth, np.ndarray)
-    # decide device
-    if device is None and is_numpy:
-        device = torch.device("cpu")
-    # convert depth to torch tensor
-    depth = convert_to_torch(depth, dtype=torch.float32, device=device)
-    # update the device with the device of the depth image
-    # note: this is needed since warp does not provide the device directly
-    device = depth.device
-    # convert inputs to torch tensors
-    intrinsic_matrix = convert_to_torch(intrinsic_matrix, dtype=torch.float32, device=device)
-    if position is not None:
-        position = convert_to_torch(position, dtype=torch.float32, device=device)
-    if orientation is not None:
-        orientation = convert_to_torch(orientation, dtype=torch.float32, device=device)
-    # compute pointcloud
-    depth_cloud = math_utils.unproject_depth(depth, intrinsic_matrix)
-    # convert 3D points to world frame
-    depth_cloud = math_utils.transform_points(depth_cloud, position, orientation)
-
-    # keep only valid entries if flag is set
-    if not keep_invalid:
-        depth_cloud = depth_cloud[_valid_points_mask(depth_cloud, depth), ...]
-
-    # return everything according to input type
-    if is_numpy:
-        return depth_cloud.detach().cpu().numpy()
-    else:
-        return depth_cloud
+    points, _ = _unproject_pixels(intrinsic_matrix, depth, position, orientation, device, keep_invalid=keep_invalid)
+    return points.detach().cpu().numpy() if isinstance(depth, np.ndarray) else points
 
 
 def create_pointcloud_from_rgbd(
-    intrinsic_matrix: torch.Tensor | np.ndarray | wp.array,
-    depth: torch.Tensor | np.ndarray | wp.array,
-    rgb: torch.Tensor | wp.array | np.ndarray | tuple[float, float, float] | list[float] | None = None,
+    intrinsic_matrix: TensorData,
+    depth: TensorData,
+    rgb: TensorData | tuple[float, float, float] | list[float] | None = None,
     normalize_rgb: bool = False,
     position: Sequence[float] | None = None,
     orientation: Sequence[float] | None = None,
@@ -168,8 +136,9 @@ def create_pointcloud_from_rgbd(
     to provide the RGB values for each point. Invalid points, i.e. pixels with depth values 0.0, NaN or
     infinity, are removed together with their colors.
 
-    A tuple or list supplies one color for every point. Constant colors that fit exactly in ``uint8``
-    keep that dtype. Other colors and RGB images use ``float32``. Missing colors default to black.
+    A tuple or list supplies one color for every point. Use three integers in [0, 255] for ``uint8``
+    output. Colors with a floating-point component, RGB images and normalized colors use ``float32``.
+    Missing colors default to black.
 
     Args:
         intrinsic_matrix: A (3, 3) array/tensor providing camera's calibration matrix.
@@ -189,42 +158,38 @@ def create_pointcloud_from_rgbd(
         is returned.
 
     Raises:
-        ValueError: When a constant RGB color does not contain exactly three components, or an RGB image is not
-            of shape (H, W, 3) or (H, W, 4).
+        ValueError: If an integer color is outside [0, 255], a constant color has the wrong number of components,
+            or an RGB or RGBA image does not match the depth image dimensions.
     """
     if num_channels not in (3, 4):
         raise ValueError(f"Invalid number of channels: {num_channels} != 3 or 4.")
 
-    is_numpy = isinstance(depth, np.ndarray)
-    depth = convert_to_torch(depth, dtype=torch.float32, device=device)
-    points_xyz = create_pointcloud_from_depth(intrinsic_matrix, depth, True, position, orientation, device=device)
-    keep = _valid_points_mask(points_xyz, depth).nonzero().flatten()
-    points_xyz = points_xyz[keep]
-
+    points, pixels = _unproject_pixels(intrinsic_matrix, depth, position, orientation, device)
     if rgb is None:
-        points_rgb = torch.zeros_like(points_xyz, dtype=torch.uint8)
+        colors = torch.zeros_like(points, dtype=torch.uint8)
     elif isinstance(rgb, (tuple, list)):
         if len(rgb) != 3:
             raise ValueError(f"Input rgb color must contain exactly three components. Received {len(rgb)}.")
-        byte_color = all(0 <= value <= 255 and float(value).is_integer() for value in rgb)
-        color = convert_to_torch(rgb, device=points_xyz.device, dtype=torch.uint8 if byte_color else torch.float32)
-        points_rgb = color.repeat(len(points_xyz), 1)
+        dtype = torch.uint8 if all(isinstance(channel, Integral) for channel in rgb) else torch.float32
+        if dtype == torch.uint8 and not all(0 <= channel <= 255 for channel in rgb):
+            raise ValueError(f"Integer RGB components must be in [0, 255]. Received {rgb}.")
+        colors = convert_to_torch(rgb, device=points.device, dtype=dtype)
     else:
         if len(rgb.shape) != 3 or rgb.shape[:2] != depth.shape[:2] or rgb.shape[2] not in (3, 4):
             raise ValueError(f"Expected an RGB or RGBA image matching depth shape {depth.shape}, got {rgb.shape}.")
-        rgb = convert_to_torch(rgb, device=points_xyz.device, dtype=torch.float32)
-        # Match the (u, v) pixel order of unproject_depth.
-        points_rgb = rgb[..., :3].transpose(0, 1).reshape(-1, 3)[keep]
+        image = convert_to_torch(rgb, device=points.device, dtype=torch.float32)
+        colors = image[..., :3][pixels]
 
     if normalize_rgb:
-        points_rgb = points_rgb.float() / 255
-
+        colors = colors.float() / 255
     if num_channels == 4:
-        points_rgb = torch.nn.functional.pad(points_rgb, (0, 1), value=1.0)
+        colors = torch.nn.functional.pad(colors, (0, 1), value=1.0)
+    if colors.ndim == 1:
+        colors = colors.repeat(len(points), 1)
 
-    if is_numpy:
-        return points_xyz.cpu().numpy(), points_rgb.cpu().numpy()
-    return points_xyz, points_rgb
+    if isinstance(depth, np.ndarray):
+        return points.cpu().numpy(), colors.cpu().numpy()
+    return points, colors
 
 
 def save_images_to_file(images: torch.Tensor, file_path: str):
@@ -241,21 +206,26 @@ def save_images_to_file(images: torch.Tensor, file_path: str):
     )
 
 
-def _valid_points_mask(points: torch.Tensor, depth: torch.Tensor) -> torch.Tensor:
-    """Returns a mask of the points unprojected from valid depth measurements.
+def _unproject_pixels(
+    intrinsic_matrix: TensorData,
+    depth: TensorData,
+    position: Sequence[float] | None,
+    orientation: Sequence[float] | None,
+    device: torch.device | str | None,
+    *,
+    keep_invalid: bool = False,
+) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
+    """Return the points and their source image indices, skipping selection when all pixels are kept."""
+    depth = convert_to_torch(depth, dtype=torch.float32, device=device)
+    intrinsic_matrix = convert_to_torch(intrinsic_matrix, dtype=torch.float32, device=depth.device)
+    points = math_utils.unproject_depth(depth, intrinsic_matrix)
+    if position is not None or orientation is not None:
+        points = transform_points(points, position, orientation)
+    if keep_invalid:
+        return points, None
 
-    A point is invalid if its pixel has a depth value of 0.0, which marks a missing measurement, or if any of
-    its coordinates is not finite, which happens for NaN or infinite depth values. The zero check uses the input
-    depth instead of the point coordinates because a zero-depth pixel maps to the camera position, which is a
-    finite point in the target frame.
-
-    Args:
-        points: The points unprojected from the depth image by :func:`~isaaclab.utils.math.unproject_depth`,
-            optionally transformed to a target frame. Shape is (H x W, 3).
-        depth: The depth image. Shape is (H, W) or (H, W, 1).
-
-    Returns:
-        A boolean mask of the valid points. Shape is (H x W,).
-    """
-    # flatten(1) handles both depth shapes, and the transpose keeps the (u, v) pixel order used by unproject_depth
-    return (depth.flatten(1) != 0).T.flatten() & points.isfinite().all(dim=1)
+    # unproject_depth visits (u, v) in order. Images are indexed by (v, u).
+    depth = depth.flatten(1).T
+    points = points.view(*depth.shape, 3)
+    u, v = torch.where((depth != 0) & points.isfinite().all(dim=-1))
+    return points[u, v], (v, u)

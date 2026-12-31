@@ -48,7 +48,7 @@ if not _MISSING_MODULES:
     import isaaclab.sim as sim_utils
     from isaaclab.sensors.camera.camera import Camera, _camera_select_intrinsics_kernel, _camera_set_intrinsics_kernel
     from isaaclab.sensors.camera.camera_data import CameraData
-    from isaaclab.sensors.camera.utils import create_pointcloud_from_rgbd
+    from isaaclab.sensors.camera.utils import create_pointcloud_from_depth, create_pointcloud_from_rgbd
     from isaaclab.sim.spawners.sensors.sensors import spawn_camera
     from isaaclab.sim.spawners.sensors.sensors_cfg import (
         FisheyeCameraCfg,
@@ -284,20 +284,24 @@ def test_readback_distinct_image_size_mismatches_each_warn():
 
 
 def test_pointcloud_from_rgbd_colors():
-    """Only valid points receive colors, in the same pixel order as their coordinates."""
-    depth = torch.tensor([[1.0, 3.0], [2.0, 0.0]])
+    """Depth and RGB-D keep the same pixels and preserve the supplied color precision."""
+    depth = torch.tensor([[1.0, 0.0, 3.0], [2.0, torch.nan, 4.0]])
     intrinsics = torch.eye(3)
     for rgb, dtype in [
         ((255, 0, 128), torch.uint8),
-        ((255.0, 0.0, 128.0), torch.uint8),
-        ([0.25, 0.5, 1.0], torch.float32),
+        ((255.0, 0.0, 128.0), torch.float32),
+        ([0.25, 0.5, 1], torch.float32),
         (None, torch.uint8),
     ]:
         _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
-        torch.testing.assert_close(colors, torch.tensor(rgb or (0, 0, 0), dtype=dtype).expand(3, 3))
+        torch.testing.assert_close(colors, torch.tensor(rgb or (0, 0, 0), dtype=dtype).expand(4, 3))
+
+    with pytest.raises(ValueError):
+        create_pointcloud_from_rgbd(intrinsics, depth, rgb=(-1, 0, 0))
 
     image = depth[..., None].expand(-1, -1, 3)
     points, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=image)
+    torch.testing.assert_close(points, create_pointcloud_from_depth(intrinsics, depth))
     torch.testing.assert_close(colors, points[:, 2:].expand(-1, 3))
 
 
