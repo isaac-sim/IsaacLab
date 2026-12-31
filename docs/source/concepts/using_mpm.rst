@@ -375,7 +375,7 @@ sand materials with different surface colors.
 
 .. code-block:: bash
 
-   uv run isaaclab example mpm-granular --surface
+   uv run isaaclab example mpm-granular --surface --viz newton
    uv run --extra ovrtx isaaclab example mpm-granular --surface --viz newton_rtx
 
 For full control over the reconstruction, pass a configured
