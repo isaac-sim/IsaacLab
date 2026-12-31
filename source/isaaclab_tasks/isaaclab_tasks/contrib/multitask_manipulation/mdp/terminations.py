@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ..selection_utils import SceneEntitySelectionCfg
+from isaaclab.managers import SceneEntityCfg
+
 from .rewards import reach_orientation_error, reach_position_error
 
 if TYPE_CHECKING:
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
 
 def reach_success(
     env: ManagerBasedRLEnv,
-    robot_cfg: SceneEntitySelectionCfg,
+    robot_cfg: SceneEntityCfg,
     command_name: str,
     position_threshold: float,
     orientation_threshold: float,
@@ -30,7 +31,7 @@ def reach_success(
     position_error = reach_position_error(env, robot_cfg, command_name)
     orientation_error = reach_orientation_error(env, robot_cfg, command_name)
     return (
-        (robot_cfg.instance_ids >= 0)
+        (env.scene.entity_rows[robot_cfg.name].instance_ids >= 0)
         & (position_error < position_threshold)
         & (orientation_error < orientation_threshold)
     )
@@ -38,32 +39,34 @@ def reach_success(
 
 def lift_object_out_of_bounds(
     env: ManagerBasedRLEnv,
-    object_cfg: SceneEntitySelectionCfg,
+    object_cfg: SceneEntityCfg,
     bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
 ) -> torch.Tensor:
     """Terminate lift environments whose object leaves configured local bounds [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
-    position = object_asset.data.root_pos_w.torch - env.scene.env_origins[object_cfg.env_ids]
+    rows = env.scene.entity_rows[object_cfg.name]
+    position = object_asset.data.root_pos_w.torch - env.scene.env_origins[rows.env_ids]
     lower = position.new_tensor([axis[0] for axis in bounds])
     upper = position.new_tensor([axis[1] for axis in bounds])
     outside = torch.any((position < lower) | (position > upper), dim=-1)
-    return object_cfg.scatter_to_envs(outside)
+    return rows.scatter(outside)
 
 
 def lift_object_dropped(
     env: ManagerBasedRLEnv,
-    object_cfg: SceneEntitySelectionCfg,
+    object_cfg: SceneEntityCfg,
     minimum_height: float,
 ) -> torch.Tensor:
     """Terminate lift environments whose object falls below a local height [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
-    height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[object_cfg.env_ids, 2]
-    return object_cfg.scatter_to_envs(height < minimum_height)
+    rows = env.scene.entity_rows[object_cfg.name]
+    height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[rows.env_ids, 2]
+    return rows.scatter(height < minimum_height)
 
 
 def articulation_state_invalid(
     env: ManagerBasedRLEnv,
-    asset_cfg: SceneEntitySelectionCfg,
+    asset_cfg: SceneEntityCfg,
     max_joint_velocity: float,
     joint_position_margin: float,
 ) -> torch.Tensor:
@@ -85,17 +88,17 @@ def articulation_state_invalid(
         (joint_pos < limits[..., 0] - joint_position_margin) | (joint_pos > limits[..., 1] + joint_position_margin),
         dim=-1,
     )
-    return asset_cfg.scatter_to_envs(invalid)
+    return env.scene.entity_rows[asset_cfg.name].scatter(invalid)
 
 
 def task_time_out(
     env: ManagerBasedRLEnv,
-    task_asset_cfgs: tuple[SceneEntitySelectionCfg, ...],
+    task_asset_cfgs: tuple[SceneEntityCfg, ...],
     episode_lengths_s: tuple[float, ...],
 ) -> torch.Tensor:
     """Time out each task at its homogeneous episode duration [s]."""
     timed_out = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     for asset_cfg, episode_length_s in zip(task_asset_cfgs, episode_lengths_s):
         max_steps = round(episode_length_s / env.step_dt)
-        timed_out |= (asset_cfg.instance_ids >= 0) & (env.episode_length_buf >= max_steps)
+        timed_out |= (env.scene.entity_rows[asset_cfg.name].instance_ids >= 0) & (env.episode_length_buf >= max_steps)
     return timed_out

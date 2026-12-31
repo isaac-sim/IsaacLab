@@ -11,17 +11,17 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ..selection_utils import SceneEntitySelectionCfg
+from isaaclab.managers import SceneEntityCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedEnv
 
 
-def _reset_root(env: ManagerBasedEnv, asset_cfg: SceneEntitySelectionCfg, env_ids: torch.Tensor) -> None:
+def _reset_root(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg, env_ids: torch.Tensor) -> None:
     """Write an asset's default root state for selected global environments."""
     asset: Articulation | RigidObject = env.scene[asset_cfg.name]
-    rows, selected_env_ids = asset_cfg.select(env_ids)
+    rows, selected_env_ids = env.scene.entity_rows[asset_cfg.name].select(env_ids)
     if rows.numel() == 0:
         return
     root_pose = asset.data.default_root_pose.torch[rows].clone()
@@ -30,10 +30,10 @@ def _reset_root(env: ManagerBasedEnv, asset_cfg: SceneEntitySelectionCfg, env_id
     asset.write_root_velocity_to_sim_index(root_velocity=asset.data.default_root_vel.torch[rows], env_ids=rows)
 
 
-def _reset_joints_default(env: ManagerBasedEnv, asset_cfg: SceneEntitySelectionCfg, env_ids: torch.Tensor) -> None:
+def _reset_joints_default(env: ManagerBasedEnv, asset_cfg: SceneEntityCfg, env_ids: torch.Tensor) -> None:
     """Write default articulation joint states for selected global environments."""
     asset: Articulation = env.scene[asset_cfg.name]
-    rows, _ = asset_cfg.select(env_ids)
+    rows, _ = env.scene.entity_rows[asset_cfg.name].select(env_ids)
     if rows.numel() == 0:
         return
     joint_pos = asset.data.default_joint_pos.torch[rows].clone()
@@ -46,13 +46,13 @@ def _reset_joints_default(env: ManagerBasedEnv, asset_cfg: SceneEntitySelectionC
 
 def _randomize_joint_offset(
     env: ManagerBasedEnv,
-    asset_cfg: SceneEntitySelectionCfg,
+    asset_cfg: SceneEntityCfg,
     env_ids: torch.Tensor,
     position_range: tuple[float, float],
 ) -> None:
     """Reset articulation joints with uniform offsets from their defaults."""
     asset: Articulation = env.scene[asset_cfg.name]
-    rows, _ = asset_cfg.select(env_ids)
+    rows, _ = env.scene.entity_rows[asset_cfg.name].select(env_ids)
     if rows.numel() == 0:
         return
     joint_pos = asset.data.default_joint_pos.torch[rows].clone()
@@ -67,13 +67,13 @@ def _randomize_joint_offset(
 
 def _randomize_joint_scale(
     env: ManagerBasedEnv,
-    asset_cfg: SceneEntitySelectionCfg,
+    asset_cfg: SceneEntityCfg,
     env_ids: torch.Tensor,
     position_range: tuple[float, float],
 ) -> None:
     """Reset articulation joints by uniformly scaling their default positions."""
     asset: Articulation = env.scene[asset_cfg.name]
-    rows, _ = asset_cfg.select(env_ids)
+    rows, _ = env.scene.entity_rows[asset_cfg.name].select(env_ids)
     if rows.numel() == 0:
         return
     joint_pos = asset.data.default_joint_pos.torch[rows].clone()
@@ -89,12 +89,12 @@ def _randomize_joint_scale(
 def reset_multitask_scene(
     env: ManagerBasedEnv,
     env_ids: torch.Tensor,
-    root_asset_cfgs: tuple[SceneEntitySelectionCfg, ...],
-    lift_robot_cfg: SceneEntitySelectionCfg,
-    lift_object_cfg: SceneEntitySelectionCfg,
-    cabinet_robot_cfg: SceneEntitySelectionCfg,
-    cabinet_cfg: SceneEntitySelectionCfg,
-    reach_robot_cfg: SceneEntitySelectionCfg,
+    root_asset_cfgs: tuple[SceneEntityCfg, ...],
+    lift_robot_cfg: SceneEntityCfg,
+    lift_object_cfg: SceneEntityCfg,
+    cabinet_robot_cfg: SceneEntityCfg,
+    cabinet_cfg: SceneEntityCfg,
+    reach_robot_cfg: SceneEntityCfg,
 ) -> None:
     """Reset active assets and apply task-specific initial-state randomization."""
     for asset_cfg in root_asset_cfgs:
@@ -106,7 +106,7 @@ def reset_multitask_scene(
     _randomize_joint_scale(env, reach_robot_cfg, env_ids, (0.75, 1.25))
 
     lift_object: RigidObject = env.scene[lift_object_cfg.name]
-    object_rows, object_env_ids = lift_object_cfg.select(env_ids)
+    object_rows, object_env_ids = env.scene.entity_rows[lift_object_cfg.name].select(env_ids)
     if object_rows.numel() == 0:
         return
     object_pose = lift_object.data.default_root_pose.torch[object_rows].clone()
