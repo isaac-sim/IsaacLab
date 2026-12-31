@@ -7,7 +7,7 @@
 
 .. code-block:: bash
 
-    uv run isaaclab example mpm-sleeping --no-sleeping
+    uv run isaaclab example mpm-sleeping --no-sleeping --viz newton
     uv run --no-sync isaaclab example mpm-sleeping --sleeping
 
 The second command requires Newton's experimental sleeping and compact PIC APIs.
@@ -42,7 +42,6 @@ parser.add_argument(
     help="Sleep quiet patches and bound active particles.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 FPS = 60.0

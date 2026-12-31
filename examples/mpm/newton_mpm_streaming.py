@@ -25,7 +25,6 @@ Requires the companion Newton runtime with particle streaming.
 from __future__ import annotations
 
 import argparse
-from types import SimpleNamespace
 
 import numpy as np
 import warp as wp
@@ -54,7 +53,6 @@ parser.add_argument(
     help="Particle properties the cache keeps, such as particle_qd particle_stress. Default: all.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.cache_property is not None and not args_cli.cache:
     parser.error("--cache-property requires the cache")
@@ -302,7 +300,7 @@ def main():
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
     # The launcher sees the scene too, so that it can add the camera of the viewer's RTX view to it.
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as (sim_cfg, scene_cfg):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 
