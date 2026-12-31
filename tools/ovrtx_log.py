@@ -22,8 +22,8 @@ log for passing tests, and neither is possible from inside a process that segfau
 or is SIGKILLed for hanging.
 
 Both are also bounded, because what they report lands in the job log and in the JUnit XML, and both cover
-the log alone. So when :data:`LOG_DIR_ENV_VAR` names a directory, everything a test left in the renderer's
-own directory -- its own share of the log, uncapped, and any dump beside it -- is additionally saved there
+the log alone. So when :data:`LOG_DIR_ENV_VAR` names a directory, the uncapped log segment and any renderer
+crash dumps beside it are saved there
 for CI to upload as an artifact, which is what a diagnosis reads when the quoted tail is not enough. The
 test that a crash, hang, or timeout killed never reaches the fixture that saves, so ``tools/conftest.py``
 saves what that process left behind on its behalf -- the one test in the run whose output would otherwise
@@ -38,7 +38,9 @@ import tempfile
 
 import pytest
 
-LOG_PATH = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+LOG_NAME = "ovrtx_renderer.log"
+LOG_FILE_ENV_VAR = "ISAACLAB_OVRTX_LOG_FILE"
+LOG_PATH = os.getenv(LOG_FILE_ENV_VAR, os.path.join(tempfile.gettempdir(), LOG_NAME))
 """Where the renderer logs.
 
 Mirrors the default of :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, spelled out here so
@@ -129,10 +131,11 @@ def _unused_dir(directory, stem):
     return candidate
 
 
-def save_output(directory, label, start=0):
+def save_output(log_path, directory, label, start=0):
     """Save what the renderer wrote under ``directory``, in a directory named after ``label``.
 
     Args:
+        log_path: Renderer log for this test process.
         directory: Where to save. Created if it does not exist yet.
         label: What the saved directory is named after, i.e. the test the output belongs to.
         start: Offset the saved log begins at, so that a per-test copy holds the range that test added
@@ -145,23 +148,22 @@ def save_output(directory, label, start=0):
         test that never builds a renderer, which writes no log at all, and one that runs after a test
         which did, since the log it finds already there is not its to save.
     """
-    size = log_size(LOG_PATH)
+    size = log_size(log_path)
     if size < start:
         start = 0
     if size <= start:
         return None
 
-    log_name = os.path.basename(LOG_PATH)
+    log_name = os.path.basename(log_path)
     destination = _unused_dir(directory, _slugify(label))
-    with open(LOG_PATH, "rb") as source, open(os.path.join(destination, log_name), "wb") as saved:
+    with open(log_path, "rb") as source, open(os.path.join(destination, log_name), "wb") as saved:
         source.seek(start)
         shutil.copyfileobj(source, saved)
 
-    # The renderer writes more than its log -- a crash leaves a dump beside it -- so the rest of its
-    # directory goes too, bar the subdirectories a shared temp directory collects from other processes.
-    for entry in os.scandir(os.path.dirname(LOG_PATH)):
+    # Only include renderer dumps alongside the log.
+    for entry in os.scandir(os.path.dirname(log_path)):
         with contextlib.suppress(OSError):
-            if entry.is_file() and entry.name != log_name:
+            if entry.name.endswith((".dmp", ".dump", ".nv-gpudmp")) and entry.is_file(follow_symlinks=False):
                 shutil.copy(entry.path, destination)
     return destination
 
@@ -191,7 +193,7 @@ def _echo_ovrtx_log(request):
     suppressed so that the reverse cannot happen either: this runs in the teardown of every test that
     rendered, so a full or unwritable artifact directory would otherwise turn each of them into an error
     and take the replay below down with it. An artifact matters less than the test result and the replay,
-    as it does to ``_make_crash_pass_result`` in ``tools/conftest.py``.
+    as it does to ``_recover_crash`` in ``tools/conftest.py``.
     """
     label = request.node.name
 
@@ -199,7 +201,7 @@ def _echo_ovrtx_log(request):
     yield
     if directory := os.environ.get(LOG_DIR_ENV_VAR):
         with contextlib.suppress(OSError):
-            save_output(directory, label, start=start)
+            save_output(LOG_PATH, directory, label, start=start)
 
     if section := format_log_section(LOG_PATH, label, start=start):
         print(f"\n{section}", end="")

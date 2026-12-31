@@ -35,7 +35,7 @@ def spawn_usd_with_newton_compatible_colliders(
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 
     prim = spawn_from_usd_file(prim_path, cfg.usd_path, cfg, translation, orientation, **kwargs)
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     physics_modules = (
         {cls.__module__.split(".")[0] for cls in type(sim.cfg.physics).__mro__} if sim is not None else set()
     )

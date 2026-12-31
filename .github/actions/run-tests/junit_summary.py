@@ -9,23 +9,11 @@
 import sys
 import xml.etree.ElementTree as ET
 
-if len(sys.argv) < 2:
-    print("Usage: junit_summary.py <report.xml>", file=sys.stderr)
-    sys.exit(1)
-
-try:
-    tree = ET.parse(sys.argv[1])
-    root = tree.getroot()
-except ET.ParseError as exc:
-    print(f"🔴 Failed to parse test report: {exc}")
-    sys.exit(0)  # non-fatal so the step summary still renders
-except OSError as exc:
-    print(f"🔴 Failed to read test report: {exc}")
-    sys.exit(0)
+root = ET.parse(sys.argv[1]).getroot()
+if root.tag not in ("testsuite", "testsuites"):
+    sys.exit("::error::Expected a JUnit report")
 
 passed, failed, errored, skipped, unreliable = [], [], [], [], []
-# Keyed by (test_name, label) -> {"diff_pct": str, "ssim": str, "passed": bool}
-comparison_scores = {}
 total_time = 0.0
 
 
@@ -42,12 +30,16 @@ for tc in root.iter("testcase"):
     name = f"{classname}.{tc_name}" if classname else tc_name
     t = safe_float(tc.get("time", 0))
     total_time += t
-    tc_failed = tc.find("failure") is not None
-    tc_errored = tc.find("error") is not None
-    if tc_failed:
-        failed.append((name, t, tc.find("failure").get("message", "")))
-    elif tc_errored:
-        errored.append((name, t, tc.find("error").get("message", "")))
+    problem = tc.find("failure")
+    if problem is None:
+        problem = tc.find("error")
+    if problem is not None:
+        message = (problem.get("message") or problem.text or "").strip()
+        (failed if problem.tag == "failure" else errored).append((name, t, message))
+        first_line = message.partition("\n")[0][:200]
+        annotation = f"{name} — {first_line}"
+        escaped = annotation.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error::{escaped}", file=sys.stderr)
     elif (skip_el := tc.find("skipped")) is not None:
         result = (name, t, skip_el.get("message", ""))
         if skip_el.get("type") == "pytest.xfail":
@@ -56,27 +48,6 @@ for tc in root.iter("testcase"):
             skipped.append(result)
     else:
         passed.append((name, t))
-
-    # Collect diff_pct:*, ssim:*, and img_*:* properties emitted by test_rendering_correctness.
-    props = tc.find("properties")
-    if props is not None:
-        for prop in props.findall("property"):
-            prop_name = prop.get("name", "")
-            for prefix in ("diff_pct:", "ssim:", "threshold:", "img_result:", "img_golden:"):
-                if prop_name.startswith(prefix):
-                    label = prop_name[len(prefix) :]
-                    key = (name, label)
-                    if key not in comparison_scores:
-                        comparison_scores[key] = {
-                            "diff_pct": "",
-                            "ssim": "",
-                            "threshold": "",
-                            "passed": not (tc_failed or tc_errored),
-                            "img_result": "",
-                            "img_golden": "",
-                        }
-                    field = prefix.rstrip(":")
-                    comparison_scores[key][field] = prop.get("value", "")
 
 mins, secs = divmod(total_time, 60)
 time_str = f"{int(mins)}m:{secs:.0f}s"
@@ -145,6 +116,14 @@ if unreliable:
     print("")
     print("</details>")
 
-if comparison_scores:
+if any(
+    prop.get("name", "").startswith(("diff_pct:", "ssim:", "threshold:", "img_result:", "img_golden:"))
+    for prop in root.iter("property")
+):
     print("\n")
     print("🔵 GOLDEN vs ACTUAL report is attached as artifact (at the bottom of this page).")
+
+if failed or errored:
+    sys.exit(1)
+if any(int(s.get(k, "0")) for s in root.iter() if s.tag in ("testsuite", "testsuites") for k in ("errors", "failures")):
+    sys.exit("::error::JUnit reports failures without matching test cases")

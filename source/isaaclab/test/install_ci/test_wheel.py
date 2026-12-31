@@ -59,6 +59,21 @@ assert importlib.util.find_spec('pytetwild') is None
     output = run(str(python), "-m", "isaaclab", "--help", cwd=directory)
     assert "train" in output
 
+    run(
+        str(python),
+        "-m",
+        "isaaclab",
+        "--new",
+        "--non_interactive",
+        "--name",
+        "wheel_project",
+        "--project_path",
+        str(directory / "projects"),
+        "--author",
+        "Isaac Lab",
+        cwd=directory,
+    )
+
 
 @pytest.mark.gpu
 def test_wheel_trains(installed_wheel: tuple[Path, Path], run: Callable[..., str]) -> None:

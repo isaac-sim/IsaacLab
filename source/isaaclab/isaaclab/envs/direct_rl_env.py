@@ -74,10 +74,6 @@ class DirectRLEnv(gym.Env):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True
@@ -102,17 +98,14 @@ class DirectRLEnv(gym.Env):
         _apply_deprecated_viewer_cfg(self.cfg)
 
         # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            raise RuntimeError("Simulation context already exists. Cannot create a new one.")
+        self.sim: SimulationContext = SimulationContext(self.cfg.sim)
 
-        # From this point on, if __init__ fails we must tear down the SimulationContext
-        # singleton so that callers (tests, training loops) can retry or proceed.
+        # From this point on, if __init__ fails we must close the SimulationContext
+        # so that callers (tests, training loops) can retry or proceed.
         try:
             self._init_sim(render_mode, **kwargs)
         except Exception:
-            self.sim.clear_instance()
+            self.sim.close()
             raise
         self._is_closed = False
 
@@ -120,7 +113,7 @@ class DirectRLEnv(gym.Env):
         """Complete environment initialization after the SimulationContext is created.
 
         Separated from :meth:`__init__` so that the caller can tear down the
-        :class:`SimulationContext` singleton if this method raises.
+        :class:`SimulationContext` if this method raises.
         """
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -275,7 +268,8 @@ class DirectRLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
+        steps = self.max_episode_length_s / self.step_dt
+        return math.ceil(steps - 2 * math.ulp(steps))
 
     """
     Operations.
@@ -503,7 +497,7 @@ class DirectRLEnv(gym.Env):
                 del self.event_manager
             del self.scene
 
-            self.sim.clear_instance()
+            self.sim.close()
 
             # Drop the observation/action space objects. gymnasium's wrapper chain keeps
             # the env referenced past close, so without this they leak — and for image

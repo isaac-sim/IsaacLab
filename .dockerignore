@@ -61,7 +61,6 @@ tools/wheel_builder/build/
 # Keep the distributed Compose, cluster, template and CloudXR configuration.
 !docker/.env.base
 !docker/.env.cloudxr-runtime
-!docker/.env.kitless
 !docker/cluster/.env.cluster
 !tools/template/templates/external/docker/.env.base
 !source/isaaclab_teleop/isaaclab_teleop/avp-cloudxr.env

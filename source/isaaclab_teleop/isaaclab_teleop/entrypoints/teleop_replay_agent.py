@@ -1681,7 +1681,7 @@ def _run_replay_batch(
     """
     from isaaclab.sim import SimulationContext
 
-    previous_context = SimulationContext.instance()
+    previous_simulations = SimulationContext.open_simulations()
     env: gym.Env | None = None
     cloudxr_launcher = None
     teleop_interface = None
@@ -1798,10 +1798,13 @@ def _run_replay_batch(
                 env.close()
                 print("Environment closed")
             else:
-                # Construction may have created a context before returning env; preserve older contexts.
-                context = SimulationContext.instance()
-                if context is not None and context is not previous_context:
-                    SimulationContext.clear_instance()
+                # Construction may have created a simulation before returning env; preserve older ones.
+                for sim in SimulationContext.open_simulations():
+                    if sim not in previous_simulations:
+                        try:
+                            sim.close()
+                        except BaseException as cleanup_error:
+                            record_cleanup_error(cleanup_error)
         except BaseException as cleanup_error:
             record_cleanup_error(cleanup_error)
         finally:

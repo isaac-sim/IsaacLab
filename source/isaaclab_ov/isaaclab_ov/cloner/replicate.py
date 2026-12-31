@@ -377,7 +377,7 @@ def ovphysx_replicate(
         quaternions: Optional environment orientations in xyzw order, shape ``[num_envs, 4]``.
 
     Raises:
-        RuntimeError: If no simulation context is active.
+        RuntimeError: If ``stage`` belongs to no open simulation.
         ValueError: If source/destination lengths or mapping/transform shapes are inconsistent,
             or an active source or source anchor is invalid.
     """
@@ -393,9 +393,9 @@ def ovphysx_replicate(
     recipes = _clone_recipes(stage, copies, env_ids, positions, quaternions)
     from isaaclab.sim import SimulationContext
 
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage(stage)
     if sim is None:
-        raise RuntimeError("OvPhysX replication requires an active SimulationContext.")
+        raise RuntimeError("OvPhysX replication requires the stage of an open SimulationContext.")
     sim.backend_manager._clone_recipes.extend(recipes)
 
 

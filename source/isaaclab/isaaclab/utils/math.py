@@ -434,10 +434,13 @@ def euler_xyz_from_quat(
     """Convert rotations given as quaternions to Euler angles in radians.
 
     Note:
-        The euler angles are assumed in XYZ extrinsic convention.
+        The Euler angles use the XYZ extrinsic convention.
+        At gimbal lock (pitch = ±π/2), yaw is zero and roll carries the remaining rotation.
+        This convention also applies within a few rounding steps of the pole.
+        Euler angles are not differentiable at the poles.
 
     Args:
-        quat: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
+        quat: Unit quaternion in (x, y, z, w) order. Shape is (N, 4).
         wrap_to_2pi (bool): Whether to wrap output Euler angles into [0, 2π). If
             False, angles are returned in the default range (−π, π]. Defaults to
             False.
@@ -446,25 +449,43 @@ def euler_xyz_from_quat(
         A tuple containing roll-pitch-yaw. Each element is a tensor of shape (N,).
 
     Reference:
-        https://en.wikipedia.org/wiki/Conversion_between_quaternions_and_Euler_angles
+        E. Bernardes and S. Viollet, "Quaternion to Euler angles conversion: A direct,
+        general and computationally efficient method", PLOS ONE, 2022.
     """
-    q_x, q_y, q_z, q_w = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
-    # roll (x-axis rotation)
-    sin_roll = 2.0 * (q_w * q_x + q_y * q_z)
-    cos_roll = 1 - 2 * (q_x * q_x + q_y * q_y)
+    if not quat.is_floating_point():
+        quat = quat.float()
+    x, y, z, w = quat.unbind(-1)
+
+    # (a, b) and (c, d) encode half the difference and sum of roll and yaw.
+    # Combine them before atan2 to recover both angles without wrapping their sums.
+    a, b, c, d = w + y, x - z, w - y, x + z
+    ad, bc, ac, bd = a * d, b * c, a * c, b * d
+    sin_roll, cos_roll = ad + bc, ac - bd
+    cos_pitch = torch.hypot(sin_roll, cos_roll)
+    pitch = torch.atan2(2.0 * (w * y - x * z), cos_pitch)
+
+    # Allow two ulps of trig roundoff at ±π/2. In bfloat16 the half-angle sine and cosine
+    # already round to the same value. TorchScript does not support torch.finfo.
+    if quat.dtype == torch.float64:
+        tolerance = 2.0**-51
+    elif quat.dtype == torch.float16:
+        tolerance = 2.0**-9
+    else:
+        tolerance = 2.0**-22 if quat.dtype == torch.float32 else 0.0
+    locked = pitch.abs() >= torch.pi / 2 - tolerance
+    # At either pole the surviving rotation is twice the phase of (w, x).
+    sin_roll = torch.where(locked, 2.0 * (x * w), sin_roll)
+    cos_roll = torch.where(locked, torch.addcmul(w * w, x, x, value=-1.0), cos_roll)
     roll = torch.atan2(sin_roll, cos_roll)
-
-    # pitch (y-axis rotation)
-    sin_pitch = 2.0 * (q_w * q_y - q_z * q_x)
-    pitch = torch.where(torch.abs(sin_pitch) >= 1, copysign(torch.pi / 2.0, sin_pitch), torch.asin(sin_pitch))
-
-    # yaw (z-axis rotation)
-    sin_yaw = 2.0 * (q_w * q_z + q_x * q_y)
-    cos_yaw = 1 - 2 * (q_y * q_y + q_z * q_z)
-    yaw = torch.atan2(sin_yaw, cos_yaw)
+    yaw = torch.where(locked, 0.0, torch.atan2(ad - bc, ac + bd))
 
     if wrap_to_2pi:
-        return roll % (2 * torch.pi), pitch % (2 * torch.pi), yaw % (2 * torch.pi)
+        # A tiny negative angle can round to exactly 2π after taking the remainder.
+        angles = torch.stack((roll, pitch, yaw)) % (2 * torch.pi)
+        angles.masked_fill_(angles == 2 * torch.pi, 0.0)
+        return angles[0], angles[1], angles[2]
+    roll = torch.where(roll == -torch.pi, torch.pi, roll)
+    yaw = torch.where(yaw == -torch.pi, torch.pi, yaw)
     return roll, pitch, yaw
 
 
@@ -820,40 +841,76 @@ def combine_frame_transforms(
 
 
 def rigid_body_twist_transform(
-    v0: torch.Tensor, w0: torch.Tensor, t01: torch.Tensor, q01: torch.Tensor
+    v0: torch.Tensor, w0: torch.Tensor, t01: torch.Tensor | None = None, q01: torch.Tensor | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    r"""Transform the linear and angular velocity of a rigid body between reference frames.
-
-    Given the twist of 0 relative to frame 0, this function computes the twist of 1 relative to frame 1
-    from the position and orientation of frame 1 relative to frame 0. The transformation follows the
-    equations:
-
-    .. math::
-
-        w_11 = R_{10} w_00 = R_{01}^{-1} w_00
-        v_11 = R_{10} v_00 + R_{10} (w_00 \times t_01) = R_{01}^{-1} (v_00 + (w_00 \times t_01))
-
-    where
-
-        - :math:`R_{01}` is the rotation matrix from frame 0 to frame 1 derived from quaternion :math:`q_{01}`.
-        - :math:`t_{01}` is the position of frame 1 relative to frame 0 expressed in frame 0
-        - :math:`w_0` is the angular velocity of 0 in frame 0
-        - :math:`v_0` is the linear velocity of 0 in frame 0
+    """Express a rigid body's twist at point 1 in axes 1.
 
     Args:
-        v0: Linear velocity of 0 in frame 0. Shape is (N, 3).
-        w0: Angular velocity of 0 in frame 0. Shape is (N, 3).
-        t01: Position of frame 1 w.r.t. frame 0. Shape is (N, 3).
-        q01: Quaternion orientation of frame 1 w.r.t. frame 0 in (x, y, z, w). Shape is (N, 4).
+        v0: Linear velocity at point 0, in axes 0. Shape is (N, 3).
+        w0: Angular velocity in axes 0. Shape is (N, 3).
+        t01: Offset from point 0 to point 1 in axes 0. Omit for the same point.
+        q01: Orientation of axes 1 in axes 0 (xyzw). Omit for the same axes.
 
     Returns:
-        A tuple containing:
-        - The transformed linear velocity in frame 1. Shape is (N, 3).
-        - The transformed angular velocity in frame 1. Shape is (N, 3).
+        Linear and angular velocity at point 1 in axes 1.
     """
-    w1 = quat_apply_inverse(q01, w0)
-    v1 = quat_apply_inverse(q01, v0 + torch.cross(w0, t01, dim=-1))
-    return v1, w1
+    v1 = v0 if t01 is None else v0 + torch.linalg.cross(w0, t01)
+    if q01 is None:
+        return v1, w0
+    return quat_apply_inverse(q01, v1), quat_apply_inverse(q01, w0)
+
+
+def rigid_body_wrench_transform(
+    f0: torch.Tensor, tau0: torch.Tensor, t01: torch.Tensor | None = None, q01: torch.Tensor | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Express the same force and its moment about point 1 in axes 1.
+
+    Uses the same offset and orientation as :func:`rigid_body_twist_transform`, preserving mechanical power.
+    Changing the point or axes leaves the body receiving the wrench unchanged.
+
+    Args:
+        f0: Force in axes 0 [N]. Shape is (N, 3).
+        tau0: Moment about point 0 in axes 0 [N m]. Shape is (N, 3).
+        t01: Offset from point 0 to point 1 in axes 0. Omit for the same point.
+        q01: Orientation of axes 1 in axes 0 (xyzw). Omit for the same axes.
+
+    Returns:
+        Force and moment about point 1 in axes 1.
+    """
+    tau1 = tau0 if t01 is None else tau0 - torch.linalg.cross(t01, f0)
+    if q01 is None:
+        return f0, tau1
+    return quat_apply_inverse(q01, f0), quat_apply_inverse(q01, tau1)
+
+
+def subtract_frame_velocities(
+    root_pos_w: torch.Tensor,
+    root_quat_w: torch.Tensor,
+    root_vel_w: torch.Tensor,
+    body_pos_w: torch.Tensor,
+    body_vel_w: torch.Tensor,
+    offset_w: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Return the body twist relative to a moving root, expressed in root axes.
+
+    Args:
+        root_pos_w: Root origin in world coordinates. Shape is (N, 3).
+        root_quat_w: Root orientation in world coordinates (xyzw). Shape is (N, 4).
+        root_vel_w: World twist at the root origin, linear then angular. Shape is (N, 6).
+        body_pos_w: Body origin in world coordinates. Shape is (N, 3).
+        body_vel_w: World twist at the body origin, linear then angular. Shape is (N, 6).
+        offset_w: Optional offset from the body origin to a rigidly attached point, in world axes.
+
+    Returns:
+        Relative linear and angular velocity at the selected point. Shape is (N, 6).
+    """
+    root_at_body, root_omega = rigid_body_twist_transform(
+        root_vel_w[..., :3], root_vel_w[..., 3:], body_pos_w - root_pos_w
+    )
+    v, w = rigid_body_twist_transform(
+        body_vel_w[..., :3] - root_at_body, body_vel_w[..., 3:] - root_omega, offset_w, root_quat_w
+    )
+    return torch.cat((v, w), dim=-1)
 
 
 def subtract_frame_transforms(

@@ -100,7 +100,7 @@ def _simulation_registry(monkeypatch):
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     # Isolate mocked engine startup from the process's retained rendering GPU selection.
     if not _MISSING_MODULES:
         monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
@@ -126,7 +126,7 @@ def leased_renderer(monkeypatch):
     monkeypatch.setattr(stage_module, "create_ovstage", lambda _name: contextlib.nullcontext(stage))
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
     monkeypatch.setattr(usd_population(), "open_usd_from_string", lambda *args, **kwargs: None)
-    renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg())
+    renderer = SimulationContext.from_stage().get_or_create_backend(OvxrRendererCfg())
     assert renderer.backend is renderer.scene is None
     return renderer
 
@@ -241,7 +241,7 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
 
 def test_render_lease_borrows_registry_pair(leased_renderer, monkeypatch):
     renderer = leased_renderer
-    shared = SimulationContext.instance().get_or_create_backend(renderer.cfg)
+    shared = SimulationContext.from_stage().get_or_create_backend(renderer.cfg)
     assert shared is renderer
     lease = renderer.acquire_render_lease()
     with pytest.raises(RuntimeError, match="already active"):
@@ -265,14 +265,14 @@ def test_render_lease_borrows_registry_pair(leased_renderer, monkeypatch):
         assert publication._sources == [source]
         assert renderer._sim.vis_marker_registry.has_consumers
         with pytest.raises(RuntimeError, match="while an OvxrRenderLease is active"):
-            SimulationContext.instance().close_backend(renderer)
+            SimulationContext.from_stage().close_backend(renderer)
         native.destroy.assert_not_called()
     monkeypatch.setattr(wp, "synchronize_stream", lambda _stream: None)
     lease.release()
     lease.release()
     assert not renderer._sim.vis_marker_registry.has_consumers
     native.destroy.assert_not_called()
-    SimulationContext.instance().close_backend(renderer.backend)
+    SimulationContext.from_stage().close_backend(renderer.backend)
     native.destroy.assert_called_once_with()
 
 
@@ -1203,7 +1203,7 @@ def test_external_camera_schedules_reach_native_stage():
     source.GetPrimAtPath(camera_paths[2]).CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(
         (999.0, 1.0)
     )
-    renderer = OvxrRenderer(OvxrRendererCfg(), sim=SimulationContext.instance())
+    renderer = OvxrRenderer(OvxrRendererCfg(), sim=SimulationContext.from_stage())
     lease = renderer.acquire_render_lease()
     with contextlib.ExitStack() as resources:
         resources.callback(lease.release)
@@ -1267,7 +1267,7 @@ def _register_ordinary_ovrtx(kind):
     """Register an ordinary OVRTX camera renderer, or the native engine its clone preparation creates."""
     from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     if kind == "renderer":
         sim.get_or_create_backend(OVRTXRendererCfg(log_file_path="ordinary.log"))
     else:
@@ -1280,7 +1280,7 @@ def test_lease_applies_the_rendering_gpu_selection_to_the_engine_it_creates(leas
     monkeypatch.setattr(wp, "get_cuda_device_count", lambda: 2)
     configs = []
     monkeypatch.setattr(ovrtx_backend, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
-    renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg(active_cuda_gpus="1"))
+    renderer = SimulationContext.from_stage().get_or_create_backend(OvxrRendererCfg(active_cuda_gpus="1"))
     lease = renderer.acquire_render_lease()
     try:
         lease.create_native_pair()
@@ -1385,7 +1385,7 @@ def test_only_a_selection_other_than_the_simulation_gpu_rejects_ordinary_ovrtx_c
     device, active_cuda_gpus, rejected, kind
 ):
     """Ordinary OVRTX renderers render on the simulation GPU; only another selection cannot share their simulation."""
-    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.instance())
+    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.from_stage())
     renderer._device = device
     # Warp reports ordinal -1 for the CPU.
     renderer._warp_device = types.SimpleNamespace(is_cuda=device != "cpu", ordinal=0 if device != "cpu" else -1)
@@ -1406,7 +1406,7 @@ def test_split_gpu_session_rejects_an_ordinary_ovrtx_camera_in_its_simulation(
     """The conflict is checked when the session creates its engine and again when the Stage is prepared."""
     monkeypatch.setattr(wp, "get_cuda_device_count", lambda: 2)
     # On the CPU simulation device, ordinary OVRTX renderers use native GPU selection, not GPU 0.
-    renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg(active_cuda_gpus="0"))
+    renderer = SimulationContext.from_stage().get_or_create_backend(OvxrRendererCfg(active_cuda_gpus="0"))
     lease = renderer.acquire_render_lease()
     try:
         if check == "engine creation":
@@ -1436,7 +1436,7 @@ def test_panel_products_request_the_simulation_gpu_only_when_it_renders(simulati
     """OVRTX skips a product request outside the rendering set, so such products leave GPU choice to OVRTX."""
     from pxr import Sdf
 
-    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.instance())
+    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.from_stage())
     renderer._device = simulation
     renderer._warp_device = types.SimpleNamespace(is_cuda=simulation != "cpu", ordinal=2 if simulation != "cpu" else -1)
     spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 1, ("/World/Camera",), 1)
@@ -1517,7 +1517,7 @@ def test_split_gpu_publication_orders_the_transfer_after_the_producing_stream(mo
         monkeypatch.setattr(ovxr_gpu_publication, convert, lambda array: array)
     stage = types.SimpleNamespace(write_attribute=write_attribute)
     if producer_named:
-        renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus="1"), sim=SimulationContext.instance())
+        renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus="1"), sim=SimulationContext.from_stage())
         renderer._device = "cuda:0"
         renderer._warp_device = types.SimpleNamespace(is_cuda=True, ordinal=0, stream=producer)
         renderer._geometry_publication = publisher
@@ -1657,7 +1657,7 @@ def test_geometry_is_staged_on_the_first_rendering_gpu_when_rendering_excludes_t
     class Reached(Exception):
         pass
 
-    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.instance())
+    renderer = OvxrRenderer(OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus), sim=SimulationContext.from_stage())
     renderer._device = "cpu" if cuda_ordinal is None else f"cuda:{cuda_ordinal}"
     # Warp reports ordinal -1 for the CPU.
     renderer._warp_device = types.SimpleNamespace(
@@ -1687,7 +1687,7 @@ def test_rigid_publication_uses_target_device_and_retains_failed_producer(monkey
         pytest.skip("Cross-device rigid publication requires two selected CUDA devices")
     source_device, target_device = devices[0], devices[-1]
     renderer = OvxrRenderer(
-        OvxrRendererCfg(active_cuda_gpus=target_device.removeprefix("cuda:")), sim=SimulationContext.instance()
+        OvxrRendererCfg(active_cuda_gpus=target_device.removeprefix("cuda:")), sim=SimulationContext.from_stage()
     )
     renderer._warp_device = wp.get_device(source_device)
     renderer._device = source_device

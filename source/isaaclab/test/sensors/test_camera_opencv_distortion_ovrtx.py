@@ -151,7 +151,7 @@ def _render_grid(distortion: OpenCvDistortionCfg, device: str) -> tuple[np.ndarr
         del camera
         del scene
         sim.stop()
-        sim.clear_instance()
+        sim.close()
 
 
 @pytest.mark.parametrize("device", ["cuda:0"])

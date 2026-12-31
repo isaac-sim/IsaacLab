@@ -391,12 +391,11 @@ The renderer system consists of:
 
 .. code-block:: python
 
-   import isaaclab.sim as sim_utils
    from isaaclab.renderers import BaseRenderer
    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
    # Create a Newton Warp renderer (no Isaac Sim required)
-   sim_ctx = sim_utils.SimulationContext.instance()
+   sim_ctx = scene.sim  # or env.sim
    # Reuse a matching renderer or construct one through instantiate(cfg).
    renderer: BaseRenderer = sim_ctx.get_or_create_backend(NewtonWarpRendererCfg())
    assert isinstance(renderer, BaseRenderer)
@@ -446,13 +445,12 @@ Core concepts
 
   .. code-block:: python
 
-     import isaaclab.sim as sim_utils
      from isaaclab.renderers import BaseRenderer
      # Lightweight: does not import OVRTX backend dependencies
      from isaaclab_ov.renderers import OVRTXRendererCfg
 
      # Lazily loads ovrtx when instantiated; may fail if isaaclab_ov / ovrtx is not installed
-     sim_ctx = sim_utils.SimulationContext.instance()
+     sim_ctx = scene.sim  # or env.sim
      renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
 - :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` registers a camera capture at a
