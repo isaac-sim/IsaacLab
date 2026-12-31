@@ -168,20 +168,14 @@ def create_pointcloud_from_rgbd(
     to provide the RGB values for each point. Invalid points, i.e. pixels with depth values 0.0, NaN or
     infinity, are removed together with their colors.
 
-    The ``rgb`` attribute is used to resolve the corresponding point's color:
-
-    - If a ``np.array``/``wp.array``/``torch.tensor`` of shape (H, W, 3), then the corresponding channels
-      encode the RGB values.
-    - If a tuple or list, then the point cloud has a single color specified by the values (r, g, b).
-    - If None, then default color is black, i.e. (0, 0, 0).
-
-    If the input ``normalize_rgb`` is set to :obj:`True`, then the RGB values are normalized to be in the range [0, 1].
+    A tuple or list supplies one color for every point. Constant colors that fit exactly in ``uint8``
+    keep that dtype. Other colors and RGB images use ``float32``. Missing colors default to black.
 
     Args:
         intrinsic_matrix: A (3, 3) array/tensor providing camera's calibration matrix.
         depth: An array/tensor of shape (H, W) with values encoding the depth measurement.
         rgb: Color for generated point cloud. Defaults to None.
-        normalize_rgb: Whether to normalize input rgb. Defaults to False.
+        normalize_rgb: Divide RGB values by 255. Leave disabled for colors already in [0, 1].
         position: The position of the camera in a target frame. Defaults to None.
         orientation: The orientation `(x, y, z, w)` of the camera in a target frame. Defaults to None.
         device: The device for torch where the computation should be executed. Defaults to None, in which case
@@ -198,70 +192,39 @@ def create_pointcloud_from_rgbd(
         ValueError: When a constant RGB color does not contain exactly three components, or an RGB image is not
             of shape (H, W, 3) or (H, W, 4).
     """
-    # check valid inputs
-    if isinstance(rgb, (tuple, list)):
-        if len(rgb) != 3:
-            raise ValueError(f"Input rgb color must contain exactly three components. Received {len(rgb)}.")
-    elif rgb is not None:
-        if len(rgb.shape) == 3:
-            if rgb.shape[2] not in [3, 4]:
-                raise ValueError(f"Input rgb image of invalid shape: {rgb.shape} != (H, W, 3) or (H, W, 4).")
-        else:
-            raise ValueError(f"Input rgb image not three-dimensional. Received shape: {rgb.shape}.")
-    if num_channels not in [3, 4]:
+    if num_channels not in (3, 4):
         raise ValueError(f"Invalid number of channels: {num_channels} != 3 or 4.")
 
-    # check if input depth is numpy array
     is_numpy = isinstance(depth, np.ndarray)
-    # decide device
-    if device is None and is_numpy:
-        device = torch.device("cpu")
-    # convert depth to torch tensor
     depth = convert_to_torch(depth, dtype=torch.float32, device=device)
-    # retrieve XYZ pointcloud
     points_xyz = create_pointcloud_from_depth(intrinsic_matrix, depth, True, position, orientation, device=device)
-    device = points_xyz.device
+    keep = _valid_points_mask(points_xyz, depth).nonzero().flatten()
+    points_xyz = points_xyz[keep]
 
-    # get image height and width
-    im_height, im_width = depth.shape[:2]
-    # total number of points
-    num_points = im_height * im_width
-    # extract color value
-    if rgb is not None:
-        if isinstance(rgb, (np.ndarray, torch.Tensor, wp.array)):
-            # copy numpy array to preserve
-            rgb = convert_to_torch(rgb, device=device, dtype=torch.float32)
-            rgb = rgb[:, :, :3]
-            # convert the matrix to (W, H, 3) from (H, W, 3) since depth processing
-            # is done in the order (u, v) where u: (0, W-1) and v: (0 - H-1)
-            points_rgb = rgb.permute(1, 0, 2).reshape(-1, 3)
-        elif isinstance(rgb, (tuple, list)):
-            # same color for all points without materializing one Python tuple per point
-            dtype = torch.float32 if any(value % 1 for value in rgb) else torch.uint8
-            points_rgb = torch.tensor(rgb, device=device, dtype=dtype).expand(num_points, -1)
-        else:
-            # default color is black
-            points_rgb = torch.zeros((num_points, 3), device=device, dtype=torch.uint8)
+    if rgb is None:
+        points_rgb = torch.zeros_like(points_xyz, dtype=torch.uint8)
+    elif isinstance(rgb, (tuple, list)):
+        if len(rgb) != 3:
+            raise ValueError(f"Input rgb color must contain exactly three components. Received {len(rgb)}.")
+        byte_color = all(0 <= value <= 255 and float(value).is_integer() for value in rgb)
+        color = convert_to_torch(rgb, device=points_xyz.device, dtype=torch.uint8 if byte_color else torch.float32)
+        points_rgb = color.repeat(len(points_xyz), 1)
     else:
-        points_rgb = torch.zeros((num_points, 3), device=device, dtype=torch.uint8)
-    # normalize color values
+        if len(rgb.shape) != 3 or rgb.shape[:2] != depth.shape[:2] or rgb.shape[2] not in (3, 4):
+            raise ValueError(f"Expected an RGB or RGBA image matching depth shape {depth.shape}, got {rgb.shape}.")
+        rgb = convert_to_torch(rgb, device=points_xyz.device, dtype=torch.float32)
+        # Match the (u, v) pixel order of unproject_depth.
+        points_rgb = rgb[..., :3].transpose(0, 1).reshape(-1, 3)[keep]
+
     if normalize_rgb:
         points_rgb = points_rgb.float() / 255
 
-    # remove invalid points
-    pts_idx_to_keep = _valid_points_mask(points_xyz, depth)
-    points_rgb = points_rgb[pts_idx_to_keep, ...]
-    points_xyz = points_xyz[pts_idx_to_keep, ...]
-
-    # add additional channels if required
     if num_channels == 4:
-        points_rgb = torch.nn.functional.pad(points_rgb, (0, 1), mode="constant", value=1.0)
+        points_rgb = torch.nn.functional.pad(points_rgb, (0, 1), value=1.0)
 
-    # return everything according to input type
     if is_numpy:
         return points_xyz.cpu().numpy(), points_rgb.cpu().numpy()
-    else:
-        return points_xyz, points_rgb
+    return points_xyz, points_rgb
 
 
 def save_images_to_file(images: torch.Tensor, file_path: str):

@@ -283,20 +283,22 @@ def test_readback_distinct_image_size_mismatches_each_warn():
     assert any("(1280, 720)" in message for message in mismatch_warnings)
 
 
-def test_pointcloud_from_rgbd_uniform_color():
-    """A color tuple, or no color, gives every point the same color."""
-    depth = torch.ones(4, 5)
-    intrinsics = torch.tensor([[20.0, 0.0, 2.5], [0.0, 20.0, 2.0], [0.0, 0.0, 1.0]])
-
-    for rgb, color, dtype in [
-        ((255, 0, 128), (255, 0, 128), torch.uint8),
-        ((255.0, 0.0, 128.0), (255, 0, 128), torch.uint8),
-        ((0.25, 0.5, 1.0), (0.25, 0.5, 1.0), torch.float32),
-        (None, (0, 0, 0), torch.uint8),
+def test_pointcloud_from_rgbd_colors():
+    """Only valid points receive colors, in the same pixel order as their coordinates."""
+    depth = torch.tensor([[1.0, 3.0], [2.0, 0.0]])
+    intrinsics = torch.eye(3)
+    for rgb, dtype in [
+        ((255, 0, 128), torch.uint8),
+        ((255.0, 0.0, 128.0), torch.uint8),
+        ([0.25, 0.5, 1.0], torch.float32),
+        (None, torch.uint8),
     ]:
-        points_xyz, points_rgb = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
-        expected = torch.tensor(color, dtype=dtype).expand(points_xyz.shape[0], 3)
-        torch.testing.assert_close(points_rgb, expected)
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
+        torch.testing.assert_close(colors, torch.tensor(rgb or (0, 0, 0), dtype=dtype).expand(3, 3))
+
+    image = depth[..., None].expand(-1, -1, 3)
+    points, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=image)
+    torch.testing.assert_close(colors, points[:, 2:].expand(-1, 3))
 
 
 @pytest.mark.parametrize("device", _CUDA_DEVICES)
