@@ -179,6 +179,9 @@ class ArticulationData(BaseArticulationData):
         # update the simulation timestamp
         self._sim_timestamp += dt
         self.pose_version += 1
+        # Native binding reads synchronize the host. Publish graph inputs here, before replay.
+        if self._root_pose_captured:
+            self.root_link_pose_w
         if not self._is_primed:
             return
         # Trigger a finite-difference refresh of the joint acceleration at step frequency. The
@@ -732,7 +735,10 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's actor frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
-        self._read_transform_binding(TT.ROOT_POSE, self._root_link_pose_w)
+        if self._root_link_pose_w.data.device.is_capturing:
+            self._root_pose_captured = True
+        else:
+            self._read_transform_binding(TT.ROOT_POSE, self._root_link_pose_w)
         if self._root_link_pose_w_ta is None:
             self._root_link_pose_w_ta = ProxyArray(self._root_link_pose_w.data)
         return self._root_link_pose_w_ta
@@ -1353,7 +1359,9 @@ class ArticulationData(BaseArticulationData):
             This quantity is computed by assuming that the forward-direction of the base
             frame is along x-direction, i.e. :math:`(1, 0, 0)`.
         """
-        if self._heading_w.timestamp < self._sim_timestamp:
+        # A warm eager cache must not omit the heading kernel from graph replay.
+        capturing = self._heading_w.data.device.is_capturing
+        if capturing or self._heading_w.timestamp < self._sim_timestamp:
             self._read_launch_cache.launch(
                 "heading_w",
                 wp.launch,
@@ -1362,7 +1370,8 @@ class ArticulationData(BaseArticulationData):
                 inputs=[self.FORWARD_VEC_B, self.root_link_pose_w],
                 outputs=[self._heading_w.data],
             )
-            self._heading_w.timestamp = self._sim_timestamp
+            if not capturing:
+                self._heading_w.timestamp = self._sim_timestamp
         if self._heading_w_ta is None:
             self._heading_w_ta = ProxyArray(self._heading_w.data)
         return self._heading_w_ta
@@ -1707,6 +1716,7 @@ class ArticulationData(BaseArticulationData):
         joint_shape = (num_instances, self._num_joints)
 
         # -- Root state buffers
+        self._root_pose_captured = False
         self._root_link_pose_w = TimestampedBuffer(wp.zeros(num_instances, dtype=wp.transformf, device=device))
         self._root_link_vel_w = TimestampedBuffer(wp.empty(num_instances, dtype=wp.spatial_vectorf, device=device))
         self._root_com_pose_w = TimestampedBuffer(wp.empty(num_instances, dtype=wp.transformf, device=device))

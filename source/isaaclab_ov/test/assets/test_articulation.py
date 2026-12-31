@@ -1578,6 +1578,9 @@ def test_floating_articulation_root_state_dynamics_wrench_and_reset(scene: _Arti
     rand_state = torch.zeros(num_articulations, 13, device=device)
     rand_state[..., :3] = articulation.data.root_link_pos_w.torch + torch.tensor([0.1, 0.2, 0.3], device=device)
     rand_state[..., 3:7] = torch.nn.functional.normalize(torch.tensor([0.1, 0.2, 0.3, 0.9], device=device), dim=-1)
+    heading = wp.empty_like(articulation.data.heading_w.warp)
+    with wp.ScopedCapture(device=device) as capture:
+        wp.copy(heading, articulation.data.heading_w.warp)
     for env_ids in (None, torch.arange(num_articulations, dtype=torch.int32, device=device)):
         articulation.write_root_com_pose_to_sim_index(root_pose=rand_state[..., :7], env_ids=env_ids)
         articulation.write_root_com_velocity_to_sim_index(root_velocity=rand_state[..., 7:], env_ids=env_ids)
@@ -1587,6 +1590,8 @@ def test_floating_articulation_root_state_dynamics_wrench_and_reset(scene: _Arti
         expected_link_pos, expected_link_quat = math_utils.combine_frame_transforms(
             rand_state[..., :3], rand_state[..., 3:7], link_pos_in_com, link_quat_in_com
         )
+        wp.capture_launch(capture.graph)
+        torch.testing.assert_close(wp.to_torch(heading), articulation.data.heading_w.torch)
         torch.testing.assert_close(articulation.data.root_link_pos_w.torch, expected_link_pos)
         torch.testing.assert_close(articulation.data.root_link_quat_w.torch, expected_link_quat)
 
