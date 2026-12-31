@@ -9,11 +9,13 @@ Separate licensing:
 - The agent skills under skills/ are licensed under Creative Commons
   Attribution 4.0 International (CC BY 4.0); see skills/LICENSE.txt and
   skills/NOTICE.txt.
-- Vendored service/API material under ovstorage-services/ is not covered by
-  this Apache-2.0 grant. That subtree includes material under
-  LicenseRef-NvidiaProprietary and NVIDIA Software License Agreement /
-  Omniverse product terms. See the license files preserved under
-  ovstorage-services/ and THIRD_PARTY_NOTICES.md.
+- The vendored Storage Service contracts under
+  ovstorage-services-client/ovstorage-services-protos/proto/ in the source
+  repository are not covered by this Apache-2.0 grant. They are
+  LicenseRef-NvidiaProprietary material, governed by the license files
+  their upstream API bundles ship, which are preserved beside them. Release
+  archives carry no .proto sources, but the services-client plugin they
+  ship is compiled from these contracts. See THIRD_PARTY_NOTICES.md.
 
                                  Apache License
                            Version 2.0, January 2004

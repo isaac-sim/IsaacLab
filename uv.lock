@@ -1886,7 +1886,7 @@ requires-dist = [
     { name = "ovstage", marker = "extra == 'ov'", specifier = "==0.4.0.1794520352", index = "https://pypi.org/simple" },
     { name = "ovstage", marker = "extra == 'ovphysx'", specifier = "==0.4.0.1794520352", index = "https://pypi.org/simple" },
     { name = "ovstage", marker = "extra == 'ovrtx'", specifier = "==0.4.0.1794520352", index = "https://pypi.org/simple" },
-    { name = "ovstorage", specifier = "==0.3.0", index = "https://pypi.org/simple" },
+    { name = "ovstorage", specifier = "==0.5.0", index = "https://pypi.org/simple" },
     { name = "packaging" },
     { name = "pandas" },
     { name = "pandas", marker = "extra == 'rlinf'" },
@@ -3351,12 +3351,12 @@ wheels = [
 
 [[package]]
 name = "ovstorage"
-version = "0.3.0"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/01/f7/ddb5bb88c2322d78e44479e0440cb55b2c58a6e2a6f1d6c68121aacc37eb/ovstorage-0.3.0-cp310-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:e7e4bdcd25256c8e5b8f06eed2fd8807c3ce25b52f35d56bbe87f9d56fc7840d", size = 66230840, upload-time = "2026-09-22T19:01:15.768Z" },
-    { url = "https://files.pythonhosted.org/packages/db/92/c4b66bf2dbe67263366e5ba0b4750b906bd9b48595cbbdfb7995a482d1e5/ovstorage-0.3.0-cp310-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:59bfd5d9382d9615a75a10f505ce9adb88b51766fecd861d3da7b1a597b2ea15", size = 66390101, upload-time = "2026-09-22T19:00:25.824Z" },
-    { url = "https://files.pythonhosted.org/packages/ea/d2/69bb2e7b8176213122baa54aaa350ef614f4d9f447a59e74ac0ac263884d/ovstorage-0.3.0-cp310-abi3-win_amd64.whl", hash = "sha256:149a9fece5fc4a48ce18846acdb0d815778fe6fb62ca9719820278ef38eaf421", size = 60547671, upload-time = "2026-09-22T19:01:46.902Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/36/13eca1b9d81344860045e240df2ed5a1c2d1549c980fa86d9fadf5e0e1df/ovstorage-0.5.0-cp310-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:0c642877bff28f455ce522e05f26fae2cbde8613cdf8d7c30509f746b9ed20e4", size = 82574019, upload-time = "2026-12-17T22:30:30.503Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/25/5fa8af25d88751a2a4131a8290c65289814a7ee722aaae2e44aa9fd3339d/ovstorage-0.5.0-cp310-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:2f84589852d83a50f362d8e85cbbea7f998931c51e1afa8ee2ed8993e31b1743", size = 83002411, upload-time = "2026-12-17T22:29:50.115Z" },
+    { url = "https://files.pythonhosted.org/packages/de/21/3e3d5e4c9c631de3bfaf0b745cc7035051f5868a6fee31bcfc4b6c07031c/ovstorage-0.5.0-cp310-abi3-win_amd64.whl", hash = "sha256:da233f19f0a68d112d4d9ec6e1018e79d713758399f03df4f1dfaaca2711b519", size = 76377540, upload-time = "2026-12-17T22:31:02.05Z" },
 ]
 
 [[package]]

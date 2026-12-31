@@ -16,7 +16,9 @@ import sys
 import threading
 import time
 import types
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -362,16 +364,23 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+@contextmanager
+def _http_server(directory: Path, handler: type[_QuietHandler] = _QuietHandler) -> Iterator[str]:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=directory)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+
+
 @pytest.fixture
 def http_assets(tmp_path):
     """Serve a directory over local HTTP."""
     served = tmp_path / "served"
     served.mkdir()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_QuietHandler, directory=served))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield served, f"http://127.0.0.1:{server.server_address[1]}"
-    server.shutdown()
-    server.server_close()
+    with _http_server(served) as root:
+        yield served, root
 
 
 def test_http_assets_are_retrieved(asset_cache, http_assets):
@@ -392,6 +401,27 @@ def test_http_assets_are_retrieved(asset_cache, http_assets):
     assert assets_utils.check_file_path(f"{root}/missing.usda") == 0
     with pytest.raises(FileNotFoundError):
         assets_utils.retrieve_file_path(f"{root}/missing.usda")
+
+
+def test_http_redirects_stay_on_the_same_origin(asset_cache, http_assets):
+    """Follow a redirect to the same server, but refuse the same file on a different port."""
+    served, other = http_assets
+    (served / "weights.pt").write_bytes(b"network weights")
+
+    class RedirectHandler(_QuietHandler):
+        def send_head(self):
+            if self.path not in redirects:
+                return super().send_head()
+            self.send_response(302)
+            self.send_header("Location", redirects[self.path])
+            self.end_headers()
+            return None
+
+    with _http_server(served, RedirectHandler) as root:
+        redirects = {"/same": f"{root}/weights.pt", "/cross": f"{other}/weights.pt"}
+        assert Path(assets_utils.retrieve_file_path(f"{root}/same")).read_bytes() == b"network weights"
+        with pytest.raises(RuntimeError, match="redirect refused"):
+            assets_utils.retrieve_file_path(f"{root}/cross")
 
 
 def test_localized_usd_preserves_conditional_sublayer(asset_cache, http_assets):
@@ -471,14 +501,22 @@ def test_rewritten_usd_layers_outlive_the_process_only_in_a_given_download_dir(a
 
 
 def test_region_profile_reads_through_its_cdn(asset_cache, http_assets, monkeypatch):
-    """Test an asset region profile's object-storage endpoint is read through its CDN, selected or not."""
+    """Read each region's object-storage URLs through its own CDN, selected or not."""
     served, root = http_assets
-    (served / "Assets").mkdir()
-    (served / "Assets" / "robot.usda").write_text('#usda 1.0\ndef Xform "Robot" {}\n')
-    profile = {"asset_root": "https://bucket.invalid/Assets", "endpoint": "bucket.invalid", "cdn_url": f"{root}/"}
-    monkeypatch.setitem(assets_utils._STORAGE_PROFILES, "test", profile)
+    # Serve each CDN hostname as a local directory, without reusing connections to the live hosts.
+    monkeypatch.setattr(assets_utils, "_OVSTORAGE_STACKS", {})
+    for region in ("us", "china"):
+        profile = assets_utils._STORAGE_PROFILES[region]
+        monkeypatch.setitem(profile, "cdn_url", f"{root}/{profile['cdn_url'].removeprefix('https://')}")
 
-    assert assets_utils.read_file("https://bucket.invalid/Assets/robot.usda").read().startswith(b"#usda 1.0")
+    for endpoint, cdn in (
+        ("omniverse-content-production.s3-us-west-2.amazonaws.com", "dcb18d6mfegct.cloudfront.net"),
+        ("simready-cn.s3.oss-cn-shanghai.aliyuncs.com", "assets.simready.cn"),
+    ):
+        directory = served / cdn / "Assets"
+        directory.mkdir(parents=True)
+        (directory / "asset.bin").write_bytes(cdn.encode())
+        assert assets_utils.read_file(f"https://{endpoint}/Assets/asset.bin").read() == cdn.encode()
 
 
 def test_read_file_uses_the_local_copy_when_it_matches_the_server(asset_cache, monkeypatch):
