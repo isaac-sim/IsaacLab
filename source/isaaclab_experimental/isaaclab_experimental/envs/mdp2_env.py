@@ -1052,7 +1052,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         With ``record_step_results``, the columns also include the time limit as ``termination/<name>``,
         subtask scores as ``progress/<path>/score``, whether each subtask was active on the final step as
         ``progress/<path>/active``, and consecutive steps toward multi-step holds as
-        ``progress/<path>/streak``. Except for the computed time limit, columns are views into the history. Clone them before writing or keeping them across resets.
+        ``progress/<path>/streak``. Except for the computed time limit, columns are views into the history.
+        Clone them before writing or keeping them across resets.
         """
         if not self._budgeted:
             raise RuntimeError("Set 'episode_budget' for episode history or use completed_episode_records() per step.")
