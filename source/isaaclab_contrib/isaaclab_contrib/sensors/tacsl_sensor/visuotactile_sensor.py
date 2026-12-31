@@ -764,29 +764,29 @@ def sample_tactile_grid(elastomer: Usd.Prim, cfg: VisuoTactileSensorCfg) -> tupl
     if visual is None:
         raise RuntimeError(f"No visual mesh found under elastomer at path: {elastomer.GetPath()}")
 
-    # USD uses row vectors. Bake scale into the geometry so grid spacing and margins are in meters.
+    # The body pose is rigid. Keep the full mesh transform, including any inherited scale or shear.
     xforms = UsdGeom.XformCache()
-    mesh_to_world = xforms.GetLocalToWorldTransform(visual)
-    pad_to_world = mesh_to_world.RemoveScaleShear()
     body_to_world = xforms.GetLocalToWorldTransform(elastomer).RemoveScaleShear()
+    mesh_to_body = np.asarray(xforms.GetLocalToWorldTransform(visual) * body_to_world.GetInverse())
+    axes = mesh_to_body[:3, :3]
+    scale = np.linalg.norm(axes, axis=1)
+
+    # In mesh coordinates the dome shifts the center of mass toward the contact face.
     mesh = create_trimesh_from_geom_mesh(visual)
-    mesh.apply_transform(np.asarray(mesh_to_world * pad_to_world.GetInverse()).T)
-    pad_to_body = np.asarray(pad_to_world * body_to_world.GetInverse())
-
-    # The dome shifts the center of mass toward the contact face along the thinnest axis.
     center = mesh.bounds.mean(axis=0)
-    slim_axis = mesh.extents.argmin()
+    extents = mesh.extents * scale
+    slim_axis = extents.argmin()
     plane = np.delete(np.arange(3), slim_axis)
-    side = 1.0 if mesh.center_mass[slim_axis] > center[slim_axis] else -1.0
+    inward = np.zeros(3)
+    inward[slim_axis] = -1.0 if mesh.center_mass[slim_axis] > center[slim_axis] else 1.0
 
+    # Choose a uniform pitch in meters and cast the rays in the original mesh.
     size = np.asarray(cfg.tactile_array_size)
-    spacing = ((mesh.extents[plane] - 2 * cfg.tactile_margin) / (size + 1)).min()
+    spacing = ((extents[plane] - 2 * cfg.tactile_margin) / (size + 1)).min()
     grid = np.indices(size).reshape(2, -1).T
-    origins = np.tile(center, (len(grid), 1))
-    origins[:, plane] += (grid - (size - 1) / 2) * spacing
-    origins[:, slim_axis] += side * mesh.extents.max()
-    directions = np.zeros_like(origins)
-    directions[:, slim_axis] = -side
+    origins = np.tile(center - inward * mesh.extents[slim_axis], (len(grid), 1))
+    origins[:, plane] += (grid - (size - 1) / 2) * (spacing / scale[plane])
+    directions = np.broadcast_to(inward, origins.shape)
     locations, index_ray, _ = mesh.ray.intersects_location(origins, directions, multiple_hits=False)
 
     if cfg.trimesh_vis_tactile_points:
@@ -795,10 +795,10 @@ def sample_tactile_grid(elastomer: Usd.Prim, cfg: VisuoTactileSensorCfg) -> tupl
 
     if len(locations) != len(grid):
         raise RuntimeError(f"Expected {len(grid)} tactile points on {visual.GetPath()}, found {len(locations)}.")
-    points = locations[index_ray.argsort()] @ pad_to_body[:3, :3] + pad_to_body[3, :3]
+    points = locations[index_ray.argsort()] @ axes + mesh_to_body[3, :3]
 
-    # Point +Z into the pad so compression is positive. Keep the reversed first grid axis.
-    axes = pad_to_body[:3, :3].astype(np.float32)
-    normal = -side * axes[slim_axis]
-    tangent = -axes[plane[0]]
-    return points, np.column_stack((tangent, np.cross(normal, tangent), normal))
+    # USD stores basis vectors in rows. The inward normal must stay perpendicular to both grid axes.
+    normal = np.linalg.solve(axes, inward)
+    normal /= np.linalg.norm(normal)
+    tangent = -axes[plane[0]] / scale[plane[0]]
+    return points, np.column_stack((tangent, np.cross(normal, tangent), normal)).astype(np.float32)

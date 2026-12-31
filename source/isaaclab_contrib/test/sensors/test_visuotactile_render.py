@@ -127,13 +127,16 @@ def test_gelsight_render_compute(gelsight_render_setup):
 
 @pytest.mark.unit
 def test_tactile_grid_follows_the_contact_face():
-    """A tilted quad pad authored in millimeters yields an ordered grid in the body frame."""
+    """A tilted pad under nonuniform scale keeps its grid and inward normal on the contact face."""
     stage = Usd.Stage.CreateInMemory()
     body = UsdGeom.Xform.Define(stage, "/Body")
     body.AddTranslateOp().Set((1, 2, 3))
-    pad = UsdGeom.Mesh.Define(stage, "/Body/Pad")
-    pad.AddTranslateOp().Set((0.01, 0, 0.02))
-    pad.AddRotateXOp().Set(30)
+    body.AddRotateZOp().Set(90)
+    mount = UsdGeom.Xform.Define(stage, "/Body/Mount")
+    mount.AddTranslateOp().Set((0.01, 0, 0.02))
+    mount.AddScaleOp().Set((2, 1, 1))
+    pad = UsdGeom.Mesh.Define(stage, "/Body/Mount/Pad")
+    pad.AddRotateYOp().Set(45)
     pad.AddScaleOp().Set((0.001, 0.001, 0.001))
     # The wider face at z = 2 mm is the contact side.
     pad.CreatePointsAttr(
@@ -144,8 +147,10 @@ def test_tactile_grid_follows_the_contact_face():
 
     cfg = VisuoTactileSensorCfg(tactile_array_size=(2, 3), tactile_margin=0.001)
     points, frame = sample_tactile_grid(body.GetPrim(), cfg)
-    grid = np.array([(x, y, 2) for x in (-1, 1) for y in (-2, 0, 2)]) * 0.001
-    c = np.cos(np.pi / 6)
-    rotation = np.array([[1, 0, 0], [0, c, -0.5], [0, 0.5, c]])
-    np.testing.assert_allclose(points, grid @ rotation.T + [0.01, 0, 0.02], atol=1e-7)
-    np.testing.assert_allclose(frame, rotation @ np.diag([-1, 1, -1]), atol=1e-6)
+    # Stretching X doubles the run of the 45° slope. The 10 mm Y span sets a 2 mm pitch.
+    center = [10 + 2 * np.sqrt(2), 0, 20 + np.sqrt(2)]
+    along = np.array([2, 0, -1]) / np.sqrt(5)
+    inward = np.array([-1, 0, -2]) / np.sqrt(5)
+    grid = [center + x * along + [0, y, 0] for x in (-1, 1) for y in (-2, 0, 2)]
+    np.testing.assert_allclose(points, np.array(grid) * 0.001, atol=1e-7)
+    np.testing.assert_allclose(frame, np.column_stack((-along, [0, 1, 0], inward)), atol=1e-6)
