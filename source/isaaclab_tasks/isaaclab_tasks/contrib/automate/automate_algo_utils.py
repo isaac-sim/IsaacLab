@@ -3,18 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
-import sys
-
 import torch
 import trimesh
 import warp as wp
-
-print("Python Executable:", sys.executable)
-print("Python Path:", sys.path)
-
-base_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "."))
-sys.path.append(base_dir)
 
 from isaaclab.utils.assets import retrieve_file_path
 
@@ -39,28 +30,9 @@ Imitation Reward
 def get_closest_state_idx(ref_traj, curr_ee_pos):
     """Find the index of the closest state in reference trajectory."""
 
-    # ref_traj.shape = (num_trajs, traj_len, 3)
-    traj_len = ref_traj.shape[1]
-    num_envs = curr_ee_pos.shape[0]
-
-    # dist_from_all_state.shape = (num_envs, num_trajs, traj_len, 1)
-    dist_from_all_state = torch.cdist(ref_traj.unsqueeze(0), curr_ee_pos.reshape(-1, 1, 1, 3), p=2)
-
-    # dist_from_all_state_flatten.shape = (num_envs, num_trajs * traj_len)
-    dist_from_all_state_flatten = dist_from_all_state.reshape(num_envs, -1)
-
-    # min_dist_per_env.shape = (num_envs)
-    min_dist_per_env = torch.amin(dist_from_all_state_flatten, dim=-1)
-
-    # min_dist_idx.shape = (num_envs)
-    min_dist_idx = torch.argmin(dist_from_all_state_flatten, dim=-1)
-
-    # min_dist_traj_idx.shape = (num_envs)
-    # min_dist_step_idx.shape = (num_envs)
-    min_dist_traj_idx = min_dist_idx // traj_len
-    min_dist_step_idx = min_dist_idx % traj_len
-
-    return min_dist_traj_idx, min_dist_step_idx, min_dist_per_env
+    distances = torch.cdist(ref_traj.unsqueeze(0), curr_ee_pos.reshape(-1, 1, 1, 3))
+    distance, index = distances.flatten(1).min(dim=1)
+    return index // ref_traj.shape[1], index % ref_traj.shape[1], distance
 
 
 def get_reward_mask(ref_traj, curr_ee_pos, tolerance):
@@ -84,61 +56,21 @@ def get_reward_mask(ref_traj, curr_ee_pos, tolerance):
 def get_imitation_reward_from_dtw(ref_traj, curr_ee_pos, prev_ee_traj, criterion, device):
     """Get imitation reward based on dynamic time warping."""
 
-    soft_dtw = torch.zeros((curr_ee_pos.shape[0]), device=device)
-    prev_ee_pos = prev_ee_traj[:, 0, :]  # select the first ee pos in robot traj
-    min_dist_traj_idx, min_dist_step_idx, min_dist_per_env = get_closest_state_idx(ref_traj, prev_ee_pos)
+    trajectory, start, _ = get_closest_state_idx(ref_traj, prev_ee_traj[:, 0])
+    # Search each suffix at its original length. Padding can change cdist's choice of algorithm near ties.
+    starts = torch.stack((trajectory, start), dim=1).tolist()
+    progress = torch.cat(
+        [get_closest_state_idx(ref_traj[t : t + 1, i:], position)[1] for (t, i), position in zip(starts, curr_ee_pos)]
+    )
 
-    eef_traj = torch.cat((prev_ee_traj[:, 1:, :], curr_ee_pos.unsqueeze(1)), dim=1)
-    selected_trajs: list[torch.Tensor] = []
-    selected_traj_lengths = torch.empty((curr_ee_pos.shape[0],), dtype=torch.long, device=device)
-    max_selected_traj_len = 0
-
-    for i in range(curr_ee_pos.shape[0]):
-        traj_idx = int(min_dist_traj_idx[i].item())
-        step_idx = int(min_dist_step_idx[i].item())
-        curr_ee_pos_i = curr_ee_pos[i].reshape(1, 3)
-
-        # NOTE: in reference trajectories, larger index -> closer to goal
-        traj = ref_traj[traj_idx, step_idx:, :].reshape((1, -1, 3))
-
-        _, curr_step_idx, _ = get_closest_state_idx(traj, curr_ee_pos_i)
-        curr_step_idx = int(curr_step_idx.item())
-
-        if curr_step_idx == 0:
-            selected_traj = ref_traj[traj_idx, step_idx, :].reshape((1, 3)).repeat(2, 1)
-        else:
-            selected_traj = ref_traj[traj_idx, step_idx : (curr_step_idx + step_idx), :]
-
-        traj_len = selected_traj.shape[0]
-        selected_trajs.append(selected_traj)
-        selected_traj_lengths[i] = traj_len
-        max_selected_traj_len = max(max_selected_traj_len, traj_len)
-
-    if hasattr(criterion, "forward_with_lengths") and not getattr(criterion, "normalize", False):
-        padded_selected_trajs = torch.zeros(
-            (curr_ee_pos.shape[0], max_selected_traj_len, ref_traj.shape[-1]), dtype=ref_traj.dtype, device=device
-        )
-        for i, selected_traj in enumerate(selected_trajs):
-            padded_selected_trajs[i, : selected_traj.shape[0], :] = selected_traj
-        soft_dtw = criterion.forward_with_lengths(eef_traj, padded_selected_trajs, selected_traj_lengths)
-    else:
-        selected_trajs_by_len: dict[int, list[torch.Tensor]] = {}
-        env_ids_by_len: dict[int, list[int]] = {}
-        for i, selected_traj in enumerate(selected_trajs):
-            traj_len = selected_traj.shape[0]
-            selected_trajs_by_len.setdefault(traj_len, []).append(selected_traj)
-            env_ids_by_len.setdefault(traj_len, []).append(i)
-
-        for traj_len, selected_trajs_by_curr_len in selected_trajs_by_len.items():
-            env_ids = torch.tensor(env_ids_by_len[traj_len], dtype=torch.long, device=device)
-            soft_dtw[env_ids] = criterion(eef_traj[env_ids], torch.stack(selected_trajs_by_curr_len, dim=0))
-
-    w_task_progress = 1 - (min_dist_step_idx / ref_traj.shape[1])
-
-    # imitation_rwd = torch.exp(-soft_dtw)
-    imitation_rwd = 1 - torch.tanh(soft_dtw)
-
-    return imitation_rwd * w_task_progress
+    # Exclude the endpoint. With no progress, repeat the starting point twice.
+    lengths = torch.where(progress == 0, 2, progress)
+    offsets = torch.arange(lengths.max().item(), device=device)
+    indices = start[:, None] + torch.minimum(progress[:, None], offsets)
+    selected = ref_traj[trajectory[:, None], indices]
+    history = torch.cat((prev_ee_traj[:, 1:], curr_ee_pos[:, None]), dim=1)
+    cost = criterion.forward_with_lengths(history, selected, lengths)
+    return (1 - torch.tanh(cost)) * (1 - start / ref_traj.shape[1])
 
 
 """
