@@ -25,7 +25,7 @@ def task_encoding(env: ManagerBasedRLEnv, task_asset_cfgs: tuple[SceneEntityCfg,
     """Return a one-hot identity for the selected manipulation task."""
     encoding = torch.zeros(env.num_envs, len(task_asset_cfgs), device=env.device)
     for task_id, asset_cfg in enumerate(task_asset_cfgs):
-        encoding[env.scene[asset_cfg.name].env_ids, task_id] = 1.0
+        encoding[env.scene.selection[asset_cfg.name].env_ids, task_id] = 1.0
     return encoding
 
 
@@ -35,7 +35,8 @@ def selected_joint_pos_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_pos.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_pos.torch[:, asset_cfg.joint_ids]
     )
-    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, asset.env_ids, values)
+    env_ids = env.scene.selection[asset_cfg.name].env_ids
+    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, env_ids, values)
 
 
 def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -44,7 +45,8 @@ def selected_joint_vel_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) ->
     values = (
         asset.data.joint_vel.torch[:, asset_cfg.joint_ids] - asset.data.default_joint_vel.torch[:, asset_cfg.joint_ids]
     )
-    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, asset.env_ids, values)
+    env_ids = env.scene.selection[asset_cfg.name].env_ids
+    return values.new_zeros((env.num_envs, values.shape[1])).index_copy_(0, env_ids, values)
 
 
 def lift_object_pose_b(
@@ -55,7 +57,7 @@ def lift_object_pose_b(
     """Return the lift object's pose in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_ids = robot.instance_ids_for(object_asset)
+    robot_ids = env.scene.selection[robot_cfg.name].in_order_of[object_cfg.name]
     pos_b, quat_b = math_utils.subtract_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids],
         robot.data.root_quat_w.torch[robot_ids],
@@ -63,8 +65,9 @@ def lift_object_pose_b(
         object_asset.data.root_quat_w.torch,
     )
     pose = pos_b.new_zeros((env.num_envs, 7))
-    pose[object_asset.env_ids, :3] = pos_b
-    pose[object_asset.env_ids, 3:] = quat_b
+    env_ids = env.scene.selection[object_cfg.name].env_ids
+    pose[env_ids, :3] = pos_b
+    pose[env_ids, 3:] = quat_b
     return pose
 
 
@@ -76,13 +79,14 @@ def lift_object_position_b(
     """Return the lift object's position [m] in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_ids = robot.instance_ids_for(object_asset)
+    robot_ids = env.scene.selection[robot_cfg.name].in_order_of[object_cfg.name]
     pos_b, _ = math_utils.subtract_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids],
         robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
     )
-    return pos_b.new_zeros((env.num_envs, 3)).index_copy_(0, object_asset.env_ids, pos_b)
+    env_ids = env.scene.selection[object_cfg.name].env_ids
+    return pos_b.new_zeros((env.num_envs, 3)).index_copy_(0, env_ids, pos_b)
 
 
 def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntityCfg) -> torch.Tensor:
@@ -91,7 +95,8 @@ def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntityCfg) ->
     position = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids]
     velocity = cabinet.data.joint_vel.torch[:, cabinet_cfg.joint_ids]
     state = torch.cat((position, velocity), dim=-1)
-    return state.new_zeros((env.num_envs, state.shape[1])).index_copy_(0, cabinet.env_ids, state)
+    env_ids = env.scene.selection[cabinet_cfg.name].env_ids
+    return state.new_zeros((env.num_envs, state.shape[1])).index_copy_(0, env_ids, state)
 
 
 def cabinet_ee_to_handle(
@@ -102,7 +107,7 @@ def cabinet_ee_to_handle(
     """Return the vector [m] from the cabinet Franka TCP to the drawer handle."""
     ee_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
     handle_pos_w, _ = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
-    robot = env.scene[robot_cfg.name]
-    cabinet = env.scene[cabinet_cfg.name]
-    offset = handle_pos_w[cabinet.instance_ids_for(robot)] - ee_pos_w
-    return offset.new_zeros((env.num_envs, 3)).index_copy_(0, robot.env_ids, offset)
+    cabinet_ids = env.scene.selection[cabinet_cfg.name].in_order_of[robot_cfg.name]
+    offset = handle_pos_w[cabinet_ids] - ee_pos_w
+    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    return offset.new_zeros((env.num_envs, 3)).index_copy_(0, env_ids, offset)

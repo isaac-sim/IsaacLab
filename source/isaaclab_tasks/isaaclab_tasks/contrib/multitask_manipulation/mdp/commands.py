@@ -42,8 +42,8 @@ class SelectedUniformPoseCommand(CommandTerm):
         """Pose command, shape ``(num_envs, 7)``."""
         return self.pose_command
 
-    def _resample_command(self, env_ids: Sequence[int]) -> None:
-        _, selected_env_ids = self._reference.select_envs(env_ids)
+    def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
+        _, selected_env_ids = self._env.scene.selection[self.cfg.reference_cfg.name].select(env_ids)
         ranges = self.cfg.ranges
         sample = torch.empty(len(selected_env_ids), device=self.device)
         self.pose_command[selected_env_ids, 0] = sample.uniform_(*ranges.pos_x)
@@ -75,11 +75,12 @@ class SelectedUniformPoseCommand(CommandTerm):
             return
 
         reference_pose_w = self._reference.data.root_link_pose_w.torch
-        command = self.pose_command[self._reference.env_ids]
+        env_ids = self._env.scene.selection[self.cfg.reference_cfg.name].env_ids
+        command = self.pose_command[env_ids]
         goal_pos_w, goal_quat_w = combine_frame_transforms(
             reference_pose_w[:, :3], reference_pose_w[:, 3:7], command[:, :3], command[:, 3:]
         )
-        self.goal_pose_visualizer.visualize(goal_pos_w, goal_quat_w, environment_ids=self._reference.env_ids)
+        self.goal_pose_visualizer.visualize(goal_pos_w, goal_quat_w, environment_ids=env_ids)
 
         if self.cfg.tracked_cfg.body_names is None:
             tracked_pose_w = self._tracked.data.root_link_pose_w.torch
@@ -93,5 +94,5 @@ class SelectedUniformPoseCommand(CommandTerm):
         self.current_pose_visualizer.visualize(
             tracked_pose_w[:, :3],
             tracked_pose_w[:, 3:7],
-            environment_ids=self._tracked.env_ids,
+            environment_ids=self._env.scene.selection[self.cfg.tracked_cfg.name].env_ids,
         )

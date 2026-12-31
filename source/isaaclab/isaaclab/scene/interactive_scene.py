@@ -31,7 +31,6 @@ from ..assets import (
     Articulation,
     ArticulationCfg,
     Asset,
-    AssetBase,
     AssetBaseCfg,
     CableObject,
     CableObjectCfg,
@@ -46,7 +45,6 @@ from ..assets import (
     VisualMaterial,
     VisualMaterialCfg,
 )
-from ..assets.asset_base import _EnvironmentIndex
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
 from ..physics import PhysicsEvent
 from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
@@ -70,10 +68,6 @@ class InteractiveScene:
     dispatches each asset to its declared clone contexts. Heterogeneous per-environment assets are
     declared through :attr:`~isaaclab.scene.InteractiveSceneCfg.clone_cfg` and
     :attr:`~isaaclab.cloner.CloneCfg.clone_combinations`.
-
-    For clone combinations, ``scene["robot"].env_ids`` gives the global environment IDs in the
-    robot's physics view order. The scene binds these IDs when physics becomes ready and uses
-    them to translate partial resets. Managers continue to use global environment IDs.
 
     Each entity is registered to scene based on its name in the configuration class. For example, if the user
     specifies a robot in the configuration class as follows:
@@ -160,11 +154,6 @@ class InteractiveScene:
             positions = cloner.grid_transforms(self.num_envs, self.cfg.env_spacing)[0]
             # Direct tasks may use regex spawners before declaring their clone plan.
             self.stage.DefinePrim(self.env_prim_paths[0], "Xform")
-        if clone_cfg.clone_combinations:
-            # Assets bind views at order 10. Managers start consuming their rows at order 20.
-            sim.backend_manager.register_callback(
-                self._bind_asset_envs, PhysicsEvent.PHYSICS_READY, order=15, owner=self
-            )
         self._env_origins = positions
         self._env_origins_plan = self.sim.get_clone_plan()
 
@@ -178,23 +167,6 @@ class InteractiveScene:
             )
             # A stopped simulation loads the stage again when it is ready.
             self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
-
-    def _bind_asset_envs(self, event) -> None:
-        """Bind global environment IDs in the order of each live physics view."""
-        layouts = {}
-        for asset in (*self._articulations.values(), *self._rigid_objects.values()):
-            if cloner.path.match(asset.cfg.prim_path, self._env_fmt) is None:
-                continue
-            view = asset.root_view
-            if hasattr(view, "world_ids"):
-                ids = tuple(view.world_ids.numpy().tolist())
-            else:
-                paths = view.prim_paths[: asset.num_instances]
-                ids = tuple(int(cloner.path.match(path, self._env_fmt).instance) for path in paths)
-            if ids not in layouts:
-                dense = len(ids) == self.num_envs and all(i == env_id for i, env_id in enumerate(ids))
-                layouts[ids] = None if dense else _EnvironmentIndex(ids, self._ALL_INDICES)
-            asset._env_index = layouts[ids]
 
     def _clear_usd_export_base(self, event) -> None:
         """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
@@ -508,9 +480,7 @@ class InteractiveScene:
         """
         return UsdExporter(self, env_id).export(path, self.cfg.export_usd_localize_assets)
 
-    def reset(
-        self, env_ids: Sequence[int] | slice | torch.Tensor | None = None, env_mask: wp.array | None = None
-    ) -> None:
+    def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Resets the scene entities.
 
         Args:
@@ -519,7 +489,6 @@ class InteractiveScene:
             env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
                 ``env_ids`` and resets without synchronizing the device. Defaults to None.
         """
-        reset_all = env_mask is None and (env_ids is None or isinstance(env_ids, slice) and env_ids == slice(None))
         for entities in (
             self._articulations,
             self._cable_objects,
@@ -530,14 +499,7 @@ class InteractiveScene:
             self._sensors,
         ):
             for entity in entities.values():
-                if reset_all or not isinstance(entity, AssetBase) or entity._env_index is None:
-                    entity.reset(env_ids=env_ids, env_mask=env_mask)
-                elif env_mask is not None:
-                    entity.reset(env_mask=wp.from_torch(wp.to_torch(env_mask)[entity.env_ids]))
-                else:
-                    indices, _ = entity.select_envs(env_ids)
-                    if indices.numel():
-                        entity.reset(env_ids=indices)
+                entity.reset(env_ids=env_ids, env_mask=env_mask)
 
     def write_data_to_sim(self):
         """Writes the data of the scene entities to the simulation."""

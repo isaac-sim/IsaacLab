@@ -35,6 +35,7 @@ from isaaclab_tasks.core.cabinet.config.franka.joint_pos_env_cfg import FrankaCa
 from isaaclab_tasks.core.reach.config.ur_10.joint_pos_env_cfg import UR10ReachEnvCfg
 
 from . import mdp
+from .selection_utils import MultitaskScene
 
 _LIFT_ROBOT = "robot"
 _LIFT_OBJECT = "object"
@@ -88,6 +89,7 @@ def _make_scene_cfg() -> InteractiveSceneCfg:
     reach_scene = UR10ReachEnvCfg().scene
     reach_scene.table = None
     add_scene(scene, reach_scene, asset_skip=_skip_global_asset)
+    scene.class_type = MultitaskScene
     scene.num_envs = 4096
     scene.env_spacing = 2.0
     scene.plane = clone(PLANE_CFG)
@@ -230,9 +232,6 @@ class EventCfg:
         func=mdp.reset_multitask_scene,
         mode="reset",
         params={
-            "root_asset_cfgs": tuple(
-                SceneEntityCfg(name) for name in (_LIFT_ROBOT, _CABINET_ROBOT, _CABINET, _REACH_ROBOT)
-            ),
             "lift_robot_cfg": SceneEntityCfg(_LIFT_ROBOT),
             "lift_object_cfg": LIFT_OBJECT,
             "cabinet_robot_cfg": SceneEntityCfg(_CABINET_ROBOT),
