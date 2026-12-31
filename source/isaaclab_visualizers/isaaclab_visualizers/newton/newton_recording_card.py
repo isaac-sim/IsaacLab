@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +46,19 @@ def resolve_output_dir(path: str) -> Path:
     if folder.is_absolute():
         return folder
     return (ISAACLAB_ROOT if (ISAACLAB_ROOT / "source").is_dir() else Path.cwd()) / folder
+
+
+def _open_in_file_manager(folder: Path) -> None:
+    """Open ``folder`` in the file manager of the machine running the simulation, without waiting for it."""
+    if sys.platform == "win32":
+        os.startfile(folder)
+        return
+    subprocess.Popen(
+        ["open" if sys.platform == "darwin" else "xdg-open", str(folder)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # Ctrl+C in the terminal must not close the file manager
+    )
 
 
 def _ffmpeg_executable() -> str | None:
@@ -185,6 +199,9 @@ class NewtonRecordingCard:
             f"Root folder, currently {resolve_output_dir(self.output_dir)}. Files go to <folder>/video and"
             " <folder>/screenshot",
         )
+        if imgui.button("Open Folder##recording"):
+            self.open_folder()
+        _tooltip(imgui, "Show the output folder in the file manager of the machine running the simulation")
         _, self.prefix = imgui.input_text("Prefix##recording", self.prefix)
         _, self.auto_increment = imgui.checkbox("Auto-number", self.auto_increment)
         _tooltip(imgui, "Add _0001, _0002, ... so a new file never overwrites an earlier one")
@@ -204,6 +221,15 @@ class NewtonRecordingCard:
         pattern = re.compile(rf"^{re.escape(name)}_(\d+){re.escape(suffix)}$")
         indices = [int(match.group(1)) for file in folder.iterdir() if (match := pattern.match(file.name))]
         return folder / f"{name}_{max(indices, default=0) + 1:04d}{suffix}"
+
+    def open_folder(self) -> None:
+        """Show the output folder in the file manager, creating the folder first."""
+        folder = resolve_output_dir(self.output_dir)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            _open_in_file_manager(folder)
+        except OSError as error:  # no permission, or no file manager, such as in a container
+            self.message = f"Could not open {folder}: {error}"
 
     def start_video(self) -> None:
         """Start writing the displayed frames to a temporary clip; the size is fixed by the first frame."""

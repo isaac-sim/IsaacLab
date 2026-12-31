@@ -6,6 +6,7 @@
 """Tests for the Recording card: screenshots, video capture options, and file naming."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -70,6 +71,19 @@ def encoder(card, monkeypatch):
 def test_an_unknown_home_folder_is_a_plain_folder_name():
     """The Folder field resolves on every frame, so a half-typed ``~name`` must not raise."""
     assert newton_recording_card.resolve_output_dir("~no-such-user/clips").parts[-2:] == ("~no-such-user", "clips")
+
+
+def test_open_folder_creates_the_folder_and_reports_a_missing_file_manager(card, tmp_path, monkeypatch):
+    """The button works before anything was recorded, and a machine without a file manager gets a message."""
+    opened = []
+    monkeypatch.setattr(newton_recording_card, "_open_in_file_manager", opened.append)
+    card.output_dir = str(tmp_path / "new")
+    card.open_folder()
+    assert opened == [tmp_path / "new"] and opened[0].is_dir() and not card.message
+
+    monkeypatch.setattr(newton_recording_card, "_open_in_file_manager", Mock(side_effect=FileNotFoundError("xdg-open")))
+    card.open_folder()
+    assert card.message.startswith("Could not open") and "xdg-open" in card.message
 
 
 def test_a_view_alone_that_newton_did_not_draw_is_cropped_to_the_viewport(card):

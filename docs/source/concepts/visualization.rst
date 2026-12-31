@@ -580,6 +580,7 @@ The **Camera** section also sets the free camera's **Camera Speed**. The **Recor
 option: off records the view alone, on records the window with its panels. Select **Start**, then **Stop** and
 **Save** to keep a clip, or **Capture** for a screenshot. The folder, file prefix, **Auto-number** and **Timestamp**
 settings name the files, which go to ``<folder>/video`` and ``<folder>/screenshot``.
+**Open Folder** shows the folder in the file manager of the machine running the simulation.
 
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
