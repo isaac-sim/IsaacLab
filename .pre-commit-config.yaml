@@ -25,8 +25,8 @@ repos:
         # YAML once the submission-time parameters have been substituted.
         exclude: '^docker/cluster/osmo_multi_gpu_workflow\.yaml$'
       - id: check-merge-conflict
-        # These verbatim license headings contain a literal "=======" separator.
-        exclude: '^docs/licenses/dependencies/(mujoco|llvmlite|numba)-license\.txt$'
+        # The verbatim license text contains a literal "=======" separator.
+        exclude: '^docs/licenses/dependencies/mujoco-license\.txt$'
       - id: check-case-conflict
       - id: check-executables-have-shebangs
       - id: check-toml

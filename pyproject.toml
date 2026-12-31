@@ -74,7 +74,6 @@ dependencies = [
     # ----- tasks -----
     "tensorboard",
     "tensordict>=0.10.0",
-    "numba>=0.63.1",
     # ----- rl utilities -----
     # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
     "hydra-core>=1.4.0rc3",
@@ -136,8 +135,6 @@ test = [
     "pytest-xdist",
     "junitparser",
     "flaky",
-    # numba subclasses coverage.types.Tracer at import; >=7.6.1 restores that shim
-    "coverage>=7.6.1",
 ]
 
 # Everything a contributor needs: the test suite plus the documentation toolchain.
