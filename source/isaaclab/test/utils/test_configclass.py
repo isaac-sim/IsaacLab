@@ -8,15 +8,19 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import MISSING, asdict, field
+from dataclasses import dataclass as plain_dataclass
 from functools import wraps
+from types import ModuleType
 from typing import Any, ClassVar
 
 import pytest
 import torch
 
 from isaaclab.utils import clone, configclass, instantiate, replace, to_dict, update_from_dict, validate
+from isaaclab.utils.configclass import ConfigGraph
 from isaaclab.utils.io import dump_yaml, load_yaml
 from isaaclab.utils.string import ResolvableString
 
@@ -328,13 +332,6 @@ class ClassFunctionImplementedDemoCfg:
 
     a: int = 5
 
-    def instance_method(self):
-        print("Value of a: ", self.a)
-
-    @classmethod
-    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
-        return cls(a=value)
-
     @property
     def a_proxy(self) -> int:
         return self.a
@@ -342,6 +339,22 @@ class ClassFunctionImplementedDemoCfg:
     @a_proxy.setter
     def a_proxy(self, value: int):
         self.a = value
+
+    @property
+    def unread_at_construction(self) -> int:
+        raise AssertionError("construction must not read properties")
+
+    def instance_method(self):
+        print("Value of a: ", self.a)
+
+    @classmethod
+    def class_method(cls, value: int) -> ClassFunctionImplementedDemoCfg:
+        return cls(a=value)
+
+
+@configclass
+class ClassFunctionImplementedChildDemoCfg(ClassFunctionImplementedDemoCfg):
+    """Dummy configuration class inheriting the read-only property of its parent."""
 
 
 """
@@ -649,8 +662,7 @@ def test_wrap_resolvable_strings_handles_cyclic_containers():
 
 
 def test_frozen_dataclass_fields_are_accepted():
-    """Frozen dataclasses with nothing to wrap are accepted, and plain ones still get callable strings wrapped."""
-    from dataclasses import dataclass as plain_dataclass
+    """Frozen dataclasses are accepted and rebuilt when a callable string is wrapped; plain ones are updated."""
 
     @plain_dataclass(frozen=True)
     class Point:
@@ -660,28 +672,40 @@ def test_frozen_dataclass_fields_are_accepted():
     class Target:
         func: str = "math:sqrt"
 
+    @plain_dataclass(frozen=True)
+    class FrozenOptions:
+        callback: str = "collections:Counter.update"
+
     @configclass
     class HoldsDataclassesCfg:
         value: Any = None
         values: list[Any] = field(default_factory=list)
         named: dict[str, Any] = field(default_factory=dict)
 
-    cfg = HoldsDataclassesCfg(value=Point(1.0), values=[Point(2.0)], named={"a": Point(3.0), "b": Target()})
+    options = FrozenOptions()
+    cfg = HoldsDataclassesCfg(
+        value=Point(1.0), values=[Point(2.0), options, options], named={"a": Point(3.0), "b": Target(), "c": options}
+    )
 
     assert cfg.value == Point(1.0)
-    assert cfg.values == [Point(2.0)]
+    assert cfg.values[0] == Point(2.0)
     assert cfg.named["a"] == Point(3.0)
     assert isinstance(cfg.named["b"].func, ResolvableString)
+    assert isinstance(cfg.values[1].callback, ResolvableString)
+    assert cfg.values[1] is cfg.values[2]
+    assert isinstance(cfg.named["c"].callback, ResolvableString)
+    assert type(options.callback) is str
 
 
-def test_dir_resolution_uses_declaring_class_for_inherited_field():
+@pytest.mark.parametrize("decorate", [configclass, plain_dataclass])
+def test_dir_resolution_uses_declaring_class_for_inherited_field(decorate):
     """{DIR} expansion should use the field declaring class, not subclass module."""
 
-    @configclass
+    @decorate
     class _BaseCfg:
         class_type: type | str = "{DIR}.base_mod:BaseSymbol"
 
-    @configclass
+    @decorate
     class _ChildCfg(_BaseCfg):
         extra: type | str = "{DIR}.child_mod:ChildSymbol"
 
@@ -689,19 +713,28 @@ def test_dir_resolution_uses_declaring_class_for_inherited_field():
     _BaseCfg.__module__ = "test_pkg.parent.base_cfg"
     _ChildCfg.__module__ = "other_pkg.child.child_cfg"
 
-    cfg = _ChildCfg()
+    @configclass
+    class HolderCfg:
+        value: Any = None
+
+    cfg = HolderCfg(value=_ChildCfg()).value
 
     assert isinstance(cfg.class_type, ResolvableString)
     assert str(cfg.class_type) == "test_pkg.parent.base_mod:BaseSymbol"
     # a field declared on the subclass resolves against the subclass module
     assert str(cfg.extra) == "other_pkg.child.child_mod:ChildSymbol"
 
-    # a subclass without @configclass, e.g. a scene cfg in a script, still resolves against the declarers
+    shared = ["{DIR}.handlers:run"]
+    cfg = HolderCfg(value=_ChildCfg(class_type=shared, extra=shared)).value
+    assert str(cfg.class_type[0]) == "test_pkg.parent.handlers:run"
+    assert str(cfg.extra[0]) == "other_pkg.child.handlers:run"
+
+    # an undecorated subclass still resolves against the declarers
     class _PlainCfg(_ChildCfg):
         pass
 
     _PlainCfg.__module__ = "__main__"
-    plain_cfg = _PlainCfg()
+    plain_cfg = HolderCfg(value=_PlainCfg()).value
     assert str(plain_cfg.class_type) == "test_pkg.parent.base_mod:BaseSymbol"
     assert str(plain_cfg.extra) == "other_pkg.child.child_mod:ChildSymbol"
 
@@ -844,13 +877,19 @@ def test_functions_config():
     """Tests having functions as values in the configuration instance."""
     cfg = FunctionsDemoCfg()
     # check types
-    assert cfg.__annotations__["func"] is type(dummy_function1)
-    assert cfg.__annotations__["wrapped_func"] is type(wrapped_dummy_function3)
-    assert cfg.__annotations__["func_in_dict"] is dict
+    assert type(cfg).__annotations__["func"] is type(dummy_function1)
+    assert type(cfg).__annotations__["wrapped_func"] is type(wrapped_dummy_function3)
+    assert type(cfg).__annotations__["func_in_dict"] is dict
     # check calling
     assert cfg.func() == 1
     assert cfg.wrapped_func() == 4
     assert cfg.func_in_dict["func"]() == 1
+
+    cfg = FunctionsDemoCfg(func="collections:Counter.update")
+    assert isinstance(cfg.func, ResolvableString)
+    counter = Counter()
+    cfg.func(counter, {"value": 2})
+    assert counter["value"] == 2
 
 
 def test_class_function_impl_config():
@@ -858,7 +897,7 @@ def test_class_function_impl_config():
     cfg = ClassFunctionImplementedDemoCfg()
 
     # check that the annotations are correct
-    assert cfg.__annotations__ == {"a": "int"}
+    assert type(cfg).__annotations__ == {"a": "int"}
 
     # check value is correct and settable through the property
     assert cfg.a == 5
@@ -866,21 +905,38 @@ def test_class_function_impl_config():
     cfg.a_proxy = 10
     assert cfg.a == 10
     assert cfg.a_proxy == 10
+    assert ClassFunctionImplementedChildDemoCfg(a=4).a == 4
 
-    # an instance method can mutate a field
     function_cfg = FunctionImplementedDemoCfg()
     assert function_cfg.a == 5
     function_cfg.set_a(10)
     assert function_cfg.a == 10
 
-    new_cfg1 = cfg.class_method(20)
-    # check value is correct
-    assert new_cfg1.a == 20
+    # class methods survive the post-init copy
+    assert cfg.class_method(20).a == 20
 
-    # create the same config instance using class method
-    new_cfg2 = ClassFunctionImplementedDemoCfg.class_method(20)
-    # check value is correct
-    assert new_cfg2.a == 20
+
+def test_native_callable_defaults_round_trip():
+    """Native functions and classes work as configurable operations both directly and inside a pipeline."""
+
+    @configclass
+    class TransformCfg:
+        transform = torch.sin
+        dtype = int
+        steps = [(torch.sin, int)]
+
+    cfg = TransformCfg()
+    data = TransformCfg(transform=torch.cos, dtype=float, steps=[(torch.cos, float), (0.5, None)]).to_dict()
+    assert data["steps"][0] == (data["transform"], data["dtype"])
+    assert all(isinstance(ref, str) for ref in data["steps"][0])
+    cfg.from_dict(data)
+    transform, dtype = cfg.steps[0]
+    assert transform(torch.tensor(0.0)) == cfg.transform(torch.tensor(0.0)) == 1.0
+    assert dtype("1.5") == cfg.dtype("1.5") == 1.5
+
+    cfg.from_dict({"steps": [(None, 0.5), ("torch:sin", "cuda:0")]})
+    assert cfg.steps[0] == (None, 0.5)
+    assert cfg.steps[1][0](torch.tensor(0.0)) == 0 and type(cfg.steps[1][1]) is str
 
 
 def test_dict_conversion_functions_config():
@@ -967,6 +1023,36 @@ def test_config_inheritance_independence():
     assert cfg_a.b != cfg_b.b
 
 
+def test_inherited_hook_isolates_input_once():
+    """Adding config subclasses must not repeatedly copy an already isolated input."""
+
+    class Payload:
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            result = Payload()
+            result.copies = self.copies + 1
+            return result
+
+    class Base:
+        def __post_init__(self):
+            self.callback = "math:sqrt"
+
+    @configclass
+    class Parent(Base):
+        payload: Payload = None
+
+    @configclass
+    class Child(Parent):
+        pass
+
+    original = Payload()
+    cfg = Child(payload=original)
+    assert cfg.payload is not original
+    assert cfg.payload.copies == 1
+    assert cfg.callback(9) == 3
+
+
 def test_config_double_inheritance():
     """Tests that inheritance works properly when inheriting twice."""
     # check variables
@@ -984,13 +1070,13 @@ def test_config_double_inheritance():
     assert cfg.i == ["a", "b"]
 
 
-def test_config_with_class_type():
+def test_config_with_class_type(monkeypatch):
     """Tests that configclass works properly with class type."""
 
     cfg = DummyClassCfg()
 
     # since python 3.10, annotations are stored as strings
-    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in cfg.__annotations__.items()}
+    annotations = {k: eval(v) if isinstance(v, str) else v for k, v in type(cfg).__annotations__.items()}
     # check types
     assert annotations["class_name_1"] is type
     assert annotations["class_name_2"] == type[DummyClass]
@@ -1002,6 +1088,10 @@ def test_config_with_class_type():
     assert cfg.class_name_3 == DummyClass
     assert cfg.class_name_4 == DummyClass
     assert cfg.b == "dummy"
+
+    monkeypatch.setattr(DummyClass, "required", MISSING, raising=False)
+    with pytest.raises(TypeError, match=r"class_name_1\.required"):
+        cfg.validate()
 
 
 @pytest.mark.parametrize("lazy", [False, True])
@@ -1033,10 +1123,8 @@ def test_nested_config_class_declarations():
     cfg = OutsideClassCfg()
 
     # check types
-    assert "InsideClassCfg" not in cfg.__annotations__
     assert "InsideClassCfg" not in OutsideClassCfg.__annotations__
     assert "InsideInsideClassCfg" not in OutsideClassCfg.InsideClassCfg.__annotations__
-    assert "InsideInsideClassCfg" not in cfg.inside.__annotations__
     # check values
     assert cfg.inside.class_type == DummyClass
     assert cfg.inside.b == "dummy_changed"
@@ -1090,11 +1178,14 @@ def test_validity(validate_cfg):
 
 @pytest.mark.parametrize("validate_cfg", [validate, lambda cfg: cfg.validate()], ids=["function", "method"])
 def test_nested_configclass_custom_validation(validate_cfg):
-    """Custom validation hooks run for nested configclass instances."""
+    """Nested configclasses run their validation hooks even when callable."""
 
     @configclass
     class ChildCfg:
         value: int = 0
+
+        def __call__(self) -> int:
+            return self.value
 
         def validate_config(self) -> None:
             if self.value == 0:
@@ -1109,9 +1200,15 @@ def test_nested_configclass_custom_validation(validate_cfg):
 
 
 def test_nested_non_configclass_custom_validation_is_not_called():
-    """Arbitrary nested objects do not participate in configclass custom validation."""
+    """Stateful callables hold configuration data but do not own configclass hooks."""
 
     class Child:
+        def __init__(self):
+            self.path = MISSING
+
+        def __call__(self) -> str:
+            return self.path
+
         def validate_config(self) -> None:
             raise ValueError("must not run")
 
@@ -1119,11 +1216,16 @@ def test_nested_non_configclass_custom_validation_is_not_called():
     class ParentCfg:
         child: Child = Child()
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    with pytest.raises(TypeError, match=r"child\.path"):
+        validate(cfg)
+    cfg.child.path = "states.pt"
+    assert validate(cfg) == []
 
 
-def test_validation_enters_objects_that_refer_to_themselves_once():
-    """Objects held by a config may refer back to themselves, like the module of a Warp function."""
+def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
+    """Visit cyclic data once and leave callable implementation state opaque."""
+    monkeypatch.setattr(dummy_function1, "module", {"internal": MISSING}, raising=False)
 
     class Node:
         def __init__(self):
@@ -1132,8 +1234,73 @@ def test_validation_enters_objects_that_refer_to_themselves_once():
     @configclass
     class ParentCfg:
         node: Node = Node()
+        compute: Callable = dummy_function1
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    cfg.node._runtime = MISSING
+    cfg.node.module = ModuleType("runtime")
+    cfg.node.module.internal = MISSING
+    shared = []
+    cfg.node.children = {"left": shared, "right": shared}
+    shared.append(cfg.node.children)
+    assert validate(cfg) == []
+    shared.append(MISSING)
+    with pytest.raises(TypeError) as error:
+        validate(cfg)
+    assert "node.children.left[1]" in str(error.value)
+    assert "node.children.right[1]" not in str(error.value)
+
+
+def test_config_graph_preserves_aliases_and_cycles_across_selections():
+    """Equal values with different sharing must not reuse a validation result."""
+    branch = object()
+    shared = []
+    options = {"shared": [shared, shared], "distinct": [[], []], "same": [[], []]}
+    root = {"values": branch}
+    root["back"] = root
+    graph = ConfigGraph(root, lambda node: options if node is branch else None)
+
+    def select(name):
+        return graph.select(lambda node, path, fields: fields[name])
+
+    key, choices = select("shared")
+    assert key != select("distinct")[0] == select("same")[0]
+    first = graph.materialize(choices)
+    second = graph.materialize(choices)
+    first["values"][0].append(1)
+    assert first["back"] is first
+    assert first["values"][1] == [1]
+    assert second["values"] == [[], []]
+    assert shared == []
+
+
+def test_validation_does_not_expand_aliases_of_complete_subgraphs():
+    """Shared subgraphs must not multiply the work of validating a complete config."""
+
+    class Values(dict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            return super().items()
+
+    @configclass
+    class Root:
+        branches: dict = {}
+
+    cfg = Root()
+    leaf = Values()
+    shared = leaf
+    for _ in range(8):
+        shared = [shared, shared]
+    cfg.branches["complete"] = shared
+    assert cfg.validate() == []
+    assert leaf.reads == 1
+
+    cfg.branches["missing"] = MISSING
+    with pytest.raises(TypeError, match=r"branches\.missing"):
+        cfg.validate()
+    assert leaf.reads == 2
 
 
 def test_missing_fields_precede_nested_custom_validation():
@@ -1147,10 +1314,12 @@ def test_missing_fields_precede_nested_custom_validation():
     @configclass
     class ParentCfg:
         child: ChildCfg = ChildCfg()
-        required: int = MISSING
+        _required: int = MISSING
 
-    with pytest.raises(TypeError, match="required"):
-        validate(ParentCfg())
+    cfg = ParentCfg()
+    assert cfg.validate(prefix="env") == ["env._required"]
+    with pytest.raises(TypeError, match="_required"):
+        validate(cfg)
 
 
 # =============================================================================
@@ -1160,8 +1329,6 @@ def test_missing_fields_precede_nested_custom_validation():
 
 def test_checked_apply_forwards_all_fields():
     """checked_apply forwards every declared field on src onto target."""
-    from dataclasses import dataclass as plain_dataclass
-
     from isaaclab.utils import checked_apply
 
     @configclass
@@ -1187,8 +1354,6 @@ def test_checked_apply_forwards_all_fields():
 
 def test_checked_apply_raises_on_missing_target_field():
     """checked_apply fails loudly when target lacks a declared field."""
-    from dataclasses import dataclass as plain_dataclass
-
     from isaaclab.utils import checked_apply
 
     @configclass

@@ -9,7 +9,7 @@ scene, action, observation and event managers to create an environment.
 
 .. code-block:: bash
 
-    uv run python scripts/tutorials/03_envs/create_cartpole_base_env.py --num_envs 32
+    uv run --extra ov python scripts/tutorials/03_envs/create_cartpole_base_env.py --num_envs 32
 
 """
 
@@ -34,6 +34,7 @@ args_cli = parser.parse_args()
 import math
 
 import torch
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as mdp
 from isaaclab.envs import ManagerBasedEnvCfg
@@ -129,6 +130,7 @@ class CartpoleEnvCfg(ManagerBasedEnvCfg):
         # step settings
         self.decimation = 4  # env step every 4 sim steps: 200Hz / 4 = 50Hz
         # simulation settings
+        self.sim.physics = OvPhysxCfg()
         self.sim.dt = 0.005  # sim step every 5ms: 200Hz
 
 
@@ -137,7 +139,6 @@ def main():
     # parse the arguments
     env_cfg = CartpoleEnvCfg()
     env_cfg.scene.num_envs = args_cli.num_envs
-    env_cfg.sim.device = args_cli.device
     # Launch the simulator runtime that the configuration needs
     with launch_simulation(env_cfg, args_cli):
         # setup base environment

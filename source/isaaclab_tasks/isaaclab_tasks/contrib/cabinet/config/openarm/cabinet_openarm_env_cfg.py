@@ -10,7 +10,7 @@ as well as certain object properties, to better suit the smaller robot.
 
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -114,7 +114,6 @@ class CabinetSceneCfg(InteractiveSceneCfg):
         prim_path="/World/GroundPlane",
         init_state=AssetBaseCfg.InitialStateCfg(),
         spawn=sim_utils.GroundPlaneCfg(),
-        collision_group=-1,
     )
 
     # lights
@@ -283,7 +282,8 @@ class CabinetEnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 60  # 60Hz
         self.sim.render_interval = self.decimation
-        self.sim.physics = PhysxCfg(
+        self.sim.physics = OvPhysxCfg(
+            friction_offset_threshold=0.04,
             bounce_threshold_velocity=0.01,
             friction_correlation_distance=0.00625,
         )

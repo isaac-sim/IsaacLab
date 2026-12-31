@@ -18,7 +18,7 @@ from pxr import Usd, UsdPhysics
 from ... import cloner
 from ... import sim as sim_utils
 from ...scene_data import SceneDataFormat
-from ...utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_mesh, create_trimesh_from_geom_shape
+from ...utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
 from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray, convert_to_warp_mesh
 from ...utils.warp import kernels as warp_kernels
@@ -27,6 +27,8 @@ from .kernels import copy_mesh_transforms_to_table_kernel, fill_ray_hits_distanc
 from .multi_mesh_ray_caster_data import MultiMeshRayCasterData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multi_mesh_ray_caster_cfg import MultiMeshRayCasterCfg
 
 logger = logging.getLogger(__name__)
@@ -98,13 +100,14 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
     cfg: MultiMeshRayCasterCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: MultiMeshRayCasterCfg):
+    def __init__(self, cfg: MultiMeshRayCasterCfg, sim: SimulationContext):
         """Initializes the ray-caster object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._num_meshes_per_env: dict[str, int] = {}
 
@@ -354,26 +357,22 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
     def _load_target_prim_warp_mesh(self, target_prim, target_cfg, reference_prim=None) -> int:
         reference_prim = target_prim if reference_prim is None else reference_prim
         prim_key = (f"{target_prim.GetPath()}@{reference_prim.GetPath()}", self._device)
-        if prim_key in BaseMultiMeshRayCaster.meshes:
-            return BaseMultiMeshRayCaster.meshes[prim_key].id
+        if prim_key in self.meshes:
+            return self.meshes[prim_key].id
 
         mesh_prims = sim_utils.get_all_matching_child_prims(
-            target_prim.GetPath(), lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES + ["Mesh"]
+            target_prim.GetPath(), lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES
         )
         if len(mesh_prims) == 0:
             raise RuntimeError(
-                f"No mesh prims found at path: {target_prim.GetPath()} with supported types:"
-                f" {PRIMITIVE_MESH_TYPES + ['Mesh']}"
+                f"No mesh prims found at path: {target_prim.GetPath()} with supported types: {PRIMITIVE_MESH_TYPES}"
             )
 
         trimesh_meshes = []
         for mesh_prim in mesh_prims:
             if mesh_prim is None or not mesh_prim.IsValid():
                 raise RuntimeError(f"Invalid mesh prim path: {target_prim}")
-            if mesh_prim.GetTypeName() == "Mesh":
-                mesh = create_trimesh_from_geom_mesh(mesh_prim)
-            else:
-                mesh = create_trimesh_from_geom_shape(mesh_prim)
+            mesh = create_trimesh_from_geom_shape(mesh_prim)
             mesh.apply_scale(sim_utils.resolve_prim_scale(mesh_prim))
             relative_pos, relative_quat = sim_utils.resolve_prim_pose(mesh_prim, reference_prim)
             relative_pos = np.asarray(relative_pos, dtype=np.float64)
@@ -395,7 +394,7 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
             )
 
         wp_mesh = convert_to_warp_mesh(trimesh_mesh.vertices, trimesh_mesh.faces, device=self._device)
-        BaseMultiMeshRayCaster.meshes[prim_key] = wp_mesh
+        self.meshes[prim_key] = wp_mesh
         logger.info(
             f"Read '{len(mesh_prims)}' mesh prims under path '{target_prim.GetPath()}' with"
             f" {len(trimesh_mesh.vertices)} vertices and {len(trimesh_mesh.faces)} faces."

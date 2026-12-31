@@ -5,22 +5,58 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import warp as wp
+from newton._src.sim.articulation import eval_joint_motion
 
 from isaaclab.assets.articulation.ordering_kernels import resolve_backend_index
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import scale_interval
 
-from isaaclab_newton.assets.kernels import pack_body_wrench_to_world
-
-if TYPE_CHECKING:
-    import torch
-
 """
 Articulation-specific warp functions.
 """
+
+
+@wp.kernel
+def place_world_joint_anchor(
+    env_ids: wp.array(dtype=Any),
+    env_mask: wp.array(dtype=wp.bool),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
+    articulation_ids: wp.array2d(dtype=wp.int32),
+    articulation_start: wp.array(dtype=wp.int32),
+    joint_type: wp.array(dtype=wp.int32),
+    joint_q_start: wp.array(dtype=wp.int32),
+    joint_qd_start: wp.array(dtype=wp.int32),
+    joint_dof_dim: wp.array2d(dtype=wp.int32),
+    joint_q: wp.array(dtype=wp.float32),
+    joint_qd: wp.array(dtype=wp.float32),
+    joint_axis: wp.array(dtype=wp.vec3f),
+    joint_X_c: wp.array(dtype=wp.transformf),
+    joint_X_p: wp.array(dtype=wp.transformf),
+):
+    """Move each selected root joint's world anchor so its root link reaches the root link pose."""
+    i = wp.tid()
+    if env_mask and not env_mask[i]:
+        return
+    env_id = wp.int32(env_ids[i])
+    joint_id = articulation_start[articulation_ids[env_id, 0]]
+    motion, _ = eval_joint_motion(
+        joint_type[joint_id],
+        joint_q_start[joint_id],
+        joint_qd_start[joint_id],
+        joint_dof_dim[joint_id, 0],
+        joint_dof_dim[joint_id, 1],
+        joint_q,
+        joint_qd,
+        joint_axis,
+    )
+    # Newton FK places the root link at joint_X_p * motion * inverse(joint_X_c).
+    joint_X_p[joint_id] = root_link_pose_w[env_id] * joint_X_c[joint_id] * wp.transform_inverse(motion)
+
+
+place_world_joint_anchor_kernel = IndexKernelDispatcher(place_world_joint_anchor, ("env_ids",)).select
 
 
 @wp.func
@@ -63,48 +99,6 @@ Articulation-specific warp kernels.
 
 
 @wp.kernel
-def update_wrench_array_with_force_and_torque_ordered(
-    forces: wp.array2d(dtype=wp.vec3f),
-    torques: wp.array2d(dtype=wp.vec3f),
-    body_link_pose_w: wp.array2d(dtype=wp.transformf),
-    user_to_backend: wp.array(dtype=wp.int32),
-    wrench: wp.array2d(dtype=wp.spatial_vectorf),
-    env_mask: wp.array(dtype=wp.bool),
-    body_mask: wp.array(dtype=wp.bool),
-) -> None:
-    """Write public-order body-frame COM wrenches into a backend-order array.
-
-    Launched only under non-identity body ordering; the caller uses the
-    reorder-free :func:`~isaaclab_newton.assets.kernels.update_wrench_array_with_force_and_torque`
-    when no body ordering is active, so this kernel always applies the body map.
-
-    Args:
-        forces: Body-frame forces [N], shaped [num_envs, num_bodies], in public
-            body order.
-        torques: Body-frame torques [N·m], shaped [num_envs, num_bodies], in
-            public body order.
-        body_link_pose_w: World-frame body link poses, shaped [num_envs,
-            num_bodies], in public body order. Only each quaternion is used;
-            translation does not shift the COM-referenced wrench.
-        user_to_backend: Read-only map shaped [num_bodies] from each public body
-            index to its backend body index.
-        wrench: World-frame force and torque at each body center of mass [N,
-            N·m], shaped [num_envs, num_bodies], in backend body order.
-        env_mask: Environment-selection mask shaped [num_envs].
-        body_mask: Public-body selection mask shaped [num_bodies].
-    """
-    env_id, user_body_id = wp.tid()
-    if env_mask[env_id] and body_mask[user_body_id]:
-        backend_body_id = user_to_backend[user_body_id]
-        body_rot_w = wp.transform_get_rotation(body_link_pose_w[env_id, user_body_id])
-        wrench[env_id, backend_body_id] = pack_body_wrench_to_world(
-            forces[env_id, user_body_id],
-            torques[env_id, user_body_id],
-            body_rot_w,
-        )
-
-
-@wp.kernel
 def get_joint_acc_from_joint_vel(
     joint_vel: wp.array2d(dtype=wp.float32),
     prev_joint_vel: wp.array2d(dtype=wp.float32),
@@ -127,37 +121,6 @@ def get_joint_acc_from_joint_vel(
     i, j = wp.tid()
     joint_acc[i, j] = (joint_vel[i, j] - prev_joint_vel[i, j]) / dt
     prev_joint_vel[i, j] = joint_vel[i, j]
-
-
-@wp.kernel
-def get_body_com_acc_from_body_com_vel_ordered(
-    body_com_vel_backend: wp.array2d(dtype=wp.spatial_vectorf),
-    prev_body_com_vel_backend: wp.array2d(dtype=wp.spatial_vectorf),
-    user_to_backend: wp.array(dtype=wp.int32),
-    has_ordering: bool,
-    dt: wp.float32,
-    body_com_acc_user: wp.array2d(dtype=wp.spatial_vectorf),
-) -> None:
-    """Derive public-order body COM acceleration from backend-order velocity.
-
-    Args:
-        body_com_vel_backend: Current body center-of-mass velocity in backend
-            order [m/s, rad/s], shape (num_envs, num_bodies).
-        prev_body_com_vel_backend: Previous body center-of-mass velocity in
-            backend order [m/s, rad/s], shape (num_envs, num_bodies).
-            Updated in place with the current velocity.
-        user_to_backend: Public-to-backend body permutation, shape
-            (num_bodies,).
-        has_ordering: Whether the public-to-backend map is nonidentity.
-        dt: Finite-difference time step [s].
-        body_com_acc_user: Body center-of-mass acceleration in public order
-            [m/s^2, rad/s^2], shape (num_envs, num_bodies).
-    """
-    env_id, user_body_id = wp.tid()
-    backend_body_id = resolve_backend_index(user_body_id, user_to_backend, has_ordering)
-    body_com_vel = body_com_vel_backend[env_id, backend_body_id]
-    body_com_acc_user[env_id, user_body_id] = (body_com_vel - prev_body_com_vel_backend[env_id, backend_body_id]) / dt
-    prev_body_com_vel_backend[env_id, backend_body_id] = body_com_vel
 
 
 @wp.kernel
@@ -456,46 +419,18 @@ def write_joint_friction_param_to_buffer(
         out_buffer[env_id, joint_id, buffer_index] = in_data[i, j]
 
 
-_WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER = IndexKernelDispatcher(
+write_joint_limit_data_to_buffer_index_kernel = IndexKernelDispatcher(
     write_joint_limit_data_to_buffer_index, ("env_ids", "joint_ids")
-)
-_WRITE_JOINT_LIMIT_DATA_TO_USER_AND_BACKEND_INDEX_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_limit_data_to_user_and_backend_index_kernel = IndexKernelDispatcher(
     write_joint_limit_data_to_user_and_backend_index, ("env_ids", "user_ids")
-)
-_WRITE_JOINT_FRICTION_DATA_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_friction_data_to_buffer_kernel = IndexKernelDispatcher(
     write_joint_friction_data_to_buffer, ("env_ids", "joint_ids")
-)
-_WRITE_JOINT_FRICTION_PARAM_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_friction_param_to_buffer_kernel = IndexKernelDispatcher(
     write_joint_friction_param_to_buffer, ("env_ids", "joint_ids")
-)
-
-
-def write_joint_limit_data_to_buffer_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-limit buffer writer matching the selector dtypes."""
-    return _WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_limit_data_to_user_and_backend_index_kernel(
-    env_ids: wp.array | torch.Tensor, user_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the ordered joint-limit writer matching the selector dtypes."""
-    return _WRITE_JOINT_LIMIT_DATA_TO_USER_AND_BACKEND_INDEX_DISPATCHER.select(env_ids, user_ids)
-
-
-def write_joint_friction_data_to_buffer_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-friction writer matching the selector dtypes."""
-    return _WRITE_JOINT_FRICTION_DATA_TO_BUFFER_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_friction_param_to_buffer_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-friction parameter writer matching the selector dtypes."""
-    return _WRITE_JOINT_FRICTION_PARAM_TO_BUFFER_DISPATCHER.select(env_ids, joint_ids)
+).select
 
 
 @wp.kernel
@@ -912,22 +847,10 @@ def write_joint_state_data_index(
     joint_acc[env_id, joint_id] = 0.0
 
 
-_WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_vel_data_index, ("env_ids", "joint_ids"))
-_WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_state_data_index, ("env_ids", "joint_ids"))
-
-
-def write_joint_vel_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-velocity writer matching the selector dtypes."""
-    return _WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_state_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-state writer matching the selector dtypes."""
-    return _WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
+write_joint_vel_data_index_kernel = IndexKernelDispatcher(write_joint_vel_data_index, ("env_ids", "joint_ids")).select
+write_joint_state_data_index_kernel = IndexKernelDispatcher(
+    write_joint_state_data_index, ("env_ids", "joint_ids")
+).select
 
 
 @wp.kernel

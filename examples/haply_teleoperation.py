@@ -44,9 +44,7 @@ parser = argparse.ArgumentParser(
     description="Example of Haply device teleoperation with Isaac Lab.",
     conflict_handler="resolve",
 )
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 parser.add_argument(
     "--websocket_uri",
     type=str,
@@ -64,7 +62,6 @@ parser.add_argument(
 )
 
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
@@ -129,7 +126,7 @@ class FrankaHaplySceneCfg(InteractiveSceneCfg):
     robot: ArticulationCfg = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot.init_state.pos = (-0.02, 0.0, 1.05)
     robot.spawn.activate_contact_sensors = True
-    robot.spawn.variants["Physics"] = "mujoco" if args_cli.physics == "newton_mjwarp" else "physx"
+    robot.spawn.variants["Physics"] = "mujoco"
 
     cube = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
@@ -334,15 +331,15 @@ def run_simulator(
 
 def main() -> None:
     """Set up and run the Haply teleoperation example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=1 / 200, device=args_cli.device)
-    with launch_simulation(sim_cfg, args_cli):
+    sim_cfg = sim_utils.SimulationCfg(dt=1 / 200)
+    scene_cfg = FrankaHaplySceneCfg(num_envs=1, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
         # set the simulation view
         sim.set_camera_view([1.6, 1.0, 1.70], [0.4, 0.0, 1.0])
 
-        scene_cfg = FrankaHaplySceneCfg(num_envs=1, env_spacing=2.0)
-        scene: InteractiveScene = instantiate(scene_cfg)
+        scene: InteractiveScene = instantiate(scene_cfg, sim)
 
         # Create Haply device
         haply_cfg = HaplyDeviceCfg(

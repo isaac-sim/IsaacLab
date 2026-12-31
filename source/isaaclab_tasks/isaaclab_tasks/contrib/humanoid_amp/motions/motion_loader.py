@@ -10,6 +10,8 @@ import os
 import numpy as np
 import torch
 
+from isaaclab.utils.math import convert_quat, quat_slerp
+
 
 class MotionLoader:
     """
@@ -36,7 +38,10 @@ class MotionLoader:
         self.dof_positions = torch.tensor(data["dof_positions"], dtype=torch.float32, device=self.device)
         self.dof_velocities = torch.tensor(data["dof_velocities"], dtype=torch.float32, device=self.device)
         self.body_positions = torch.tensor(data["body_positions"], dtype=torch.float32, device=self.device)
-        self.body_rotations = torch.tensor(data["body_rotations"], dtype=torch.float32, device=self.device)
+        # the motion file stores rotations as wxyz
+        self.body_rotations = convert_quat(
+            torch.tensor(data["body_rotations"], dtype=torch.float32, device=self.device), to="xyzw"
+        )
         self.body_linear_velocities = torch.tensor(
             data["body_linear_velocities"], dtype=torch.float32, device=self.device
         )
@@ -100,66 +105,6 @@ class MotionLoader:
             blend = blend.unsqueeze(-1)
         return (1.0 - blend) * a + blend * b
 
-    def _slerp(
-        self,
-        q0: torch.Tensor,
-        *,
-        q1: torch.Tensor | None = None,
-        blend: torch.Tensor | None = None,
-        start: np.ndarray | None = None,
-        end: np.ndarray | None = None,
-    ) -> torch.Tensor:
-        """Interpolation between consecutive rotations (Spherical Linear Interpolation).
-
-        Args:
-            q0: The first quaternion (wxyz). Shape is (N, 4) or (N, M, 4).
-            q1: The second quaternion (wxyz). Shape is (N, 4) or (N, M, 4).
-            blend: Interpolation coefficient between 0 (q0) and 1 (q1).
-            start: Indexes to fetch the first quaternion. If both, ``start`` and ``end` are specified,
-                the first and second quaternions will be fetches from the argument ``q0`` (dimension 0).
-            end: Indexes to fetch the second quaternion. If both, ``start`` and ``end` are specified,
-                the first and second quaternions will be fetches from the argument ``q0`` (dimension 0).
-
-        Returns:
-            Interpolated quaternions. Shape is (N, 4) or (N, M, 4).
-        """
-        if start is not None and end is not None:
-            return self._slerp(q0=q0[start], q1=q0[end], blend=blend)
-        if q0.ndim >= 2:
-            blend = blend.unsqueeze(-1)
-        if q0.ndim >= 3:
-            blend = blend.unsqueeze(-1)
-
-        qw, qx, qy, qz = 0, 1, 2, 3  # wxyz
-        cos_half_theta = (
-            q0[..., qw] * q1[..., qw]
-            + q0[..., qx] * q1[..., qx]
-            + q0[..., qy] * q1[..., qy]
-            + q0[..., qz] * q1[..., qz]
-        )
-
-        neg_mask = cos_half_theta < 0
-        q1 = q1.clone()
-        q1[neg_mask] = -q1[neg_mask]
-        cos_half_theta = torch.abs(cos_half_theta)
-        cos_half_theta = torch.unsqueeze(cos_half_theta, dim=-1)
-
-        half_theta = torch.acos(cos_half_theta)
-        sin_half_theta = torch.sqrt(1.0 - cos_half_theta * cos_half_theta)
-
-        ratio_a = torch.sin((1 - blend) * half_theta) / sin_half_theta
-        ratio_b = torch.sin(blend * half_theta) / sin_half_theta
-
-        new_q_x = ratio_a * q0[..., qx : qx + 1] + ratio_b * q1[..., qx : qx + 1]
-        new_q_y = ratio_a * q0[..., qy : qy + 1] + ratio_b * q1[..., qy : qy + 1]
-        new_q_z = ratio_a * q0[..., qz : qz + 1] + ratio_b * q1[..., qz : qz + 1]
-        new_q_w = ratio_a * q0[..., qw : qw + 1] + ratio_b * q1[..., qw : qw + 1]
-
-        new_q = torch.cat([new_q_w, new_q_x, new_q_y, new_q_z], dim=len(new_q_w.shape) - 1)
-        new_q = torch.where(torch.abs(sin_half_theta) < 0.001, 0.5 * q0 + 0.5 * q1, new_q)
-        new_q = torch.where(torch.abs(cos_half_theta) >= 1, q0, new_q)
-        return new_q
-
     def _compute_frame_blend(self, times: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Compute the indexes of the first and second values, as well as the blending time
         to interpolate between them and the given times.
@@ -172,9 +117,10 @@ class MotionLoader:
             First value indexes, Second value indexes, and blending time between 0 (first value) and 1 (second value).
         """
         phase = np.clip(times / self.duration, 0.0, 1.0)
-        index_0 = (phase * (self.num_frames - 1)).round(decimals=0).astype(int)
+        frame = phase * (self.num_frames - 1)
+        index_0 = np.floor(frame).astype(int)
         index_1 = np.minimum(index_0 + 1, self.num_frames - 1)
-        blend = ((times - index_0 * self.dt) / self.dt).round(decimals=5)
+        blend = (frame - index_0).round(decimals=5)
         return index_0, index_1, blend
 
     def sample_times(self, num_samples: int, duration: float | None = None) -> np.ndarray:
@@ -215,7 +161,7 @@ class MotionLoader:
                 - DOF positions (with shape (N, num_dofs))
                 - DOF velocities (with shape (N, num_dofs))
                 - Body positions (with shape (N, num_bodies, 3))
-                - Body rotations (with shape (N, num_bodies, 4), as wxyz quaternion)
+                - Body rotations (with shape (N, num_bodies, 4), as xyzw quaternion)
                 - Body linear velocities (with shape (N, num_bodies, 3))
                 - Body angular velocities (with shape (N, num_bodies, 3))
         """
@@ -227,7 +173,7 @@ class MotionLoader:
             self._interpolate(self.dof_positions, blend=blend, start=index_0, end=index_1),
             self._interpolate(self.dof_velocities, blend=blend, start=index_0, end=index_1),
             self._interpolate(self.body_positions, blend=blend, start=index_0, end=index_1),
-            self._slerp(self.body_rotations, blend=blend, start=index_0, end=index_1),
+            quat_slerp(self.body_rotations[index_0], self.body_rotations[index_1], blend[:, None, None]),
             self._interpolate(self.body_linear_velocities, blend=blend, start=index_0, end=index_1),
             self._interpolate(self.body_angular_velocities, blend=blend, start=index_0, end=index_1),
         )

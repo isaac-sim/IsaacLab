@@ -626,10 +626,9 @@ class _Generator:
             NewtonIKSolverCfg,
         )
 
-        import isaaclab.sim as sim_utils
         from isaaclab import cloner
 
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = self.env.sim.get_clone_plan()
         sources = cloner.path.get_asset_prototype_paths(plan)
         asset_ids = cloner.path.get_asset_prototypes(plan, self.env._robot.cfg.prim_path)
         source_path = next(sources[index] for index in asset_ids if sources[index] is not None)
@@ -1513,7 +1512,6 @@ def main() -> None:
 
     env_cfg = resolve_presets(FrankaPourResetDatasetEnvCfg())
     env_cfg.scene.num_envs = 1
-    env_cfg.sim.device = args.device
     env_cfg.seed = args.seed
     with launch_simulation(env_cfg, args):
         env = _GeneratorEnv(env_cfg)

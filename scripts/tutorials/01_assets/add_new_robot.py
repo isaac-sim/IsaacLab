@@ -6,6 +6,8 @@
 import argparse
 from typing import TYPE_CHECKING
 
+from isaaclab_ov.physics import OvPhysxCfg
+
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import instantiate, replace
 
@@ -21,8 +23,8 @@ args_cli = parser.parse_args()
 
 import numpy as np
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -175,15 +177,17 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = NewRobotsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view([3.5, 0.0, 3.2], [0.0, 0.0, 0.5])
         # Design scene
-        scene_cfg = NewRobotsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

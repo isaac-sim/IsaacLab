@@ -44,6 +44,10 @@ list configuration fields and defaults.
    * - :class:`~isaaclab_newton.physics.MPMSolverCfg`
      - :ref:`newton-using-mpm` for how the integration works and
        :ref:`newton-tuning-mpm` for parameter studies
+   * - :class:`~isaaclab_neural.physics.NeRDSolverCfg` and
+       :class:`~isaaclab_neural.physics.MJWarpNeRDSolverCfg`
+     - :ref:`newton-neural-robot-dynamics` for training policies on neural
+       robot dynamics models, which need the ``newton-neural`` extra
 
 Additional solver configurations are
 :class:`~isaaclab_newton.physics.XPBDSolverCfg` and
@@ -57,6 +61,12 @@ and fixed-tendon tasks do not offer a Steel preset. For a
 runtime comparison at each task's configured environment count, run
 ``isaaclab benchmark runtime --task TASK presets=newton_steel`` and repeat with
 ``presets=newton_mjwarp`` without passing ``--num_envs``.
+
+Steel solves every contact the collision pipeline reports, including
+speculative contacts with a positive gap. Set ``contact_gap_gate=0.0`` to omit
+constraint rows for contacts with a positive gap. This can reduce row counts in
+contact-rich scenes but removes the speculative contact response, so validate
+the setting for the task.
 
 Related workflows
 -----------------

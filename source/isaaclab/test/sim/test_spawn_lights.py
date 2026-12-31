@@ -3,37 +3,23 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
+from types import SimpleNamespace
 
 import pytest
 
 from pxr import Usd, UsdLux
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils.string import to_camel_case
 
-pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
 def sim():
     """Setup and teardown for each test."""
-    # Setup: Create a new stage
-    sim_utils.create_new_stage()
-    # Simulation time-step
-    dt = 0.1
-    # Load kit helper
-    sim = SimulationContext(SimulationCfg(dt=dt))
-
-    # Yield the simulation context for the test
-    yield sim
-
-    # Teardown: Stop simulation
-    sim.stop()
-    sim.clear_instance()
+    stage = sim_utils.create_new_stage()
+    yield SimpleNamespace(stage=stage)
 
 
 def test_spawn_lights(sim):

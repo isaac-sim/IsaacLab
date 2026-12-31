@@ -102,7 +102,7 @@ class RigidObjectData(BaseRigidObjectData):
         else:
             gravity = (0.0, 0.0, -9.81)
 
-        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), device=self.device)
+        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), dtype=torch.float32, device=self.device)
         # When gravity is disabled (cfg.gravity == (0, 0, 0)), normalize() would NaN.
         if torch.linalg.norm(gravity_dir) > 0.0:
             gravity_dir = normalize(gravity_dir.unsqueeze(0)).squeeze(0)
@@ -145,9 +145,6 @@ class RigidObjectData(BaseRigidObjectData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
-        # Trigger an update of the body com acceleration buffer at a higher frequency
-        # since we do finite differencing.
-        self.body_com_acc_w
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object properties.
@@ -461,23 +458,7 @@ class RigidObjectData(BaseRigidObjectData):
         This quantity is the acceleration of the rigid bodies' center of mass frame relative to the world.
         """
         if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            if self._previous_body_com_vel is None:
-                self._previous_body_com_vel = wp.clone(self.body_com_vel_w.warp)
-            # Finite-difference over the elapsed time, matching joint accelerations.
-            time_elapsed = self._sim_timestamp - self._body_com_acc_w.timestamp
-            wp.launch(
-                shared_kernels.derive_body_acceleration_from_body_com_velocities,
-                dim=(self._num_instances, 1),
-                device=self.device,
-                inputs=[
-                    self.body_com_vel_w.warp,
-                    time_elapsed,
-                    self._previous_body_com_vel,
-                ],
-                outputs=[
-                    self._body_com_acc_w.data,
-                ],
-            )
+            self._read_binding_into(TT.RIGID_BODY_ACCELERATION, self._body_com_acc_w.data)
             self._body_com_acc_w.timestamp = self._sim_timestamp
         if self._body_com_acc_w_ta is None:
             self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
@@ -911,9 +892,6 @@ class RigidObjectData(BaseRigidObjectData):
         self._default_root_pose = wp.zeros(num_instances, dtype=wp.transformf, device=device)
         self._default_root_vel = wp.zeros(num_instances, dtype=wp.spatial_vectorf, device=device)
         self._default_root_state = None
-
-        # -- Previous body com velocity
-        self._previous_body_com_vel = None
 
         # -- Pinned-host staging buffers for CPU-only bindings on a non-CPU sim
         # (lazily allocated, keyed by tensor type).

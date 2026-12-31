@@ -67,10 +67,13 @@ class CassieRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        self.sim.visualizer_cfgs.cameras[0].lookat = (0.15, 0.0, -0.25)
 
         # scene
         self.scene.robot = replace(CASSIE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/pelvis"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(pelvis|.*_toe)"
         # actions
         self.actions.joint_pos.scale = 0.5
         # commands

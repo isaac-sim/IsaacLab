@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from isaaclab.envs import DirectRLEnv, ManagerBasedRLEnv
 
     with contextlib.suppress(ImportError):
-        from isaaclab_experimental.envs import DirectRLEnvWarp, ManagerBasedRLEnvWarp
+        from isaaclab_experimental.deprecated.envs import DirectRLEnvWarp, ManagerBasedRLEnvWarp
 
 # remove SB3 warnings because PPO with bigger net actually benefits from GPU
 warnings.filterwarnings("ignore", message="You are trying to run PPO on the GPU")
@@ -255,6 +255,7 @@ class Sb3VecEnvWrapper(VecEnv):
         terminated = terminated.detach().cpu().numpy()
         truncated = truncated.detach().cpu().numpy()
         dones = terminated | truncated
+        time_outs = truncated & ~terminated & (not self.unwrapped.cfg.is_finite_horizon)
 
         reset_ids = dones.nonzero()[0]
 
@@ -263,7 +264,7 @@ class Sb3VecEnvWrapper(VecEnv):
         self._ep_len_buf += 1
         # convert extra information to list of dicts
         final_obs = self._process_obs(extras["final_obs"]) if len(reset_ids) > 0 and "final_obs" in extras else None
-        infos = self._process_extras(obs, terminated, truncated, extras, reset_ids, final_obs=final_obs)
+        infos = self._process_extras(obs, time_outs, extras, reset_ids, final_obs=final_obs)
 
         # reset info for terminated environments
         self._ep_rew_buf[reset_ids] = 0.0
@@ -389,8 +390,7 @@ class Sb3VecEnvWrapper(VecEnv):
     def _process_extras(
         self,
         obs: np.ndarray,
-        terminated: np.ndarray,
-        truncated: np.ndarray,
+        time_outs: np.ndarray,
         extras: dict,
         reset_ids: np.ndarray,
         final_obs: np.ndarray | dict[str, np.ndarray] | None = None,
@@ -408,7 +408,7 @@ class Sb3VecEnvWrapper(VecEnv):
                 }
 
                 # fill-in bootstrap information
-                infos[idx]["TimeLimit.truncated"] = truncated[idx] and not terminated[idx]
+                infos[idx]["TimeLimit.truncated"] = bool(time_outs[idx])
 
                 # add information about terminal observation separately
                 terminal_obs_source = final_obs if final_obs is not None else obs
@@ -434,7 +434,7 @@ class Sb3VecEnvWrapper(VecEnv):
             else:
                 infos[idx]["episode"] = None
             # fill-in bootstrap information
-            infos[idx]["TimeLimit.truncated"] = truncated[idx] and not terminated[idx]
+            infos[idx]["TimeLimit.truncated"] = bool(time_outs[idx])
             # fill-in information from extras
             for key, value in extras.items():
                 if key == "final_obs":

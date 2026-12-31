@@ -9,13 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import warp as wp
 
 from isaaclab.utils.warp import ProxyArray
 
 from .config import FieldSelector
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
 @dataclass(frozen=True)
@@ -47,12 +50,14 @@ class SceneSchema:
     num_worlds: int
     step_dt: float  # Duration of one control step [s]
     entities: Mapping[str, EntitySchema]
+    capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, and hooks that call entities
 
 
 class SceneData(Protocol):
     """Interface through which an MDP reads and writes scene data. The environment owns the scene."""
 
     schema: SceneSchema
+    sim: SimulationContext  # The simulation, for Python hooks that write the physics backend's own storage
 
     def data(self, entity: str, field: str) -> ProxyArray:
         """Return a live view of an entity field, of shape ``(num_worlds, ...)``."""

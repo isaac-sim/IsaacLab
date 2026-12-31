@@ -17,11 +17,12 @@ def test_sdg_config_loads_before_runtime():
             "-c",
             textwrap.dedent("""\
                 import sys
-                import isaaclab_mimic.locomanipulation_sdg.envs
+                from isaaclab.cli import load_external_tasks
                 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
                 from isaaclab_tasks.utils import parse_env_cfg
 
                 sys.modules["isaaclab_mimic.locomanipulation_sdg.envs.g1_locomanipulation_sdg_env"] = None
+                load_external_tasks()
                 cfg = parse_env_cfg("Isaac-G1-SteeringWheel-Locomanipulation", device="cpu", num_envs=1)
                 cfg.scene.add_forklifts(1)
                 cfg.scene.add_boxes(1)

@@ -5,9 +5,9 @@
 
 # pyright: reportPrivateUsage=none
 
-"""Tests for the Kit and Newton keyboard sources over their native windows' lifetimes.
+"""Tests for the Newton keyboard source over its native window's lifetime.
 
-Every backend runs against window, viewer and Kit doubles, so no display, Kit app or GPU is needed.
+It runs against window and viewer doubles, so no display or GPU is needed.
 The contract they share is tested in ``source/isaaclab/test/visualizers/test_key_event_source.py``.
 """
 
@@ -23,7 +23,6 @@ from types import SimpleNamespace
 import isaaclab_visualizers.newton.newton_key_event_source as newton_key_event_source
 import pyglet
 import pytest
-from isaaclab_visualizers.kit.kit_key_event_source import KitKeyEventSource
 from isaaclab_visualizers.newton.newton_key_event_source import NewtonKeyEventSource
 from pyglet.event import EventDispatcher
 
@@ -49,217 +48,6 @@ class _Recorder:
 def _listen(source: KeyEventSource):
     recorder = _Recorder()
     return recorder, source.add_key_listener(recorder.on_key, recorder.on_focus_lost)
-
-
-# ---------------------------------------------------------------------------
-# Kit
-# ---------------------------------------------------------------------------
-
-
-class _CarbKeyEvent:
-    def __init__(self, event_type: int, key: str | None = None) -> None:
-        self.type = event_type
-        self._key = key
-
-    @property
-    def input(self):
-        if self._key is None:
-            raise AssertionError("read the key of a CHAR event")
-        return SimpleNamespace(name=self._key)
-
-
-class _FakeKit:
-    """``carb.input``, ``omni.appwindow`` and the event dispatcher, as the Kit source uses them."""
-
-    KEY_PRESS, KEY_RELEASE, KEY_REPEAT, CHAR = range(4)
-
-    def __init__(self) -> None:
-        self.keyboard_callbacks: list = []
-        self.focus_callbacks: list = []
-        self.unsubscribed = 0
-        self.observers_reset = 0
-        self.fail_unsubscribe = False
-        self.fail_observe = False
-        self.fail_reset = False
-        kit = self
-        keyboard = object()
-
-        class _Observer:
-            def __init__(self, callback) -> None:
-                self._callback = callback
-
-            def reset(self) -> None:
-                if kit.fail_reset:
-                    raise RuntimeError("reset")
-                kit.observers_reset += 1
-                kit.focus_callbacks.remove(self._callback)
-
-        def subscribe(device, callback):
-            assert device is keyboard
-            kit.keyboard_callbacks.append(callback)
-            return callback
-
-        def unsubscribe(device, subscription):
-            assert device is keyboard
-            if kit.fail_unsubscribe:
-                raise RuntimeError("unsubscribe")
-            kit.unsubscribed += 1
-            kit.keyboard_callbacks.remove(subscription)
-
-        def observe_event(*, filter, event_name, on_event, observer_name):
-            assert (filter, event_name) == ("app-window", "window-focus")
-            if kit.fail_observe:
-                raise RuntimeError("observe")
-            kit.focus_callbacks.append(on_event)
-            return _Observer(on_event)
-
-        interface = SimpleNamespace(subscribe_to_keyboard_events=subscribe, unsubscribe_to_keyboard_events=unsubscribe)
-        window = SimpleNamespace(get_keyboard=lambda: keyboard, get_event_key=lambda: "app-window")
-        self.window = window
-        self.namespace = SimpleNamespace(
-            input=SimpleNamespace(
-                acquire_input_interface=lambda: interface,
-                KeyboardEventType=SimpleNamespace(
-                    KEY_PRESS=self.KEY_PRESS, KEY_RELEASE=self.KEY_RELEASE, KEY_REPEAT=self.KEY_REPEAT, CHAR=self.CHAR
-                ),
-            ),
-            appwindow=SimpleNamespace(get_default_app_window=lambda: window, GLOBAL_EVENT_WINDOW_FOCUS="window-focus"),
-            dispatcher=SimpleNamespace(observe_event=observe_event),
-        )
-
-    def key(self, event_type: int, key: str | None = None) -> list[bool]:
-        return [callback(_CarbKeyEvent(event_type, key)) for callback in self.keyboard_callbacks]
-
-    def focus(self, focused: bool) -> None:
-        for callback in list(self.focus_callbacks):
-            callback({"isFocused": focused})
-
-
-@pytest.fixture
-def kit(monkeypatch) -> _FakeKit:
-    fake = _FakeKit()
-    monkeypatch.setitem(sys.modules, "carb", SimpleNamespace(input=fake.namespace.input))
-    monkeypatch.setitem(sys.modules, "carb.input", fake.namespace.input)
-    monkeypatch.setitem(
-        sys.modules, "carb.eventdispatcher", SimpleNamespace(get_eventdispatcher=lambda: fake.namespace.dispatcher)
-    )
-    monkeypatch.setitem(sys.modules, "omni", SimpleNamespace(appwindow=fake.namespace.appwindow))
-    monkeypatch.setitem(sys.modules, "omni.appwindow", fake.namespace.appwindow)
-    return fake
-
-
-def test_kit_hooks_keyboard_and_focus_once(kit):
-    source = KitKeyEventSource(kit.window)
-    _, first = _listen(source)
-    _, second = _listen(source)
-    assert len(kit.keyboard_callbacks) == len(kit.focus_callbacks) == 1
-
-    first.close()
-    assert len(kit.keyboard_callbacks) == 1
-    second.close()
-    assert len(kit.keyboard_callbacks) == len(kit.focus_callbacks) == 1
-    recorder, _ = _listen(source)
-    kit.key(kit.KEY_PRESS, "W")
-    assert recorder.events == [("KeyW", True)]
-    source.close()
-    assert kit.keyboard_callbacks == kit.focus_callbacks == []
-    assert (kit.unsubscribed, kit.observers_reset) == (1, 1)
-
-
-def test_kit_reports_physical_key_presses_and_releases(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    results = [
-        kit.key(kit.KEY_PRESS, "W"),
-        kit.key(kit.KEY_REPEAT, "W"),
-        kit.key(kit.KEY_RELEASE, "W"),
-        kit.key(kit.KEY_PRESS, "UNKNOWN"),
-    ]
-    assert recorder.events == [("KeyW", True), ("KeyW", True), ("KeyW", False)]
-    assert results == [[True]] * 4  # Kit keeps processing every event
-
-
-def test_kit_ignores_char_events_without_reading_the_key(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    assert kit.key(kit.CHAR) == [True]
-    assert recorder.events == []
-
-
-def test_kit_window_blur_is_a_focus_loss(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    kit.key(kit.KEY_PRESS, "W")
-    kit.focus(True)
-    assert recorder.focus_lost == 0
-    kit.focus(False)
-    assert recorder.focus_lost == 1
-    assert recorder.events == [("KeyW", True)]
-
-
-def test_kit_close_drops_the_focus_hook_when_unhooking_fails(kit):
-    source = KitKeyEventSource(kit.window)
-    _listen(source)
-    kit.fail_unsubscribe = True
-    with pytest.raises(RuntimeError, match="unsubscribe"):
-        source.close()
-    assert kit.focus_callbacks == []
-    assert kit.observers_reset == 1
-
-
-def test_kit_focus_hook_failure_rolls_back_the_keyboard_hook(kit):
-    kit.fail_observe = True
-    with pytest.raises(RuntimeError, match="observe"):
-        KitKeyEventSource(kit.window)
-    assert kit.keyboard_callbacks == []
-
-    kit.fail_observe = False
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    kit.key(kit.KEY_PRESS, "W")
-    assert recorder.events == [("KeyW", True)]
-
-
-def test_kit_close_unhooks_and_releases_the_window(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    source.close()
-    assert kit.keyboard_callbacks == kit.focus_callbacks == []
-    assert recorder.focus_lost == 1
-    assert source._input is None and source._keyboard is None
-
-
-def test_kit_failed_focus_cleanup_still_closes_and_notifies(kit):
-    source = KitKeyEventSource(kit.window)
-    recorder, subscription = _listen(source)
-    kit.fail_reset = True
-    with pytest.raises(RuntimeError, match="reset"):
-        source.close()
-    assert kit.keyboard_callbacks == []
-    assert source.closed and subscription.closed and recorder.focus_lost == 1
-    source.close()
-
-
-@pytest.mark.parametrize(
-    ("carb_name", "code"),
-    [
-        ("W", "KeyW"),
-        ("KEY_7", "Digit7"),
-        ("NUMPAD_3", "Numpad3"),
-        ("F12", "F12"),
-        ("DEL", "Delete"),
-        ("NUMPAD_DEL", "NumpadDecimal"),
-        ("LEFT_SHIFT", "ShiftLeft"),
-        ("RIGHT_SUPER", "MetaRight"),
-        ("APOSTROPHE", "Quote"),
-        ("GRAVE_ACCENT", "Backquote"),
-    ],
-)
-def test_kit_key_names_map_to_w3c_codes(kit, carb_name, code):
-    source = KitKeyEventSource(kit.window)
-    recorder, _ = _listen(source)
-    kit.key(kit.KEY_PRESS, carb_name)
-    assert recorder.events == [(code, True)]
 
 
 # ---------------------------------------------------------------------------
@@ -289,8 +77,9 @@ _Window.register_event_type("on_deactivate")
 class _FakeGui:
     def __init__(self) -> None:
         self.capturing = False
+        self.ui = self
 
-    def is_keyboard_capturing(self) -> bool:
+    def is_capturing_keyboard(self) -> bool:
         return self.capturing
 
 
@@ -428,10 +217,9 @@ def test_pyglet_symbols_map_to_w3c_codes(keys, pyglet_name, code):
 # ---------------------------------------------------------------------------
 
 
-def test_backends_import_without_a_display_or_kit():
+def test_newton_imports_without_a_display_or_kit():
     code = (
         "import sys\n"
-        "from isaaclab_visualizers.kit.kit_key_event_source import KitKeyEventSource\n"
         "from isaaclab_visualizers.newton.newton_key_event_source import NewtonKeyEventSource\n"
         "assert 'pyglet.window' not in sys.modules, 'pyglet.window'\n"
         "assert 'carb' not in sys.modules, 'carb'\n"

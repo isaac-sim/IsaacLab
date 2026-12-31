@@ -135,7 +135,6 @@ def _parse_args(argv: list[str]):
     from isaaclab_tasks.utils import setup_preset_cli
 
     add_common_train_args = common.add_common_train_args
-    enable_cameras_for_video = common.enable_cameras_for_video
 
     parser = argparse.ArgumentParser(description="Benchmark RL training with SKRL.")
     add_common_train_args(
@@ -202,7 +201,6 @@ def _parse_args(argv: list[str]):
 
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     validate_distributed_args(parser, args_cli)
-    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + remaining_args
 
     return args_cli, remaining_args
@@ -235,6 +233,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
     from isaaclab.benchmark.distributed import DistributedContext
     from isaaclab.benchmark.metrics import RL_LIBRARY_DESCRIPTORS, parse_tf_logs
     from isaaclab.benchmark.schema import StartupTime
+    from isaaclab.utils.seed import configure_seed
 
     from isaaclab_rl.skrl import SkrlVecEnvWrapper, resolve_skrl_agent_cfg_entry_point, resolve_skrl_algorithm
 
@@ -329,7 +328,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 formatter_type=formatter_types,
                 output_path=args_cli.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_training{'_multigpu' if distributed.enabled else ''}_{args_cli.task}",
                 workflow_metadata={
                     "metadata": [
@@ -381,6 +379,8 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                     return BenchmarkTrainer(env=env, agents=agent, cfg=trainer_cfg)
 
             runner = _BenchmarkRunner(env, agent_cfg)
+            if args_cli.deterministic:
+                configure_seed(env_cfg.seed, torch_deterministic=True)
             bt = runner._trainer
 
             environment_step_timer = stepping.EnvironmentStepTimingRecorder(
@@ -479,7 +479,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 ),
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             benchmark.add_measurement("train", success_measurements(success_tracker))
 
             output_paths = benchmark.finalize()

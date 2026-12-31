@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Arguments and training checkpoint policy shared by RSL-RL entrypoints.
+"""Arguments and checkpoint policy shared by RSL-RL entrypoints.
 
 Keep training checkpoint selection here; benchmarks must not import another entrypoint
 or add a separate resume policy. Explicit references must not overwrite filename patterns.
@@ -12,17 +12,20 @@ or add a separate resume policy. Explicit references must not overwrite filename
 from __future__ import annotations
 
 import argparse
-import re
-from pathlib import Path
 
-from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.string import string_to_callable
 
 from isaaclab_tasks.utils import get_checkpoint_path
 
-from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg
+from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
-from ..common import CHECKPOINT_SELECTORS, resolve_checkpoint_selector, resolve_seed
+from ..common import (
+    CHECKPOINT_SELECTORS,
+    resolve_checkpoint_file,
+    resolve_checkpoint_selector,
+    resolve_published_checkpoint,
+    resolve_seed,
+)
 
 
 def add_rsl_rl_args(parser: argparse.ArgumentParser) -> None:
@@ -101,7 +104,8 @@ def update_rsl_rl_cfg(agent_cfg: RslRlBaseRunnerCfg, args_cli: argparse.Namespac
     Returns:
         The updated RSL-RL agent configuration.
     """
-    agent_cfg.device = args_cli.device
+    if args_cli.device is not None:
+        agent_cfg.device = args_cli.device
     if getattr(args_cli, "seed", None) is not None:
         args_cli.seed = resolve_seed(args_cli.seed)
         agent_cfg.seed = args_cli.seed
@@ -115,6 +119,19 @@ def update_rsl_rl_cfg(agent_cfg: RslRlBaseRunnerCfg, args_cli: argparse.Namespac
         agent_cfg.wandb_project = args_cli.log_project_name
         agent_cfg.neptune_project = args_cli.log_project_name
     return agent_cfg
+
+
+def resolve_rsl_rl_inference_checkpoint(
+    args_cli: argparse.Namespace, agent_cfg: RslRlBaseRunnerCfg, env_cfg: object, log_root_path: str
+) -> str | None:
+    """Select a published, explicit, or configured checkpoint for playback and export."""
+    if args_cli.checkpoint == "pretrained":
+        if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
+            raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
+        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
+    if args_cli.checkpoint:
+        return resolve_checkpoint_file(args_cli.checkpoint, agent_cfg.load_checkpoint)
+    return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
 
 
 def resolve_rsl_rl_training_checkpoint(
@@ -145,18 +162,7 @@ def resolve_rsl_rl_training_checkpoint(
             metadata={"agent": args_cli.agent},
         )
     if args_cli.checkpoint:
-        run_dir = Path(args_cli.checkpoint)
-        if not run_dir.is_dir():
-            return retrieve_file_path(args_cli.checkpoint)
-        checkpoints = [
-            path for path in run_dir.iterdir() if path.is_file() and re.fullmatch(r"model_.*\.pt", path.name)
-        ]
-        if not checkpoints:
-            raise ValueError(f"No checkpoints in the directory: '{run_dir}'.")
-        checkpoints.sort(
-            key=lambda path: [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", path.name)]
-        )
-        return str(checkpoints[-1].resolve())
+        return resolve_checkpoint_file(args_cli.checkpoint, r"model_.*\.pt\Z")
     if agent_cfg.resume:
         return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
     if isinstance(agent_cfg, RslRlDistillationRunnerCfg):

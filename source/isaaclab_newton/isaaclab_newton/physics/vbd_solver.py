@@ -28,7 +28,7 @@ class VBDSolver(NewtonSolver):
     @classmethod
     def prepare_builder(cls, cfg: VBDSolverCfg, builder: ModelBuilder) -> None:
         """Color the completed builder before allocating the model."""
-        builder.color(include_bending=True, balance_colors=False)
+        builder.color(include_bending=True, balance_colors=True)
 
     def applies_body_forces(self) -> bool:
         return not self.cfg.integrate_with_external_rigid_solver

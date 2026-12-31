@@ -15,6 +15,7 @@ import warp as wp
 
 from ..utils import DelayBuffer, LinearInterpolation
 from ..utils.types import ArticulationActions
+from . import actuator_kernels
 from .actuator_base import ActuatorBase, resolve_joint_parameter
 
 if TYPE_CHECKING:
@@ -33,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 class _DelayedActuator:
     """Shared command history and reset lifecycle for delayed actuator models."""
+
+    capturable: ClassVar[bool] = False  # Masked resets draw delays from Torch's generator, which graphs cannot record
 
     def __init__(self, cfg: DelayedImplicitActuatorCfg | DelayedPDActuatorCfg, *args, **kwargs) -> None:
         self._max_delay = 0 if cfg.max_delay is None else cfg.max_delay
@@ -98,6 +101,7 @@ class ImplicitActuator(ActuatorBase):
     """The configuration for the actuator model."""
 
     is_implicit_model: ClassVar[bool] = True
+    capturable: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -319,6 +323,8 @@ class IdealPDActuator(ActuatorBase):
     cfg: IdealPDActuatorCfg
     """The configuration for the actuator model."""
 
+    capturable: ClassVar[bool] = True
+
     actuator_effort_limit: torch.Tensor
     """Actuator-model effort clipping limit [N or N·m, depending on joint type].
 
@@ -453,24 +459,35 @@ class DCMotor(IdealPDActuator):
         self._vel_at_effort_lim = self.actuator_velocity_limit * (
             1 + self.actuator_effort_limit / self._saturation_effort
         )
+        # Warp views of the motor limits the clip reads; the limits are written in place, so the views stay valid
+        self._motor_limits = tuple(
+            wp.from_torch(limit)
+            for limit in (
+                self._saturation_effort,
+                self._vel_at_effort_lim,
+                self.actuator_velocity_limit,
+                self.actuator_effort_limit,
+            )
+        )
+        # the clipped effort, written in place by a Warp kernel; applied_effort is its Torch view
+        self._applied_effort = wp.zeros((self._num_envs, self.num_joints), dtype=wp.float32, device=self._device)
+        self.applied_effort = wp.to_torch(self._applied_effort)
 
     """
     Helper functions.
     """
 
     def _clip_effort(self, effort: torch.Tensor, joint_vel: torch.Tensor) -> torch.Tensor:
-        # Clamp the local value without modifying the measured joint velocity.
-        joint_vel = torch.clip(joint_vel, min=-self._vel_at_effort_lim, max=self._vel_at_effort_lim)
-        # compute torque limits
-        torque_speed_top = self._saturation_effort * (1.0 - joint_vel / self.actuator_velocity_limit)
-        torque_speed_bottom = self._saturation_effort * (-1.0 - joint_vel / self.actuator_velocity_limit)
-        # -- max limit
-        max_effort = torch.clip(torque_speed_top, max=self.actuator_effort_limit)
-        # -- min limit
-        min_effort = torch.clip(torque_speed_bottom, min=-self.actuator_effort_limit)
-        # clip the torques based on the motor limits
-        clamped = torch.clip(effort, min=min_effort, max=max_effort)
-        return clamped
+        # clip to the torque-speed curve in the Warp kernel the network actuators share; the measured joint velocity
+        # is only read
+        wp.launch(
+            actuator_kernels.clip_dc_motor_effort,
+            dim=(self._num_envs, self.num_joints),
+            inputs=[wp.from_torch(effort), wp.from_torch(joint_vel), *self._motor_limits],
+            outputs=[self._applied_effort],
+            device=self._device,
+        )
+        return self.applied_effort
 
 
 class DelayedPDActuator(_DelayedActuator, IdealPDActuator):

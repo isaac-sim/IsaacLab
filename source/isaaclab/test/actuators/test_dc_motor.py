@@ -176,16 +176,21 @@ def test_dc_motor_clip_with_per_joint_saturation_effort():
 
 
 class _ConstantTorqueLSTM(torch.nn.Module):
-    """LSTM-shaped network that always requests 100 N·m."""
+    """LSTM network that always requests 100 N·m: its torque head has no weights and a bias of 100."""
 
     def __init__(self):
         super().__init__()
         self.lstm = torch.nn.LSTM(input_size=2, hidden_size=4, num_layers=1, batch_first=True)
+        self.linear = torch.nn.Linear(4, 1)
+        with torch.no_grad():
+            self.linear.weight.zero_()
+            self.linear.bias.fill_(100.0)
 
     def forward(
         self, x: torch.Tensor, hc: tuple[torch.Tensor, torch.Tensor]
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
-        return torch.full((x.shape[0], 1), 100.0), hc
+        y, hc = self.lstm(x, hc)
+        return torch.squeeze(self.linear(y)), hc
 
 
 def test_lstm_actuator_clips_with_torque_speed_curve(tmp_path):

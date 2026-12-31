@@ -104,8 +104,8 @@ class ActionTermCfg:
     clip: dict[str, tuple] | None = None
     """Clip range for the processed action (dict of regex expressions). Defaults to None.
 
-    The keys are matched against the joint names for joint action terms and against the action names
-    (:attr:`action_names`) for task-space and non-holonomic action terms.
+    The keys are matched against the term's :attr:`~isaaclab.managers.ActionTerm.action_names`. A binary joint
+    action, whose processed actions are per joint, matches them against the joints it commands.
     """
 
 
@@ -224,12 +224,11 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     """
 
     delay_hold_prob: float = 1.0
-    """Probability of retaining the current lag on each recorded observation sample.
+    """Per-environment probability of keeping the current lag on each recorded sample.
 
-    Defaults to 1.0, keeping the reset-sampled lag for the episode. Zero redraws the lag on every recorded
-    sample. Intermediate values retain the lag independently per environment with this probability,
-    otherwise sampling uniformly from the configured bounds. Holding the lag keeps the latency constant
-    while observation frames continue to advance. Extra reads do not resample the lag.
+    Defaults to 1.0, which keeps the lag drawn at reset for the episode. A lag that is not kept is redrawn
+    uniformly within the bounds. Reads rise toward a higher lag by at most one per sample, so an observation
+    is never older than the previous one, and low values lower the average lag. Extra reads do not resample.
     """
 
     history_length: int = 0

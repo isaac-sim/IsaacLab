@@ -5,16 +5,48 @@
 
 from __future__ import annotations
 
+import gc
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import MISSING, fields
 from typing import Dict, Literal, TypeVar  # noqa: UP035
 
 import gymnasium as gym
 import torch
-from isaaclab_visualizers.kit import KitBackendCfg
 
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
+
+_DEFAULT_GC_THRESHOLDS = (700, 10, 10)  # CPython 3.12 exposes only the current thresholds.
+
+
+@contextmanager
+def batch_startup_gc(*, threshold: int = 20_000) -> Iterator[None]:
+    """Batch young-generation GC during environment construction.
+
+    The threshold is process-wide. Disabled GC and custom thresholds are left alone.
+    On exit, restore the original thresholds unless the caller changed them during construction.
+
+    Args:
+        threshold: Net allocations before a young-generation collection during startup.
+    """
+    thresholds = gc.get_threshold()
+
+    # Respect applications that manage their own garbage collection.
+    if not gc.isenabled() or thresholds != _DEFAULT_GC_THRESHOLDS:
+        yield
+        return
+
+    # Kernel imports and scene construction allocate many long-lived objects.
+    startup_thresholds = (threshold, *thresholds[1:])
+    gc.set_threshold(*startup_thresholds)
+    try:
+        yield
+    finally:
+        if gc.get_threshold() == startup_thresholds:
+            gc.set_threshold(*thresholds)
+
 
 ##
 # Deprecated: ViewerCfg
@@ -46,9 +78,6 @@ class ViewerCfg:
 
     lookat: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """Initial camera target position (in m). Default is (0.0, 0.0, 0.0)."""
-
-    cam_prim_path: str = "/OmniverseKit_Persp"
-    """The camera prim path to record images from. Default is "/OmniverseKit_Persp"."""
 
     resolution: tuple[int, int] = (1280, 720)
     """The resolution (width, height) of the camera. Default is (1280, 720)."""
@@ -93,14 +122,6 @@ def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:
             continue
         cfg.eye, cfg.lookat = tuple(viewer.eye), tuple(viewer.lookat)
         cfg.window.size = tuple(viewer.resolution)
-        if isinstance(cfg.backend, KitBackendCfg):
-            cfg.backend.origin_env_index = viewer.env_index
-            cfg.backend.origin_type = viewer.origin_type
-            if viewer.origin_type in ("asset_root", "asset_body"):
-                cfg.backend.origin_type = "asset"
-                cfg.backend.origin_track_path = viewer.asset_name
-                if viewer.origin_type == "asset_body" and viewer.body_name is not None:
-                    cfg.backend.origin_track_path = f"{viewer.asset_name}/{viewer.body_name}"
 
 
 ##

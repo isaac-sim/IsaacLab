@@ -7,8 +7,8 @@
 
 The caller owns environment preparation. Architecture CI executes all probes
 inside its prepared image, while kit-less image validation runs the state-training probe.
-With ``--run-gpu``, camera training also runs on every other physics and renderer pairing,
-which needs the ``isaacsim`` and ``ov`` extras.
+With ``--run-gpu``, camera training also runs on the other Kit-less physics and renderer pairings,
+which need the ``ov`` extra.
 """
 
 from __future__ import annotations
@@ -46,18 +46,15 @@ _CAMERA_TRAIN_CMD = [
     "2",
 ]
 
-_PHYSICS = ("newton_mjwarp", "newton_kamino", "isaacsim_physx", "ovphysx")
-_RENDERERS = ("newton_warp", "ovrtx", "isaacsim_rtx")
-_KIT = {"isaacsim_physx", "isaacsim_rtx"}
-_KITLESS_ONLY = {"ovphysx", "ovrtx"}
+_PHYSICS = ("newton_mjwarp", "newton_kamino", "ovphysx")
+_RENDERERS = ("newton_warp", "ovrtx")
 
-# Isaac Sim / Kit cannot share a process with OvPhysX or OVRTX (isaaclab.app.sim_launcher.validate_launch),
-# and _CAMERA_TRAIN_CMD already covers newton_mjwarp with newton_warp.
+# Keep the OVRTX probes on one worker so only one process writes the driver cache.
+# _CAMERA_TRAIN_CMD already covers newton_mjwarp with newton_warp.
 _OTHER_CAMERA_PAIRINGS = [
-    pytest.param(physics, renderer, id=f"{physics}-{renderer}")
+    pytest.param(physics, renderer, id=f"{physics}-{renderer}", marks=pytest.mark.xdist_group(renderer))
     for physics, renderer in itertools.product(_PHYSICS, _RENDERERS)
-    if not ({physics, renderer} & _KIT and {physics, renderer} & _KITLESS_ONLY)
-    and (physics, renderer) != ("newton_mjwarp", "newton_warp")
+    if (physics, renderer) != ("newton_mjwarp", "newton_warp")
 ]
 
 
@@ -140,7 +137,7 @@ def test_train_cartpole_camera_on_other_backends(physics: str, renderer: str) ->
     """Verify that camera Cartpole completes short RSL-RL training on one more backend pairing."""
     command = [f"presets={physics},{renderer}" if arg.startswith("presets=") else arg for arg in _CAMERA_TRAIN_CMD]
     # A cold run compiles kernels and shaders before training begins.
-    _run_training(command, timeout=1800)
+    _run_training([*command, "--run_name", f"{physics}-{renderer}"], timeout=1800)
 
 
 if __name__ == "__main__":

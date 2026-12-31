@@ -330,32 +330,23 @@ def set_root_com_pose_to_sim_index(
 def set_root_com_velocity_to_sim_index(
     data: wp.array(dtype=wp.spatial_vectorf),
     env_ids: wp.array(dtype=Any),
-    num_bodies: wp.int32,
     root_com_velocity_w: wp.array(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     sim_env_ids: wp.array(dtype=wp.int32),
 ):
     """Write root COM velocity data to simulation buffers.
 
     This kernel scatters root COM velocities from the partial input array into the cached
-    world-frame buffer at the specified environment indices and zeros the body acceleration
-    buffer to prevent reporting stale values.
+    world-frame buffer at the specified environment indices.
 
     Args:
         data: Input array of root COM spatial velocities. Shape is (num_selected_envs,).
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
-        num_bodies: Input scalar number of bodies per environment.
         root_com_velocity_w: Output array where root COM velocities are written. Shape is (num_envs,).
-        body_acc_w: Output array where body accelerations are zeroed. Shape is
-            (num_envs, num_bodies).
         sim_env_ids: Output int32 environment indices for OVPhysX.
     """
     i = wp.tid()
     env_id = wp.int32(env_ids[i])
     root_com_velocity_w[env_id] = data[i]
-    # Make the acceleration zero to prevent reporting old values
-    for j in range(num_bodies):
-        body_acc_w[env_id, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     sim_env_ids[i] = env_id
 
 
@@ -365,17 +356,15 @@ def set_root_link_velocity_to_sim_index(
     body_com_pose_b: wp.array2d(dtype=wp.transformf),
     link_pose_w: wp.array(dtype=wp.transformf),
     env_ids: wp.array(dtype=Any),
-    num_bodies: wp.int32,
     root_link_velocity_w: wp.array(dtype=wp.spatial_vectorf),
     root_com_velocity_w: wp.array(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     sim_env_ids: wp.array(dtype=wp.int32),
 ):
     """Write root link velocity data to simulation buffers.
 
     This kernel scatters root link velocities from the partial input array into the cached
     world-frame buffer at the specified environment indices, derives the corresponding
-    COM velocity via the lever-arm transform, and zeros the body acceleration buffer.
+    COM velocity via the lever-arm transform.
 
     Args:
         data: Input array of root link spatial velocities. Shape is (num_selected_envs,).
@@ -383,13 +372,10 @@ def set_root_link_velocity_to_sim_index(
             (num_envs, num_bodies). Only the first body (index 0) is used for the root.
         link_pose_w: Input array of root link poses in world frame. Shape is (num_envs,).
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
-        num_bodies: Input scalar number of bodies per environment.
         root_link_velocity_w: Output array where root link velocities are written.
             Shape is (num_envs,).
         root_com_velocity_w: Output array where root COM velocities (derived from link)
             are written. Shape is (num_envs,).
-        body_acc_w: Output array where body accelerations are zeroed.
-            Shape is (num_envs, num_bodies).
         sim_env_ids: Output int32 environment indices for OVPhysX.
     """
     i = wp.tid()
@@ -399,9 +385,6 @@ def set_root_link_velocity_to_sim_index(
     root_com_velocity_w[env_id] = get_link_velocity_in_com_frame_func(
         root_link_velocity_w[env_id], link_pose_w[env_id], body_com_pose_b[env_id, 0]
     )
-    # Make the acceleration zero to prevent reporting old values
-    for j in range(num_bodies):
-        body_acc_w[env_id, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     sim_env_ids[i] = env_id
 
 
@@ -439,11 +422,26 @@ Body-level write kernels (2D — used by RigidObjectCollection).
 
 
 @wp.kernel
+def collection_write_mask(
+    env_mask: wp.array(dtype=wp.bool),
+    body_mask: wp.array(dtype=wp.bool),
+    dynamic: wp.array2d(dtype=wp.bool),
+    selected: wp.array2d(dtype=wp.bool),
+):
+    """Project the Cartesian selection into fused binding order, excluding kinematic velocity rows."""
+    body, env = wp.tid()
+    enabled = env_mask[env] and body_mask[body]
+    if dynamic:
+        enabled = enabled and dynamic[body, env]
+    selected[body, env] = enabled
+
+
+@wp.kernel
 def set_body_link_pose_to_sim(
     data: wp.array2d(dtype=wp.transformf),
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
-    from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_link_pose_w: wp.array2d(dtype=wp.transformf),
     body_link_state_w: wp.array2d(dtype=vec13f),
     body_state_w: wp.array2d(dtype=vec13f),
@@ -455,10 +453,10 @@ def set_body_link_pose_to_sim(
 
     Args:
         data: Input array of body link poses. Shape is (num_envs, num_bodies) or
-            (num_selected_envs, num_selected_bodies) depending on from_mask.
+            (num_selected_envs, num_selected_bodies) for indexed writes.
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
-        from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the binding.
         body_link_pose_w: Output array where body link poses are written.
             Shape is (num_envs, num_bodies).
         body_link_state_w: Output array where body link states are updated (pose portion).
@@ -469,24 +467,13 @@ def set_body_link_pose_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
-    if from_mask:
-        body_link_pose_w[env_id, body_id] = data[env_id, body_id]
-        if body_link_state_w:
-            body_link_state_w[env_id, body_id] = set_state_transforms_func(
-                body_link_state_w[env_id, body_id], data[env_id, body_id]
-            )
-        if body_state_w:
-            body_state_w[env_id, body_id] = set_state_transforms_func(
-                body_state_w[env_id, body_id], data[env_id, body_id]
-            )
-    else:
-        body_link_pose_w[env_id, body_id] = data[i, j]
-        if body_link_state_w:
-            body_link_state_w[env_id, body_id] = set_state_transforms_func(
-                body_link_state_w[env_id, body_id], data[i, j]
-            )
-        if body_state_w:
-            body_state_w[env_id, body_id] = set_state_transforms_func(body_state_w[env_id, body_id], data[i, j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
+    body_link_pose_w[env_id, body_id] = data[i, j]
+    if body_link_state_w:
+        body_link_state_w[env_id, body_id] = set_state_transforms_func(body_link_state_w[env_id, body_id], data[i, j])
+    if body_state_w:
+        body_state_w[env_id, body_id] = set_state_transforms_func(body_state_w[env_id, body_id], data[i, j])
 
 
 @wp.kernel
@@ -495,7 +482,7 @@ def set_body_com_pose_to_sim(
     body_com_pose_b: wp.array2d(dtype=wp.transformf),
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
-    from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_com_pose_w: wp.array2d(dtype=wp.transformf),
     body_link_pose_w: wp.array2d(dtype=wp.transformf),
     body_com_state_w: wp.array2d(dtype=vec13f),
@@ -510,12 +497,12 @@ def set_body_com_pose_to_sim(
 
     Args:
         data: Input array of body COM poses. Shape is (num_envs, num_bodies) or
-            (num_selected_envs, num_selected_bodies) depending on from_mask.
+            (num_selected_envs, num_selected_bodies) for indexed writes.
         body_com_pose_b: Input array of body COM poses in body frame. Shape is
             (num_envs, num_bodies).
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
-        from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the binding.
         body_com_pose_w: Output array where body COM poses are written.
             Shape is (num_envs, num_bodies).
         body_link_pose_w: Output array where body link poses (derived from COM) are written.
@@ -530,16 +517,11 @@ def set_body_com_pose_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
-    if from_mask:
-        body_com_pose_w[env_id, body_id] = data[env_id, body_id]
-        if body_com_state_w:
-            body_com_state_w[env_id, body_id] = set_state_transforms_func(
-                body_com_state_w[env_id, body_id], data[env_id, body_id]
-            )
-    else:
-        body_com_pose_w[env_id, body_id] = data[i, j]
-        if body_com_state_w:
-            body_com_state_w[env_id, body_id] = set_state_transforms_func(body_com_state_w[env_id, body_id], data[i, j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
+    body_com_pose_w[env_id, body_id] = data[i, j]
+    if body_com_state_w:
+        body_com_state_w[env_id, body_id] = set_state_transforms_func(body_com_state_w[env_id, body_id], data[i, j])
     # Get the link pose from com pose
     body_link_pose_w[env_id, body_id] = get_com_pose_in_link_frame_func(
         body_com_pose_w[env_id, body_id], body_com_pose_b[env_id, body_id]
@@ -559,27 +541,23 @@ def set_body_com_velocity_to_sim(
     data: wp.array2d(dtype=wp.spatial_vectorf),
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
-    from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_state_w: wp.array2d(dtype=vec13f),
     body_com_state_w: wp.array2d(dtype=vec13f),
 ):
     """Write body COM velocity data to simulation buffers.
 
     This kernel writes body COM velocities from the input array to the output buffers,
-    optionally updates the corresponding state vectors, and zeros out the body
-    acceleration buffer, for each body in each environment.
+    and optionally updates the corresponding state vectors.
 
     Args:
         data: Input array of body COM spatial velocities. Shape is (num_envs, num_bodies) or
-            (num_selected_envs, num_selected_bodies) depending on from_mask.
+            (num_selected_envs, num_selected_bodies) for indexed writes.
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
-        from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the binding.
         body_com_velocity_w: Output array where body COM velocities are written.
-            Shape is (num_envs, num_bodies).
-        body_acc_w: Output array where body accelerations are zeroed.
             Shape is (num_envs, num_bodies).
         body_state_w: Output array where body states are updated (velocity portion).
             Shape is (num_envs, num_bodies). Can be None if not needed.
@@ -589,24 +567,13 @@ def set_body_com_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
-    if from_mask:
-        body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
-        if body_state_w:
-            body_state_w[env_id, body_id] = set_state_velocities_func(
-                body_state_w[env_id, body_id], data[env_id, body_id]
-            )
-        if body_com_state_w:
-            body_com_state_w[env_id, body_id] = set_state_velocities_func(
-                body_com_state_w[env_id, body_id], data[env_id, body_id]
-            )
-    else:
-        body_com_velocity_w[env_id, body_id] = data[i, j]
-        if body_state_w:
-            body_state_w[env_id, body_id] = set_state_velocities_func(body_state_w[env_id, body_id], data[i, j])
-        if body_com_state_w:
-            body_com_state_w[env_id, body_id] = set_state_velocities_func(body_com_state_w[env_id, body_id], data[i, j])
-    # Make the acceleration zero to prevent reporting old values
-    body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if write_mask and not write_mask[body_id, env_id]:
+        return
+    body_com_velocity_w[env_id, body_id] = data[i, j]
+    if body_state_w:
+        body_state_w[env_id, body_id] = set_state_velocities_func(body_state_w[env_id, body_id], data[i, j])
+    if body_com_state_w:
+        body_com_state_w[env_id, body_id] = set_state_velocities_func(body_com_state_w[env_id, body_id], data[i, j])
 
 
 @wp.kernel
@@ -616,10 +583,9 @@ def set_body_link_velocity_to_sim(
     body_link_pose_w: wp.array2d(dtype=wp.transformf),
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
-    from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_link_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_link_state_w: wp.array2d(dtype=vec13f),
     body_state_w: wp.array2d(dtype=vec13f),
     body_com_state_w: wp.array2d(dtype=vec13f),
@@ -627,25 +593,23 @@ def set_body_link_velocity_to_sim(
     """Write body link velocity data to simulation buffers.
 
     This kernel writes body link velocities from the input array to the output buffers,
-    computes the corresponding COM velocities from the link velocities, optionally updates
-    the corresponding state vectors, and zeros out the body acceleration buffer.
+    computes the corresponding COM velocities from the link velocities, and optionally updates
+    the corresponding state vectors.
 
     Args:
         data: Input array of body link spatial velocities. Shape is (num_envs, num_bodies)
-            or (num_selected_envs, num_selected_bodies) depending on from_mask.
+            or (num_selected_envs, num_selected_bodies) for indexed writes.
         body_com_pose_b: Input array of body COM poses in body frame. Shape is
             (num_envs, num_bodies).
         body_link_pose_w: Input array of body link poses in world frame. Shape is
             (num_envs, num_bodies).
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
-        from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the binding.
         body_link_velocity_w: Output array where body link velocities are written.
             Shape is (num_envs, num_bodies).
         body_com_velocity_w: Output array where body COM velocities (derived from link)
             are written. Shape is (num_envs, num_bodies).
-        body_acc_w: Output array where body accelerations are zeroed.
-            Shape is (num_envs, num_bodies).
         body_link_state_w: Output array where body link states are updated (velocity portion).
             Shape is (num_envs, num_bodies). Can be None if not needed.
         body_state_w: Output array where body states are updated (velocity portion).
@@ -656,18 +620,11 @@ def set_body_link_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
-    if from_mask:
-        body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
-        if body_link_state_w:
-            body_link_state_w[env_id, body_id] = set_state_velocities_func(
-                body_link_state_w[env_id, body_id], data[env_id, body_id]
-            )
-    else:
-        body_link_velocity_w[env_id, body_id] = data[i, j]
-        if body_link_state_w:
-            body_link_state_w[env_id, body_id] = set_state_velocities_func(
-                body_link_state_w[env_id, body_id], data[i, j]
-            )
+    if write_mask and not write_mask[body_id, env_id]:
+        return
+    body_link_velocity_w[env_id, body_id] = data[i, j]
+    if body_link_state_w:
+        body_link_state_w[env_id, body_id] = set_state_velocities_func(body_link_state_w[env_id, body_id], data[i, j])
     # Get the link velocity in the com frame
     body_com_velocity_w[env_id, body_id] = get_link_velocity_in_com_frame_func(
         body_link_velocity_w[env_id, body_id],
@@ -682,8 +639,6 @@ def set_body_link_velocity_to_sim(
         body_state_w[env_id, body_id] = set_state_velocities_func(
             body_state_w[env_id, body_id], body_com_velocity_w[env_id, body_id]
         )
-    # Make the acceleration zero to prevent reporting old values
-    body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 _SET_BODY_LINK_POSE_TO_SIM_DISPATCHER = IndexKernelDispatcher(set_body_link_pose_to_sim, ("env_ids", "body_ids"))
@@ -721,30 +676,6 @@ def set_body_link_velocity_to_sim_kernel(
 """
 Generic buffer-writing kernels (used by Articulation + RigidObject + RigidObjectCollection).
 """
-
-
-@wp.kernel
-def derive_body_acceleration_from_body_com_velocities(
-    body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
-    dt: wp.float32,
-    prev_body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
-    body_acc: wp.array2d(dtype=wp.spatial_vectorf),
-):
-    """Derive body acceleration from body COM velocities.
-
-    This kernel derives body acceleration from body COM velocities using finite differencing.
-
-    Args:
-        body_com_vel: Input array of body COM velocities. Shape is (num_envs, num_bodies).
-        dt: Input time step (scalar) used for finite differencing.
-        prev_body_com_vel: Input/output array of previous body COM velocities. Shape is (num_envs, num_bodies).
-        body_acc: Output array where body accelerations are written. Shape is (num_envs, num_bodies).
-    """
-    i, j = wp.tid()
-    # Compute the acceleration
-    body_acc[i, j] = (body_com_vel[i, j] - prev_body_com_vel[i, j]) / dt
-    # Update the previous body COM velocity
-    prev_body_com_vel[i, j] = body_com_vel[i, j]
 
 
 @wp.kernel
@@ -887,16 +818,12 @@ def set_root_com_pose_to_sim_mask(
 def set_root_com_velocity_to_sim_mask(
     data: wp.array(dtype=wp.spatial_vectorf),
     env_mask: wp.array(dtype=wp.bool),
-    num_bodies: wp.int32,
     root_com_velocity_w: wp.array(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
 ):
-    """Mask-scatter root COM velocities into the cache and zero the dependent body acceleration."""
+    """Mask-scatter root COM velocities into the cache."""
     i = wp.tid()
     if env_mask[i]:
         root_com_velocity_w[i] = data[i]
-        for j in range(num_bodies):
-            body_acc_w[i, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @wp.kernel
@@ -905,10 +832,8 @@ def set_root_link_velocity_to_sim_mask(
     body_com_pose_b: wp.array2d(dtype=wp.transformf),
     link_pose_w: wp.array(dtype=wp.transformf),
     env_mask: wp.array(dtype=wp.bool),
-    num_bodies: wp.int32,
     root_link_velocity_w: wp.array(dtype=wp.spatial_vectorf),
     root_com_velocity_w: wp.array(dtype=wp.spatial_vectorf),
-    body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
 ):
     """Mask-scatter root link velocities into the cache and derive the corresponding COM velocities
     via the lever-arm transform: ``com_lin = link_lin + omega x rot(link_rot, com_offset)``.
@@ -922,8 +847,6 @@ def set_root_link_velocity_to_sim_mask(
         )
         com_lin = wp.spatial_top(data[i]) + wp.cross(ang, lever)
         root_com_velocity_w[i] = wp.spatial_vector(com_lin, ang)
-        for j in range(num_bodies):
-            body_acc_w[i, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 """

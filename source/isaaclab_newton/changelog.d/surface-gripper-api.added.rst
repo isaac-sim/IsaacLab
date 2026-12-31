@@ -1,1 +1,0 @@
-* Implemented the surface-gripper API using Newton's four-pad compliant suction model for single-box parcels, with fixed force/seal thresholds and configurable tool geometry. Seal measurements refresh after completed physics steps.

@@ -15,13 +15,11 @@ import pytest
 import torch
 import warp as wp
 
-pytest.importorskip("isaaclab_isaacsim")
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.renderers import BaseRenderer
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sensors.camera import CameraCfg, CameraISPMode, TiledCameraCfg
+from isaaclab.sensors.camera import CameraCfg, CameraISPMode, ExposureCfg, TiledCameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -61,7 +59,7 @@ class _ScaleProcessor(TensorProcessor):
         _ScaleProcessor.events.append(("close", self._cfg.outputs[0]))
 
 
-def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
+def test_camera_isp_is_resolved_during_construction(caplog):
     """Authored, explicit, and deprecated ISP configurations are ready before physics or renderer initialization."""
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
@@ -71,7 +69,6 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
 
     from pxr import Sdf, UsdGeom
 
-    from isaaclab.renderers import RendererCfg
     from isaaclab.sensors.camera.camera_exposure import has_neutral_exposure
 
     sim_cfg = sim_utils.SimulationCfg(device="cpu", physics=NewtonCfg())
@@ -84,34 +81,25 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
             renderer_cfg=NewtonWarpRendererCfg(),
             tensor_processors=[PpispProcessorCfg(isp_cfg=CameraISPMode.AUTO_CAMERA)],
         )  # fmt: skip
-        authored = instantiate(cfg)
+        # PPISP applies its own exposure, so it requires neutral camera exposure.
+        authored = instantiate(replace(cfg, exposure=ExposureCfg(mode="neutral")), sim)
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             spawned = instantiate(replace(
                 cfg, prim_path="/World/SpawnedCamera", spawn=_SPAWN, tensor_processors=[],
                 isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}),
-            ))  # fmt: skip
-        without_isp = instantiate(replace(cfg, prim_path="/World/PlainCamera", spawn=_SPAWN))
+            ), sim)  # fmt: skip
+        without_isp = instantiate(replace(cfg, prim_path="/World/PlainCamera", spawn=_SPAWN), sim)
         # Deprecated discovery that finds no PPISP attributes leaves the camera's exposure unchanged.
         plain = UsdGeom.Camera.Define(sim.stage, "/World/DiscoveredPlainCamera").GetPrim()
         plain.CreateAttribute("exposure", Sdf.ValueTypeNames.Float).Set(2.0)
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             discovered_plain = instantiate(replace(
                 cfg, prim_path="/World/DiscoveredPlainCamera", tensor_processors=[], isp_cfg=CameraISPMode.AUTO_CAMERA,
-            ))  # fmt: skip
-        rebuilt = instantiate(spawned.cfg)
-        # Isaac RTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
-        # itself is not needed to author the camera.
-        with monkeypatch.context() as patched, pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
-            patched.setattr(
-                type(sim), "get_or_create_backend", lambda self, cfg: SimpleNamespace(cleanup=lambda render_data: None)
-            )
-            rtx = instantiate(replace(
-                cfg, prim_path="/World/RtxCamera", spawn=_SPAWN, tensor_processors=[],
-                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="isaac_rtx"),
-            ))  # fmt: skip
+            ), sim)  # fmt: skip
+        rebuilt = instantiate(spawned.cfg, sim)
         # isp_cfg next to a PpispProcessorCfg would run PPISP twice, so camera construction rejects it.
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"), pytest.raises(ValueError, match="twice"):
-            instantiate(replace(cfg, isp_cfg=PpispCfg()))
+            instantiate(replace(cfg, isp_cfg=PpispCfg()), sim)
 
         assert authored.cfg.tensor_processors[0].isp_cfg.inputs["responsivity"] == 3.0
         assert spawned.cfg.tensor_processors[0].isp_cfg.inputs["exposureOffset"] == 2.0
@@ -122,12 +110,9 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
         removed = [record.getMessage() for record in caplog.records if "runs without PPISP" in record.getMessage()]
         assert len(removed) == 1 and "/World/PlainCamera" in removed[0]
         assert cfg.tensor_processors[0].isp_cfg is CameraISPMode.AUTO_CAMERA
-        assert prim.GetAttribute("exposure").Get() == 2.0  # The default exposure keeps the authored value.
-        # Newton applies no camera exposure, so the deprecated path leaves it alone, as it did before.
-        assert spawned.cfg.exposure.mode == "default"
-        assert not has_neutral_exposure(sim.stage.GetPrimAtPath("/World/SpawnedCamera"))
-        assert rtx.cfg.exposure.mode == "neutral"
-        assert has_neutral_exposure(sim.stage.GetPrimAtPath("/World/RtxCamera"))
+        # Every renderer applies the camera's exposure, so the deprecated path neutralizes it.
+        assert spawned.cfg.exposure.mode == "neutral"
+        assert has_neutral_exposure(sim.stage.GetPrimAtPath("/World/SpawnedCamera"))
         assert discovered_plain.cfg.exposure.mode == "default" and discovered_plain.cfg.tensor_processors == []
         assert plain.GetAttribute("exposure").Get() == 2.0
         assert all(not camera.is_initialized for camera in (authored, spawned, without_isp))
@@ -145,8 +130,6 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
     from isaaclab_ppisp import PpispCfg, PpispProcessorCfg
 
-    from isaaclab.sensors.camera import ExposureCfg
-
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(device="cpu", physics=NewtonCfg())) as sim:
         # Construction authors USD and validates configs; this test does not render.
         monkeypatch.setattr(
@@ -157,17 +140,17 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
             renderer_cfg=OVRTXRendererCfg(async_rendering=True), exposure=ExposureCfg(mode="neutral"),
             tensor_processors=[PpispProcessorCfg(isp_cfg=PpispCfg())],
         )  # fmt: skip
-        explicit = instantiate(cfg)
+        explicit = instantiate(cfg, sim)
         legacy_cfg = replace(cfg, prim_path="/World/LegacyCamera", tensor_processors=[], isp_cfg=PpispCfg())
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
-            legacy = instantiate(legacy_cfg)
+            legacy = instantiate(legacy_cfg, sim)
         assert len(explicit.cfg.tensor_processors) == len(legacy.cfg.tensor_processors) == 1
         assert explicit.cfg.renderer_cfg.async_rendering and legacy.cfg.renderer_cfg.async_rendering
 
 
 @contextlib.contextmanager
 def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
-    """Yield an unlit Newton camera above a cube in each environment, and a function that captures ``rgb_hdr``."""
+    """Yield the mounted Newton camera, an ``rgb_hdr`` capture function, and their scene."""
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -188,7 +171,7 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
             ),
         )
         scene_cfg.camera = CameraCfg(
-            prim_path="{ENV_REGEX_NS}/Camera",
+            prim_path="{ENV_REGEX_NS}/Cube/Camera",
             width=32,
             height=32,
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 2.0), convention="opengl"),
@@ -196,17 +179,17 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
             renderer_cfg=NewtonWarpRendererCfg(enable_ambient_lighting=False, create_default_light=False),
             **camera_kwargs,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         camera = scene["camera"]
         sim.reset()
 
         def capture() -> np.ndarray:
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.get_physics_dt())
             camera.update(sim.get_physics_dt(), force_recompute=True)
             return camera.data.output["rgb_hdr"].warp.numpy()
 
-        yield camera, capture
+        yield camera, capture, scene
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -227,16 +210,36 @@ def test_camera_tensor_processors_chain_and_replace_render_outputs(device):
         data_types=["rgb_hdr", "bounding_box_3d"], background_color=(0.25, 0.5, 0.75), tensor_processors=processors
     )
     background = np.array([0.050876088, 0.21404114, 0.52252155])
-    with _newton_cube_scene(device, 2, **camera_kwargs) as (camera, capture):
+    with _newton_cube_scene(device, 2, **camera_kwargs) as (camera, capture, scene):
         # Later captures read the new render rather than the published replacement.
         for _ in range(2):
             np.testing.assert_allclose(capture()[:, 0, 0], [2 * background] * 2, atol=1e-6)
         # env_mask reaches each processor once per capture with one flag per environment.
         assert set(camera.data.output) == set(camera.data.info) == {"rgb_hdr", "bounding_box_3d"}
         assert _ScaleProcessor.masks == [[True, True]] * 4
+        positions = camera.data.pos_w.torch.clone()
         camera.reset(env_ids=[1])
         assert _ScaleProcessor.events == [("reset", "bounding_box_3d", [1]), ("reset", "rgb_hdr", [1])]
-    assert _ScaleProcessor.events[2:] == [("close", "bounding_box_3d"), ("close", "rgb_hdr")]
+
+        # A sensor reset precedes the reset event that moves its parent. Only that camera
+        # adopts the new pose; ordinary parent motion leaves frozen camera poses unchanged.
+        poses = scene["cube"].data.root_link_pose_w.torch.clone()
+        poses[:, 2] += 1.0
+        scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
+        capture()
+        positions[1, 2] += 1.0
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        poses[:, 2] += 1.0
+        scene["cube"].write_root_pose_to_sim_index(root_pose=poses)
+        capture()
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        camera.reset()
+        camera.set_world_poses(positions[:1], env_ids=[0])
+        capture()
+        positions[1, 2] += 1.0
+        torch.testing.assert_close(camera.data.pos_w.torch, positions)
+        _ScaleProcessor.events.clear()
+    assert _ScaleProcessor.events == [("close", "bounding_box_3d"), ("close", "rgb_hdr")]
 
 
 @pytest.mark.parametrize("background", [None, (0.25, 0.5, 0.75)])
@@ -244,7 +247,7 @@ def test_camera_tensor_processors_chain_and_replace_render_outputs(device):
 def test_newton_hdr_background_preserves_unlit_geometry(background, device):
     """HDR misses use linear background color while unlit geometry remains black, including graph replay."""
     expected = (0.0, 0.0, 0.0) if background is None else (0.050876088, 0.21404114, 0.52252155)
-    with _newton_cube_scene(device, 1, data_types=["rgb_hdr"], background_color=background) as (_, capture):
+    with _newton_cube_scene(device, 1, data_types=["rgb_hdr"], background_color=background) as (_, capture, _):
         for _ in range(2):
             pixels = capture()[0]
             np.testing.assert_allclose(pixels[16, 16], 0.0, atol=1e-6)
@@ -256,7 +259,6 @@ def test_newton_hdr_background_preserves_unlit_geometry(background, device):
     [
         ("colorize_semantic_segmentation", False),
         ("colorize_instance_segmentation", False),
-        ("colorize_instance_id_segmentation", False),
         ("semantic_filter", ["class"]),
         ("semantic_segmentation_mapping", {"class:cube": (1, 2, 3, 4)}),
         ("depth_clipping_behavior", "max"),
@@ -354,7 +356,6 @@ def test_newton_warp_supported_output_types_key_set():
     renderer.cfg = NewtonWarpRendererCfg()
     specs = renderer.supported_output_types()
 
-    assert specs == renderer.cfg.supported_output_types()
     assert set(specs.keys()) == {
         RenderBufferKind.RGB,
         RenderBufferKind.RGBA,
@@ -370,8 +371,8 @@ def test_newton_warp_supported_output_types_key_set():
     assert specs[RenderBufferKind.RGB_HDR] == RenderBufferSpec(3, wp.float32)
 
 
-def test_camera_cfg_rejects_outputs_unsupported_by_renderer():
-    """Camera config validation rejects output types absent from the renderer contract and accepts supported ones."""
+def test_camera_cfg_validates_render_settings_and_outputs():
+    """Camera config validation rejects malformed settings and unsupported outputs before startup."""
     pytest.importorskip("isaaclab_newton")
     from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
@@ -402,6 +403,9 @@ def test_camera_cfg_rejects_outputs_unsupported_by_renderer():
     # A bare name is neither a class nor an import string, so it would fail only at the first capture.
     with pytest.raises(ValueError, match="import string"):
         validate(make_cfg("rgb_hdr", TensorProcessorCfg(func="ShadeDepth", inputs=["rgb_hdr"], outputs=["rgb"])))
+
+    # A Warp camera has no backend-specific camera settings.
+    assert make_cfg("rgb_hdr").render_settings is None
 
 
 def test_camera_processors_allow_async_rendering():
@@ -449,13 +453,13 @@ def test_newton_warp_wraps_requested_rgb_hdr_output():
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
     wp.init()
-    from isaaclab_newton.renderers.newton_warp_renderer import RenderData
+    from isaaclab_newton.renderers.newton_warp_renderer import NewtonCameraRenderData
 
     from isaaclab.utils.warp.proxy_array import ProxyArray
 
     fake_model = SimpleNamespace(world_count=2, device="cpu")
     camera_cfg = CameraCfg(width=4, height=3, prim_path="/World/Camera", spawn=_SPAWN)
-    render_data = RenderData(fake_model, SimpleNamespace(cfg=camera_cfg))
+    render_data = NewtonCameraRenderData(fake_model, SimpleNamespace(cfg=camera_cfg))
     hdr_proxy = ProxyArray(wp.zeros((2, 3, 4, 3), dtype=wp.float32, device="cpu"))
 
     render_data.set_outputs({str(RenderBufferKind.RGB_HDR): hdr_proxy})

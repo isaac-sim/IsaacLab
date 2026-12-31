@@ -52,13 +52,13 @@ uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
 
 # NP: Newton-trained checkpoint replayed in PhysX.
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 ```
 
 Setting only `joint_ordering` leaves bodies in backend order and mismatches any body-indexed observation.
 
-A checkpoint trained in PhysX without `physx` uses Isaac Sim PhysX's own order, which can differ from `physx`. Replay it with explicit `joint_ordering` and `body_ordering` lists recorded from a PhysX run without an ordering, on the same asset and Isaac Sim version. The lists must match the target backend's names exactly; Humanoid-AMP's multi-axis joints and body names repeated on Newton cannot be replayed this way.
+A checkpoint trained in PhysX without `physx` uses PhysX's own order, which can differ from `physx`. Replay it with explicit `joint_ordering` and `body_ordering` lists recorded from a PhysX run without an ordering, on the same asset and PhysX version. The lists must match the target backend's names exactly; Humanoid-AMP's multi-axis joints and body names repeated on Newton cannot be replayed this way.
 
 | Task | Override needed | Native order |
 | --- | --- | --- |
@@ -107,10 +107,10 @@ Use plausible ranges around a corrected nominal model. Use curriculum only when 
 Generic command pattern:
 
 ```bash
-uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=isaacsim_physx \
+uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=ovphysx \
   env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/physx_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/physx_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
   --checkpoint /absolute/path/to/physx_checkpoint.pt physics=newton_mjwarp \
@@ -120,7 +120,7 @@ uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=newton_mjwar
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
   --checkpoint /absolute/path/to/newton_checkpoint.pt physics=newton_mjwarp
 uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=isaacsim_physx \
+  --checkpoint /absolute/path/to/newton_checkpoint.pt physics=ovphysx \
   env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 ```
 

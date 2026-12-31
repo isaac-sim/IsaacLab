@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, NVIDIA_NUCLEUS_DIR, retrieve_file_path
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +30,9 @@ BACKGROUNDS = ("Scene Sky", "Solid Color")
 """Background choices: the scene's dome light, or one color."""
 
 SKY_TEXTURES = {
-    "Cloudy: Abandoned Parking": f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/abandoned_parking_4k.hdr",
-    "Cloudy: Evening Road": f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/evening_road_01_4k.hdr",
-    "Cloudy: Lakeside": f"{NVIDIA_NUCLEUS_DIR}/Assets/Skies/Cloudy/lakeside_4k.hdr",
+    "Cloudy: Abandoned Parking": f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Cloudy/abandoned_parking_4k.hdr",
+    "Evening: Evening Road": f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Evening/evening_road_01_4k.hdr",
+    "Cloudy: Lakeside": f"{ISAAC_NUCLEUS_DIR}/Environments/Skies/Cloudy/lakeside_4k.hdr",
     "Clear: Kloofendal": f"{ISAAC_NUCLEUS_DIR}/Materials/Textures/Skies/PolyHaven/kloofendal_43d_clear_puresky_4k.hdr",
 }
 """Outdoor sky textures that Isaac Lab tasks already use for dome lights, by display name."""
@@ -152,7 +152,7 @@ class RtxAppearance:
     @property
     def available(self) -> bool:
         """Whether the renderer accepts attribute writes; the shared-stage path does not yet."""
-        return not self._renderer._use_ovstage and self._renderer.backend.renderer is not None
+        return not self._renderer.backend.cfg.use_ovstage and self._renderer.backend.renderer is not None
 
     def _write(self, paths: list[str], attribute: str, tensor: Any, **kwargs: Any) -> bool:
         from ovrtx import PrimMode

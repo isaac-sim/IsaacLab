@@ -39,8 +39,8 @@ class LinearInterpolation:
             ValueError: If the input tensor x is not sorted in ascending order.
         """
         # make sure that input tensors are 1D of size (num_samples,)
-        self._x = x.view(-1).clone().to(device=device)
-        self._y = y.view(-1).clone().to(device=device)
+        self._x = x.to(device=device).clone(memory_format=torch.contiguous_format).view(-1)
+        self._y = y.to(device=device).clone(memory_format=torch.contiguous_format).view(-1)
 
         # make sure sizes are correct
         if self._x.numel() == 0:
@@ -62,23 +62,16 @@ class LinearInterpolation:
         """
         # serialize q; reshape also supports non-contiguous query tensors
         q_1d = q.reshape(-1)
-        # Number of elements in the x that are strictly smaller than query points (use int32 instead of int64)
-        num_smaller_elements = torch.sum(self._x.unsqueeze(1) < q_1d.unsqueeze(0), dim=0, dtype=torch.int)
+        # index of the first sample with x >= q; queries outside the samples clamp to a boundary sample
+        index = torch.searchsorted(self._x, q_1d)
+        lower = (index - 1).clamp(min=0)
+        upper = index.clamp(max=self._x.numel() - 1)
 
-        # The index pointing to the first element in x such that x[lower_bound_i] < q_i
-        # If a point is smaller that all x elements, it will assign 0
-        lower_bound = torch.clamp(num_smaller_elements - 1, min=0)
-        # The index pointing to the first element in x such that x[upper_bound_i] >= q_i
-        # If a point is greater than all x elements, it will assign the last elements' index
-        upper_bound = torch.clamp(num_smaller_elements, max=self._x.numel() - 1)
-
-        # compute the weight as: (q_i - x_lb) / (x_ub - x_lb)
-        weight = (q_1d - self._x[lower_bound]) / (self._x[upper_bound] - self._x[lower_bound])
-        # If a point is out of bounds assign weight 0.0
-        weight[upper_bound == lower_bound] = 0.0
-
-        # Perform linear interpolation
-        fq = self._y[lower_bound] + weight * (self._y[upper_bound] - self._y[lower_bound])
+        # weight (q - x_lb) / (x_ub - x_lb), masked before dividing so extrapolated queries have finite gradients
+        x_lower, x_upper = self._x[lower], self._x[upper]
+        extrapolated = lower == upper
+        weight = (q_1d - x_lower).masked_fill(extrapolated, 0) / (x_upper - x_lower).masked_fill(extrapolated, 1)
+        fq = self._y[lower] + weight * (self._y[upper] - self._y[lower])
 
         # deserialize fq
         fq = fq.reshape(q.shape)

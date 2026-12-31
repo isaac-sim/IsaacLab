@@ -21,6 +21,8 @@ from .base_pva_data import BasePvaData
 from .kernels import pva_reset_kernel
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .pva_cfg import PvaCfg
 
 
@@ -62,10 +64,8 @@ class BasePva(SensorBase):
     supported_data_types: ClassVar[frozenset[str]] = frozenset({"pose"})
     """Output groups implemented by the concrete backend; extensions may add groups."""
 
-    def __init__(self, cfg: PvaCfg):
+    def __init__(self, cfg: PvaCfg, sim: SimulationContext):
         # Validate before SensorBase registers callbacks or enables debug visualization.
-        self._initialize_handle = self._invalidate_initialize_handle = self._prim_deletion_handle = None
-        self._debug_vis_handle = None
         requested = frozenset(cfg.data_types)
         unsupported = requested - self.supported_data_types
         if unsupported:
@@ -74,7 +74,7 @@ class BasePva(SensorBase):
             raise ValueError("PVA data_types must include 'pose'")
         if cfg.debug_vis and "acceleration" not in requested:
             raise ValueError("PVA debug visualization requires the 'acceleration' output")
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties

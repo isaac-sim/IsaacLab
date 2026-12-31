@@ -18,6 +18,7 @@ from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import GenericActionIODescriptor, _warn_io_descriptors_deprecated
 from ..utils import index_fill_, instantiate
+from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ActionTermCfg
 
@@ -62,18 +63,8 @@ class ActionTerm(ManagerTermBase):
         self._IO_descriptor = GenericActionIODescriptor()
         self._export_IO_descriptor = True
 
-        # add handle for debug visualization (this is set to a valid handle inside set_debug_vis)
-        self._debug_vis_handle = None
         # set initial state of debug visualization
         self.set_debug_vis(self.cfg.debug_vis)
-
-    def __del__(self):
-        """Unsubscribe from the callbacks."""
-        env = getattr(self, "_env", None)
-        sim = getattr(env, "sim", None)
-        registry = getattr(sim, "vis_marker_registry", None)
-        if registry is not None:
-            registry.clear_debug_vis_callback(self)
 
     """
     Properties.
@@ -84,6 +75,15 @@ class ActionTerm(ManagerTermBase):
     def action_dim(self) -> int:
         """Dimension of the action term."""
         raise NotImplementedError
+
+    @property
+    def action_names(self) -> list[str] | None:
+        """Names of the action components, in the order of the action vector, or None if the term leaves them unnamed.
+
+        Joint and tendon action terms name each component by its resolved joint or tendon, and task-space terms by its
+        coordinate, such as ``pos_x``.
+        """
+        return None
 
     @property
     @abstractmethod
@@ -147,13 +147,10 @@ class ActionTerm(ManagerTermBase):
 
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self._env.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True
@@ -460,13 +457,7 @@ class ActionManager(ManagerBase):
         self._term_names: list[str] = []
         self._terms: dict[str, ActionTerm] = {}
 
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        # parse action terms from the config
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             # check if term config is None
             if term_cfg is None:
                 continue

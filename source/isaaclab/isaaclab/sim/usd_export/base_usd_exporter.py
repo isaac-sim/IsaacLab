@@ -294,11 +294,13 @@ class BaseUsdExporter(ABC):
     Operations.
     """
 
-    def export(self, path: str) -> str:
+    def export(self, path: str, localize_assets: bool = False) -> str:
         """Write the environment to a USD file.
 
         Args:
             path: Destination USD file.
+            localize_assets: Whether to download remote assets into ``<name>_files/`` next to the file and reference
+                the downloads, for an import that reads local files only, such as Newton's. Defaults to False.
 
         Returns:
             The destination path.
@@ -325,9 +327,12 @@ class BaseUsdExporter(ABC):
         # The file names remote assets where the stage composed their cached copies; no stage composes this copy.
         exported = Sdf.Layer.CreateAnonymous(".usda")
         exported.TransferContent(layer)
-        self._make_asset_paths_portable(exported, path)
+        self._make_asset_paths_portable(exported, path, warn=not localize_assets)
         if not exported.Export(path):
             raise RuntimeError(f"Could not write USD to '{path}'.")
+        if localize_assets:
+            # A copy of the file that references downloads of its remote assets.
+            os.replace(retrieve_file_path(path, download_dir=os.path.splitext(path)[0] + "_files"), path)
         return path
 
     @abstractmethod
@@ -478,16 +483,16 @@ class BaseUsdExporter(ABC):
             logger.warning(f"Actuators without a USD drive equivalent stay Newton actuator prims: {kept}.")
         return result
 
-    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str):
+    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, warn: bool = True):
         """Reference the source of cached remote assets, and keep files the run wrote to the temporary directory."""
         # Cached copies of remote assets exist only on this machine; reference their source instead.
         UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
         remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
-        if remote:
+        if remote and warn:
             logger.warning(
                 "The export references remote assets; an import opens them only with a resolver that fetches them, such"
-                f" as Isaac Sim's, or after they are copied locally: {remote}."
+                f" as Isaac Sim's, or after export_usd_localize_assets downloads them: {remote}."
             )
 
     @staticmethod

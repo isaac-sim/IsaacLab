@@ -6,6 +6,7 @@
 """Test cases for MP4 to HDF5 conversion script."""
 
 import os
+import sys
 import tempfile
 
 import cv2
@@ -187,43 +188,34 @@ class TestMP4ToHDF5:
             with pytest.raises(ValueError, match="No frames could be read"):
                 process_video_and_demo(f_in, f_out, video_path, 0, 1)
 
-    def test_main_function(self, temp_hdf5_file, temp_videos_dir, temp_output_file):
-        """Test the main function."""
-        # Mock command line arguments
-        import sys
-
-        original_argv = sys.argv
-        sys.argv = [
-            "mp4_to_hdf5.py",
-            "--input_file",
-            temp_hdf5_file,
-            "--videos_dir",
-            temp_videos_dir[0],
-            "--output_file",
-            temp_output_file,
-        ]
-
-        try:
-            main()
-
-            # Check if output file was created with correct data
-            with h5py.File(temp_output_file, "r") as f:
-                # Check if original demos were copied
-                assert "data/demo_0" in f
-                assert "data/demo_1" in f
-
-                # Check if new demos were created
-                assert "data/demo_2" in f
-                assert "data/demo_3" in f
-
-                # Check data in new demos
-                for demo_id in [2, 3]:
-                    assert f"data/demo_{demo_id}/actions" in f
-                    assert f"data/demo_{demo_id}/obs/eef_pos" in f
-                    assert f"data/demo_{demo_id}/obs/eef_quat" in f
-                    assert f"data/demo_{demo_id}/obs/gripper_pos" in f
-                    assert f"data/demo_{demo_id}/obs/table_cam" in f
-                    assert f"data/demo_{demo_id}/obs/wrist_cam" in f
-        finally:
-            # Restore original argv
-            sys.argv = original_argv
+    @pytest.mark.parametrize("version", [None, 1])
+    def test_main_function(self, temp_hdf5_file, temp_videos_dir, temp_output_file, monkeypatch, version):
+        with h5py.File(temp_hdf5_file, "r+") as source:
+            source.attrs.pop("format_version", None)
+            if version is not None:
+                source.attrs["format_version"] = version
+            source.attrs["provenance"] = "original"
+            source["data/demo_0"].attrs.pop("num_samples", None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "mp4_to_hdf5.py",
+                "--input_file",
+                temp_hdf5_file,
+                "--videos_dir",
+                temp_videos_dir[0],
+                "--output_file",
+                temp_output_file,
+            ],
+        )
+        main()
+        with h5py.File(temp_output_file) as output, h5py.File(temp_hdf5_file) as source:
+            assert output.attrs.get("format_version") == version
+            assert output.attrs["provenance"] == "original"
+            assert output["data"].attrs["total"] == 40
+            assert list(output["data"]) == ["demo_0", "demo_1", "demo_2", "demo_3"]
+            for index in range(4):
+                np.testing.assert_array_equal(
+                    output[f"data/demo_{index}/actions"], source[f"data/demo_{index % 2}/actions"]
+                )

@@ -191,6 +191,8 @@ def test_gravity_selectors_preserve_global_world(event_env: ManagerBasedEnv):
         (slice(1, None, 2), [1, 3]),
         (slice(-2, None), [2, 3]),
         (torch.tensor([1, 3], dtype=torch.int32, device=env.device), [1, 3]),
+        (torch.tensor([True, False, True, False], device=env.device), [0, 2]),
+        ([True, False, True, False], [0, 2]),
         (slice(0, 0), []),
     ):
         gravity.copy_(original)
@@ -198,19 +200,20 @@ def test_gravity_selectors_preserve_global_world(event_env: ManagerBasedEnv):
         expected = original.clone()
         expected[rows] = torch.tensor([1.0, 2.0, 3.0], device=env.device)
         torch.testing.assert_close(gravity, expected)
+    baseline = torch.tensor(env.sim.cfg.gravity, dtype=gravity.dtype, device=env.device)
     gravity.copy_(original)
     bounds = ([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
     selection = torch.tensor([1], device=env.device)
     for _ in range(2):
         term(env, selection, bounds, operation="add")
     expected = original.clone()
-    expected[1] += torch.tensor([2.0, 4.0, 6.0], device=env.device)
+    expected[1] = baseline + torch.tensor([1.0, 2.0, 3.0], device=env.device)
     torch.testing.assert_close(gravity, expected)
     bounds[0][:] = [2.0, 2.0, 2.0]
     bounds[1][:] = [2.0, 2.0, 2.0]
     for _ in range(2):
         term(env, selection, bounds, operation="scale")
-    expected[1] *= 4
+    expected[1] = baseline * 2.0
     torch.testing.assert_close(gravity, expected)
     gravity.copy_(original)
 
@@ -321,48 +324,3 @@ def test_configured_kamino_material_term_samples_per_environment(event_env: Mana
     env.event_manager.apply(mode="reset", env_ids=torch.tensor([1], device=env.device), global_env_step_count=0)
     torch.testing.assert_close(friction[untouched], original[untouched])
     assert ((friction[selected] >= 0.5) & (friction[selected] <= 1.0)).all()
-
-
-@pytest.mark.parametrize("event_env", [KaminoPADMMSolverCfg(use_collision_detector=True)], indirect=True)
-def test_kamino_material_groups_persist(event_env: ManagerBasedEnv):
-    env = event_env
-    model = env.sim.backend_manager.backend.model
-    friction = wp.to_torch(model.shape_material_mu)
-    restitution = wp.to_torch(model.shape_material_restitution)
-    shape_bodies = wp.to_torch(model.shape_body).tolist()
-    selected = torch.tensor(
-        [
-            [
-                index
-                for index, body in enumerate(shape_bodies)
-                if model.body_label[body].endswith(f"/env_{row}/Robot/right_tip")
-            ]
-            for row in range(env.num_envs)
-        ],
-        device=env.device,
-    )
-    friction[selected] = 0.4
-    restitution[selected] = torch.tensor([0.1, 0.1, 0.2, 0.2, 0.2], device=env.device)
-    untouched = torch.ones(len(friction), dtype=torch.bool, device=env.device)
-    untouched[selected] = False
-    original_friction = friction.clone()
-    original_restitution = restitution.clone()
-    params = {
-        "asset_cfg": SceneEntityCfg("robot", body_ids=[0]),
-        "static_friction_range": (0.5, 1.0),
-        "dynamic_friction_range": (0.0, 0.0),
-        "restitution_range": (0.3, 0.9),
-        "num_buckets": 1,
-    }
-    term = randomize_rigid_body_material(EventTermCfg(func=randomize_rigid_body_material, params=params), env)
-    for _ in range(2):
-        term(env, torch.tensor([1], device=env.device), **params)
-        for values, original in ((friction, original_friction), (restitution, original_restitution)):
-            torch.testing.assert_close(values[untouched], original[untouched])
-            groups = values[selected]
-            torch.testing.assert_close(groups, groups[0].expand_as(groups))
-            torch.testing.assert_close(groups[:, 0], groups[:, 1])
-            assert not torch.equal(groups[:, 0], groups[:, 2])
-        # Equal sampled values must not merge the original material groups.
-        friction[selected] = 0.7
-        restitution[selected] = 0.6

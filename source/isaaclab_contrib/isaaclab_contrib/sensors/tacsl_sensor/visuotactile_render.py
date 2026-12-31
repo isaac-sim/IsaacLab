@@ -9,10 +9,10 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
 import scipy
 import torch
+from PIL import Image
 
 from isaaclab.utils.assets import retrieve_file_path
 
@@ -33,7 +33,7 @@ def compute_tactile_shear_image(
     """Visualize the tactile shear field.
 
     This function creates a visualization of tactile forces using arrows to represent shear forces
-    and color coding to represent normal forces. The thresholds are used to normalize forces for
+    and color coding to represent compression. The thresholds are used to normalize forces for
     visualization, chosen empirically to provide clear visual representation.
 
     Args:
@@ -46,6 +46,8 @@ def compute_tactile_shear_image(
     Returns:
         Image visualizing the tactile shear forces. Shape: (H * resolution, W * resolution, 3).
     """
+    import cv2
+
     nrows = tactile_normal_force.shape[0]
     ncols = tactile_normal_force.shape[1]
 
@@ -57,12 +59,9 @@ def compute_tactile_shear_image(
             loc0_y = col * resolution + resolution // 2
             loc1_x = loc0_x + tactile_shear_force[row, col][0] / shear_force_threshold * resolution
             loc1_y = loc0_y + tactile_shear_force[row, col][1] / shear_force_threshold * resolution
-            normalized_normal_force = float(tactile_normal_force[row][col]) / normal_force_threshold
-            color = (
-                0.0,
-                max(0.0, 1.0 - normalized_normal_force),
-                min(1.0, normalized_normal_force),
-            )
+            compression = max(0.0, float(tactile_normal_force[row, col]))
+            intensity = min(1.0, compression / normal_force_threshold)
+            color = (0.0, 1.0 - intensity, intensity)
 
             cv2.arrowedLine(
                 imgs_tactile, (int(loc0_y), int(loc0_x)), (int(loc1_y), int(loc1_x)), color, 6, tipLength=0.4
@@ -84,12 +83,12 @@ def compute_penetration_depth(
             see https://dspace.mit.edu/handle/1721.1/114627).
 
     Returns:
-        Upsampled image visualizing the penetration depth. Shape: (H * resolution, W * resolution).
+        Upsampled image visualizing the penetration depth, with values in [0, 1].
+        Shape: (H * resolution, W * resolution).
     """
-    # penetration_depth_img_upsampled = penetration_depth.repeat(resolution, 0).repeat(resolution, 1)
-    penetration_depth_img_upsampled = np.kron(penetration_depth_img, np.ones((resolution, resolution)))
-    penetration_depth_img_upsampled = np.clip(penetration_depth_img_upsampled, 0.0, 1.0) * depth_multiplier
-    return penetration_depth_img_upsampled
+    depth = np.multiply(penetration_depth_img, depth_multiplier, dtype=np.float64)
+    image = np.clip(depth, 0.0, 1.0)
+    return image.repeat(resolution, axis=0).repeat(resolution, axis=1)
 
 
 class GelsightRender:
@@ -131,7 +130,8 @@ class GelsightRender:
                 f"Data dir: {self.cfg.sensor_data_dir_name}"
             )
 
-        self.background = cv2.cvtColor(cv2.imread(bg_path), cv2.COLOR_BGR2RGB)
+        with Image.open(bg_path) as image:
+            self.background = np.array(image.convert("RGB"))
 
         # Load calibration data directly
         calib_data = np.load(calib_path)

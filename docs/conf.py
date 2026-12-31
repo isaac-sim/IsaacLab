@@ -30,10 +30,10 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental/isaaclab_tasks_experimental"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim/isaaclab_isaacsim"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton/isaaclab_newton"))
+sys.path.insert(0, os.path.abspath("../source/isaaclab_neural"))
+sys.path.insert(0, os.path.abspath("../source/isaaclab_neural/isaaclab_neural"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_experimental/isaaclab_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_rl"))
@@ -64,15 +64,15 @@ with open(os.path.join(os.path.dirname(__file__), "..", "VERSION")) as f:
 
 # Default development branch referenced by installation documentation.
 isaaclab_latest_branch = os.getenv("ISAACLAB_LATEST_BRANCH", "main")
-isaaclab_wheel_version = "3.0.0"
-isaaclab_wheel_source_tag = "v3.0.0"
+isaaclab_wheel_version = "3.1.0"
+isaaclab_wheel_source_tag = "v3.1.0"
 
 
 def _read_pinned_versions() -> dict:
     """Read the ``[tool.isaaclab.versions]`` table from the root pyproject.
 
     This table is the single source of truth for externally-pinned versions
-    (Isaac Sim, the torch stack, the OV renderer/physics wheels).
+    (the torch stack, the OV renderer/physics wheels).
     """
     pyproject = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
     with open(pyproject, "rb") as f:
@@ -82,7 +82,6 @@ def _read_pinned_versions() -> dict:
 # Pinned external versions referenced by the installation docs. Shared with the
 # ``isaaclab_docs`` extension via config values of the same name.
 _pinned_versions = _read_pinned_versions()
-isaacsim_version = _pinned_versions["isaacsim"]
 torch_version = _pinned_versions["torch"]
 torchvision_version = _pinned_versions["torchvision"]
 ovrtx_version = _pinned_versions["ovrtx"]
@@ -91,7 +90,6 @@ ovphysx_version = _pinned_versions["ovphysx"]
 
 # Short version strings used in external documentation URLs and badges.
 torch_docs_version = ".".join(torch_version.split(".")[:2])  # e.g. "2.11"
-isaacsim_docs_version = ".".join(isaacsim_version.split(".")[:3])  # e.g. "6.2.0"
 # The rendered OVRTX docs are unversioned, so link its docs sources at the pinned release tag, e.g. "v0.5.1".
 ovrtx_docs_ref = f"v{'.'.join(ovrtx_version.split('.')[:3])}" if ovrtx_version[0].isdigit() else "main"
 
@@ -101,7 +99,6 @@ copybutton_selector = "div.highlight pre"
 rst_prolog = f"""
 .. |isaaclab_latest_branch| replace:: {isaaclab_latest_branch}
 .. |isaaclab_wheel_version| replace:: {isaaclab_wheel_version}
-.. |isaacsim_version| replace:: {isaacsim_version}
 .. |torch_version| replace:: {torch_version}
 .. |torchvision_version| replace:: {torchvision_version}
 .. |ovrtx_spec| replace:: {ovrtx_spec}
@@ -206,7 +203,6 @@ intersphinx_mapping = {
     "gymnasium": ("https://gymnasium.farama.org/", None),
     # NOTE: pinned to /stable/ because /objects.inv at the root currently 404s
     "warp": ("https://nvidia.github.io/warp/stable/", None),
-    "omniverse": ("https://docs.omniverse.nvidia.com/dev-guide/latest", None),
 }
 
 # Usage: :ovrtx-docs:`Minimal mode <sensors/cameras/render_modes/minimal.rst>`
@@ -240,32 +236,14 @@ autodoc_mock_imports = [
     "torchvision",
     "matplotlib",
     "scipy",
-    "carb",
     "pxr",
     "isaacsim",
-    "omni",
-    "omni.kit",
-    "omni.log",
-    "omni.usd",
-    "omni.physx",
-    "omni.physics",
     "ovphysx",
     "usdrt",
     "pxr.PhysxSchema",
     "pxr.PhysicsSchemaTools",
-    "omni.replicator",
-    "isaacsim.core.cloner",
-    "isaacsim.core.version",
-    "isaacsim.core.experimental.prims",
-    "isaacsim.core.experimental.utils",
-    "isaacsim.core.rendering_manager",
-    "isaacsim.robot_motion.motion_generation",
-    "isaacsim.gui.components",
     "isaacsim.asset.importer.urdf",
     "isaacsim.asset.importer.mjcf",
-    "omni.syntheticdata",
-    "omni.timeline",
-    "omni.ui",
     "gym",
     "gymnasium",
     "skrl",
@@ -302,6 +280,7 @@ autodoc_mock_imports = [
     "hydra.core.config_store",
     "omegaconf",
     "newton",
+    "newton_neural",
     "fovi",
 ]
 
@@ -347,6 +326,10 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["source/_static"]
+# sphinx-multiversion uses the publishing checkout's conf.py for every version.
+# Overlay the selected version's assets so its task catalog matches its code.
+if version_confdir := os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+    html_static_path.append(os.path.join(version_confdir, "source", "_static"))
 html_css_files = [
     "css/custom.css",
     "css/environment-browser.css",
@@ -388,12 +371,6 @@ html_theme_options = {
             "type": "fontawesome",
         },
         {
-            "name": "Isaac Sim",
-            "url": "https://developer.nvidia.com/isaac-sim",
-            "icon": f"https://img.shields.io/badge/IsaacSim-{isaacsim_docs_version}-silver.svg",
-            "type": "url",
-        },
-        {
             "name": "Stars",
             "url": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
             "icon": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
@@ -422,6 +399,12 @@ html_sidebars = {
 
 # Keep published links working after guide consolidation.
 isaaclab_doc_redirects = {
+    "source/refs/release_notes": "https://github.com/isaac-sim/IsaacLab/releases",
+    "source/experimental-features/rlinf_vla_posttraining": "source/experimental-features/rl_post_training",
+    "source/how-to/train_model_based": "source/experimental-features/model_based",
+    "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
+    "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",
+    "source/api/lab/isaaclab.ui.xr_widgets": "source/api/lab_teleop/isaaclab_teleop",
     "source/concepts/schema_fragments": "source/concepts/schema_cfgs",
     "source/migration/migrating_to_isaaclab_3-0": "source/isaaclab/migrating",
     "source/setup/ecosystem": "source/isaaclab/ecosystem",
@@ -435,7 +418,8 @@ isaaclab_doc_redirects = {
     "source/concepts/joint_and_body_ordering": "source/how-to/transfer_policies_between_physx_and_newton",
     "source/concepts/native-physics-api/newton": "source/concepts/physics-backends/newton",
     "source/concepts/native-physics-api/ovphysx": "source/concepts/physics-backends/ovphysx",
-    "source/concepts/native-physics-api/physx": "source/concepts/physics-backends/physx",
+    "source/concepts/native-physics-api/physx": "source/concepts/physics_backends",
+    "source/concepts/physics-backends/physx": "source/concepts/physics_backends",
     "source/concepts/ovphysx": "source/concepts/physics-backends/ovphysx",
     "source/concepts/warp_environment_migration": "source/concepts/warp_environments",
     "source/concepts/solver-tuning/index": "source/how-to/index",
@@ -459,7 +443,8 @@ isaaclab_doc_redirects = {
     "source/features/visualizer_tiled_camera": "source/how-to/visualizer_streaming_camera_view",
     "source/how-to/robots": "source/how-to/write_articulation_cfg",
     "source/tutorials/00_sim/create_empty": "source/how-to/create_empty",
-    "source/tutorials/00_sim/launch_app": "source/how-to/launch_app",
+    "source/tutorials/00_sim/launch_app": "source/how-to/create_empty",
+    "source/how-to/launch_app": "source/how-to/create_empty",
     "source/tutorials/00_sim/spawn_prims": "source/how-to/spawn_prims",
     "source/tutorials/01_assets/add_new_robot": "source/how-to/write_articulation_cfg",
     "source/tutorials/01_assets/run_articulation": "source/how-to/run_articulation",
@@ -565,10 +550,34 @@ isaaclab_doc_redirects.update(
     {route: f"{_isaaclab_v2_3_2_docs_root}/{route}.html" for route in _isaaclab_v2_3_2_only_docs}
 )
 
+# API pages of the Warp environments, which moved under isaaclab_experimental.deprecated.
+_lab_experimental_api = "source/api/lab_experimental/isaaclab_experimental"
+isaaclab_doc_redirects.update(
+    {
+        f"{_lab_experimental_api}.{module}": f"{_lab_experimental_api}.deprecated.{module}"
+        for module in ("managers", "utils", "envs.mdp.actions")
+    }
+)
+
 _streaming_how_to = "source/how-to/visualizer_streaming_camera_view"
+_ovxr_how_to = "source/how-to/ovxr_teleoperation"
 
 # Sections of moved or consolidated pages and where they live now.
 isaaclab_doc_redirect_fragments = {
+    "source/how-to/kitless_xr": {
+        "kitless-xr": _ovxr_how_to,
+        "installation": f"{_ovxr_how_to}#install-ovxr",
+        "switching-a-kit-workflow-to-kitless": f"{_ovxr_how_to}#migrate-from-kit-xr",
+        "live-teleoperation": f"{_ovxr_how_to}#run-bimanual-teleoperation",
+        "mcap-replay": f"{_ovxr_how_to}#replay-an-mcap-capture",
+        "demonstration-recording": f"{_ovxr_how_to}#record-demonstrations",
+        "camera-panels-and-desktop-mirror": f"{_ovxr_how_to}#show-camera-panels-and-the-desktop-mirror",
+        "physics-and-rendering-on-separate-gpus": f"{_ovxr_how_to}#split-physics-and-rendering-across-gpus",
+    },
+    "source/how-to/kitless_xr_source": {
+        "": f"{_ovxr_how_to}#install-ovxr",
+        "installing-kitless-xr": f"{_ovxr_how_to}#install-ovxr",
+    },
     "source/concepts/schema_fragments": {
         "the-fragment-model": "source/concepts/schema_cfgs#add-backend-specific-settings",
         "targeting-expressions": "source/concepts/schema_cfgs#configure-an-existing-robot",
@@ -604,10 +613,6 @@ isaaclab_doc_redirect_fragments = {
     "source/concepts/native-physics-api/ovphysx": {
         "": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
         "ovphysx-tensor-bindings": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
-    },
-    "source/concepts/native-physics-api/physx": {
-        "": "source/concepts/physics-backends/physx#physx-native-access",
-        "physx-tensor-api": "source/concepts/physics-backends/physx#physx-native-access",
     },
     "source/concepts/warp_environment_migration": {
         "": "source/concepts/warp_environments#warp-env-migration",
@@ -675,10 +680,21 @@ def skip_member(app, what, name, obj, skip, options):
 
 def update_environment_browser(app):
     """Regenerate the environment browser's task rows from the task registry, so they cannot go stale."""
+    # Multi-version archives contain documentation only; use their committed catalog.
+    if os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+        return
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "update_environments_rst.py")
     subprocess.run([sys.executable, tool], check=True)
 
 
+def add_select_picker(app, pagename, templatename, context, doctree):
+    """Add the searchable picker's files to a page with a ``<select data-select-picker>``."""
+    if "data-select-picker" in context.get("body", ""):
+        app.add_css_file("css/select-picker.css")
+        app.add_js_file("css/select-picker.js")
+
+
 def setup(app):
     app.connect("autodoc-skip-member", skip_member)
+    app.connect("html-page-context", add_select_picker)
     app.connect("builder-inited", update_environment_browser)

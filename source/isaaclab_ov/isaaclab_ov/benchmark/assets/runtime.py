@@ -67,10 +67,6 @@ def create_test_articulation(
         actuators={},
     )
     object.__setattr__(articulation, "_sim_cfg", None)
-    object.__setattr__(articulation, "_initialize_handle", None)
-    object.__setattr__(articulation, "_invalidate_initialize_handle", None)
-    object.__setattr__(articulation, "_prim_deletion_handle", None)
-    object.__setattr__(articulation, "_debug_vis_handle", None)
     object.__setattr__(articulation, "_root_view", mock_view)
     object.__setattr__(articulation, "_device", device)
     object.__setattr__(articulation, "_sim_cfg", None)
@@ -132,10 +128,6 @@ def create_test_rigid_object(
 
     rigid_object = object.__new__(RigidObject)
     rigid_object.cfg = RigidObjectCfg(prim_path="/World/Object")
-    object.__setattr__(rigid_object, "_initialize_handle", None)
-    object.__setattr__(rigid_object, "_invalidate_initialize_handle", None)
-    object.__setattr__(rigid_object, "_prim_deletion_handle", None)
-    object.__setattr__(rigid_object, "_debug_vis_handle", None)
     object.__setattr__(rigid_object, "_root_view", mock_view)
     object.__setattr__(rigid_object, "_device", device)
     object.__setattr__(rigid_object, "_check_shapes", not args.no_shape_checks)
@@ -169,6 +161,7 @@ def create_test_collection(
         num_joints=0,
         num_bodies=num_bodies,
         body_names=object_names,
+        asset_kind="rigid_object_collection",
     )
     binding_set.set_random_data()
     mock_view = binding_set.view
@@ -176,10 +169,6 @@ def create_test_collection(
     collection = object.__new__(RigidObjectCollection)
     rigid_objects = {name: RigidObjectCfg(prim_path=f"/World/{name}") for name in object_names}
     collection.cfg = RigidObjectCollectionCfg(rigid_objects=rigid_objects)
-    object.__setattr__(collection, "_initialize_handle", None)
-    object.__setattr__(collection, "_invalidate_initialize_handle", None)
-    object.__setattr__(collection, "_prim_deletion_handle", None)
-    object.__setattr__(collection, "_debug_vis_handle", None)
     object.__setattr__(collection, "_root_view", mock_view)
     object.__setattr__(collection, "_device", device)
     object.__setattr__(collection, "_check_shapes", not args.no_shape_checks)
@@ -203,12 +192,11 @@ def _refresh_data(data, component: str) -> None:
 
 def _create_data_target(component, config):
     binding_kwargs = {
+        "asset_kind": component,
         "num_instances": config.num_instances,
         "num_joints": config.num_joints if component == "articulation" else 0,
         "num_bodies": config.num_bodies,
     }
-    if component == "rigid_object":
-        binding_kwargs["asset_kind"] = "rigid_object"
     binding_set = MockOvPhysxBindingSet(**binding_kwargs)
     binding_set.set_random_data()
     mock_view = binding_set.view

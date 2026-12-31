@@ -3,34 +3,22 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
-from isaaclab_isaacsim.sim.schemas import (
+from isaaclab_newton.sim.schemas import NewtonMeshCollisionCfg, NewtonSDFCollisionCfg
+from isaaclab_ov.sim.schemas import (
     PhysxConvexDecompositionCfg,
     PhysxConvexHullCfg,
     PhysxSDFMeshCfg,
     PhysxTriangleMeshCfg,
     PhysxTriangleMeshSimplificationCfg,
 )
-from isaaclab_newton.sim.schemas import NewtonMeshCollisionCfg, NewtonSDFCollisionCfg
 
 from pxr import UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture(autouse=True)
-def cleanup_simulation_context():
-    """Release the simulation context after each test."""
-    yield
-    SimulationContext.clear_instance()
 
 
 def _make_xform(stage, path="/World/Mesh"):
@@ -64,7 +52,6 @@ def test_usd_mesh_collision_fragment_writes_approximation_token():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M0")
     apply_mesh_collision_properties(
@@ -143,7 +130,6 @@ def test_apply_mesh_collision_writes_namespace_and_implied_token(fragment, attrs
     """The per-fragment func (the default ``func`` of every MeshCollisionFragment) writes the
     fragment's namespaced cooking attrs AND the ``physics:approximation`` token it implies."""
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     prim = _make_xform(stage, "/World/Mfunc")
     UsdPhysics.MeshCollisionAPI.Apply(prim)
@@ -167,13 +153,12 @@ def test_apply_mesh_collision_writes_namespace_and_implied_token(fragment, attrs
 
 
 def test_apply_mesh_collision_properties_composes_namespaces():
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullCfg
     from isaaclab_newton.sim.schemas import NewtonMeshCollisionCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullCfg
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M8")
     apply_mesh_collision_properties(
@@ -199,7 +184,6 @@ def test_apply_mesh_collision_properties_rejects_invalid_token():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/M9")
     with pytest.raises(ValueError):
@@ -214,7 +198,6 @@ def test_apply_mesh_collision_properties_raises_on_invalid_prim():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     with pytest.raises(ValueError):
         apply_mesh_collision_properties("/World/DoesNotExist", [UsdPhysicsMeshCollisionCfg()], stage)
@@ -224,7 +207,6 @@ def test_apply_mesh_collision_properties_aggregates_fragment_results():
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Magg")
 
@@ -242,12 +224,11 @@ def test_apply_mesh_collision_properties_aggregates_fragment_results():
 def test_apply_mesh_collision_properties_accepts_generator():
     # the writer dispatches fragments from any iterable; a one-shot generator is consumed once and
     # each fragment authors both its namespace and its implied approximation token
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullCfg
 
     from isaaclab.sim.schemas import UsdPhysicsMeshCollisionCfg, apply_mesh_collision_properties
 
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(dt=0.01))
     stage = sim_utils.get_current_stage()
     _make_xform(stage, "/World/Mgen")
     frags = (f for f in [UsdPhysicsMeshCollisionCfg(), PhysxConvexHullCfg(hull_vertex_limit=48)])

@@ -114,7 +114,7 @@ def _apply_to_cell(composer: WrenchComposer, method: str, cell: tuple[int, int],
 
 def _get_wrench_without_pose_reads(composer: WrenchComposer) -> tuple[wp.array, wp.array, bool]:
     """Read a fast-path wrench while rejecting the body-pose queries that composition needs."""
-    with patch.object(composer._asset, "data", None):
+    with patch.object(composer, "_data", None):
         return composer.get_forces_and_torques()
 
 
@@ -198,7 +198,7 @@ def test_global_force_at_position_uses_live_com_and_rotation(method: str) -> Non
     _assert_vectors(torque, _grid({(0, 0): (0.0, 0.0, -4.0), (1, 1): (0.0, 0.0, 10.0)}), atol=1.0e-3)
 
     # Without new input, the next read uses the live pose: the CoM moved onto the force line and the body half-turned.
-    composer._asset.data.set_pose(
+    composer._data.set_pose(
         *_poses(com={(0, 0): (1.0, 4.0, 3.0), (1, 1): (2000.0, 0.0, 1.0)}, quat={(0, 0): _HALF_TURN_Z})
     )
     force, torque, is_global = composer.get_forces_and_torques()
@@ -711,9 +711,7 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
         modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
         if isinstance(node, ast.ImportFrom):
             modules.append(node.module or "")
-        assert not any(
-            m.startswith(("isaaclab_newton", "isaaclab_isaacsim", "isaaclab_ov", "newton", "isaacsim")) for m in modules
-        )
+        assert not any(m.startswith(("isaaclab_newton", "isaaclab_ov", "newton", "isaacsim")) for m in modules)
     generic = ast.parse((core / "utils/warp/kernels.py").read_text())
     assert not any(
         isinstance(n, ast.FunctionDef) and ("wrench" in n.name or "_forces_to_dual_buffers_" in n.name)

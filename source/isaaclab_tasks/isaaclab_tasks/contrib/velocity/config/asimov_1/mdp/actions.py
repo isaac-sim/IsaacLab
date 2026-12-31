@@ -12,6 +12,8 @@ import torch
 from isaaclab.envs.mdp.actions import JointPositionAction
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from isaaclab.envs import ManagerBasedEnv
 
     from .actions_cfg import JointZeroOffsetPositionActionCfg
@@ -43,3 +45,7 @@ class JointZeroOffsetPositionAction(JointPositionAction):
         Shape is (num_envs, num_joints).
         """
         return self._joint_zero_offset
+
+    def _default_offset(self, env_ids: Sequence[int] | slice) -> torch.Tensor | None:
+        offset = super()._default_offset(env_ids)
+        return None if offset is None else offset + self._joint_zero_offset[env_ids][:, self._joint_ids]

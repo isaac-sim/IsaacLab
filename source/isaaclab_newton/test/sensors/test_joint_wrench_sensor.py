@@ -6,6 +6,7 @@
 """Tests for the Newton JointWrenchSensor."""
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -18,8 +19,8 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from joint_wrench_contract import test_joint_wrench_body_ordering, test_joint_wrench_frame  # noqa: F401
 
 from pxr import Usd, UsdPhysics
@@ -29,7 +30,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import Articulation, ArticulationCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.joint_wrench import JointWrenchSensor, JointWrenchSensorCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils import math as math_utils
@@ -113,19 +114,35 @@ class _NestedRootAntSceneCfg(InteractiveSceneCfg):
     wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
 
 
-@pytest.fixture
-def sim():
-    """Simulation context using the Newton backend."""
+def _newton_sim(solver_cfg: MJWarpSolverCfg | KaminoPADMMSolverCfg) -> Iterator[SimulationContext]:
+    """Yield a Newton simulation context stepping ``solver_cfg``."""
     sim_cfg = SimulationCfg(
         dt=1.0 / 200.0,
         physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(),
+            solver_cfg=solver_cfg,
             num_substeps=1,
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim_ctx:
-        sim_ctx._app_control_on_stop_handle = None
         yield sim_ctx
+
+
+@pytest.fixture
+def sim() -> Iterator[SimulationContext]:
+    """Simulation context using the Newton backend."""
+    yield from _newton_sim(MJWarpSolverCfg())
+
+
+@pytest.fixture
+def kamino_sim() -> Iterator[SimulationContext]:
+    """Simulation context using the Newton backend with the Kamino solver."""
+    yield from _newton_sim(KaminoPADMMSolverCfg())
+
+
+@pytest.mark.integration
+def test_kamino_joint_wrench_frame(kamino_sim: SimulationContext, tmp_path: Path) -> None:
+    """Kamino reports the analytic reaction of the shared cross-backend joint-wrench fixture."""
+    test_joint_wrench_frame(kamino_sim, tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -149,8 +166,8 @@ def test_data_before_init_is_none():
 
 def test_nested_articulation_root_resolution(sim):
     """A sensor initialized before its articulation uses the current model, including after hard resets."""
-    sensor = JointWrenchSensor(JointWrenchSensorCfg(prim_path="/World/envs/env_.*/Robot"))
-    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1, wrench=None))
+    sensor = JointWrenchSensor(JointWrenchSensorCfg(prim_path="/World/envs/env_.*/Robot"), sim)
+    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1, wrench=None), sim)
 
     robot: Articulation = scene["robot"]
     for _ in range(3):
@@ -183,7 +200,7 @@ def test_wrench_with_external_force_and_torque(sim):
     magnitudes are frame-independent, and so is ``dF . dtau``: with ``dF = -f`` and
     ``dtau = -(tau + r x f)`` for any anchor offset ``r``, it equals ``f . tau``.
     """
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=1))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=1), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -238,7 +255,7 @@ def test_interior_joint_wrench_at_rest(sim, tmp_path, fixed_pole):
         UsdPhysics.FixedJoint.Define(stage, pole_joint.GetPath())
         scene_cfg.robot.spawn.usd_path = str(tmp_path / "fixed_cartpole.usda")
         stage.Export(scene_cfg.robot.spawn.usd_path)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -284,7 +301,7 @@ def test_no_stale_data_after_scene_reset(sim):
     A partial reset leaves the other envs untouched and a full sensor reset zeroes every env.
     """
     num_envs = 4
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=num_envs))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=num_envs), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]
@@ -321,6 +338,7 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     """Select tree welds independently of control joints, with world roots and loops excluded."""
     from isaaclab_newton.sensors.joint_wrench import joint_wrench_sensor as sensor_module
     from newton.selection import ArticulationView
+    from newton.solvers import SolverBase, SolverFeatherstone
 
     # Another articulation precedes the sensor's target in each world. The target has no
     # movable internal joints; base, mount, and tool form a tree with an additional loop weld.
@@ -342,7 +360,6 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     world.add_joint_fixed(tool, base, label="loop_weld")
 
     builder = newton.ModelBuilder()
-    builder.request_state_attributes("body_parent_f")
     for env in range(2):
         # Distinct anchors catch accidental broadcasting of the first world's joint frames.
         world.joint_X_c[wrist_joint] = wp.transform(wp.vec3(0.1 * (env + 1), 0.0, 0.0), wp.quat_identity())
@@ -354,12 +371,18 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     view_factory = Mock(wraps=ArticulationView)
     monkeypatch.setattr(sensor_module, "ArticulationView", view_factory)
     monkeypatch.setattr(sim.backend_manager, "views", views)
-    monkeypatch.setattr(sim.backend_manager, "backend", SimpleNamespace(model=model, state_0=state))
+    observables = SolverFeatherstone(model).observables({SolverBase.ObservableKind.BODY_PARENT_F})
+    backend = SimpleNamespace(
+        model=model, state_0=state, solver=None, solver_observables=observables, solver_init_callbacks=[]
+    )
+    monkeypatch.setattr(sim.backend_manager, "backend", backend)
     monkeypatch.setattr(sensor_module.BaseJointWrenchSensor, "_initialize_impl", lambda self: None)
     monkeypatch.setattr(sensor_module, "resolve_matching_prims_from_source", lambda *a, **kw: [(None, root_expr)])
-    sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr))
+    sensor = sensor_module.JointWrenchSensor(JointWrenchSensorCfg(prim_path=root_expr), sim)
     sensor._device, sensor._num_envs = "cpu", 2
     sensor._initialize_impl()
+    for callback in backend.solver_init_callbacks:
+        callback()
 
     expected_names = ["base", "mount", "tool"] if root_type == newton.JointType.REVOLUTE else ["mount", "tool"]
     assert sensor.body_names == expected_names
@@ -375,4 +398,4 @@ def test_fixed_joint_selection(sim, monkeypatch, root_type):
     assert view_factory.call_count == 1
     assert view.joint_count == int(root_type == newton.JointType.REVOLUTE)
     assert len(views) == 1
-    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", state).ptr
+    assert sensor._sim_bind_body_parent_f.ptr == view.get_attribute("body_parent_f", observables).ptr

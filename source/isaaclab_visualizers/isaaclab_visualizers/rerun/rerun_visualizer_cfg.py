@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 class RerunBackendCfg(VisualizerBackendCfg):
     """Configuration for Rerun visualizer (web-based visualization).
 
-    .. deprecated:: 3.2.0
-        The Rerun visualizer will be removed in Isaac Lab 3.3. Use
+    .. deprecated:: 3.1.0
+        The Rerun visualizer will be removed in Isaac Lab 3.2. Use
         :class:`~isaaclab_visualizers.viser.ViserBackendCfg` instead.
     """
 
@@ -42,13 +42,10 @@ class RerunBackendCfg(VisualizerBackendCfg):
     grpc_port: int = 9876
     """Port of the rerun gRPC server (used when serving web viewer externally)."""
 
-    bind_address: str | None = "0.0.0.0"
-    """Host used for endpoint formatting and reuse checks.
+    bind_address: str | None = "127.0.0.1"
+    """Loopback address for the viewer. Forward both ports through a secure tunnel for remote access.
 
-    Notes:
-    - If an existing rerun server is reachable on ``grpc_port``, it is reused.
-    - New server startup is managed by ``newton.viewer.ViewerRerun`` via the rerun Python SDK.
-    - Local browser links normalize common loopback/wildcard hosts to ``127.0.0.1``.
+    An existing local gRPC server is reused. Otherwise the bundled Rerun CLI serves both ports.
     """
 
     open_browser: bool = False
@@ -82,6 +79,8 @@ class RerunBackendCfg(VisualizerBackendCfg):
 @configclass
 class RerunVisualizerCfg(RerunBackendCfg, VisualizerCfg):
     """Deprecated combined configuration; use ``VisualizerCfg(backend=RerunBackendCfg())``.
+
+    Deprecated with the Rerun visualizer in 3.1 and removed with it in 3.2.
 
     Simulation launch translates this declaration before constructing visualizers.
     """

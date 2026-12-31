@@ -12,19 +12,23 @@ import logging
 import re
 import warnings
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 import warp as wp
 
-from pxr import UsdPhysics
+from pxr import Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.utils.buffers import TimestampedBuffer
+from isaaclab.assets.articulation.ordering import ArticulationOrderingConvention
+from isaaclab.assets.articulation.ordering_resolvers import _usd_ordering
+from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import kernels as warp_kernels
@@ -34,8 +38,8 @@ from isaaclab.utils.wrench_composer import WrenchComposer
 
 from isaaclab_ov import tensor_types as TT
 from isaaclab_ov.assets import kernels as shared_kernels
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .actuator_control import OvPhysxActuatorControl
 from .articulation_data import ArticulationData
 from .kernels import (
@@ -47,6 +51,9 @@ from .kernels import (
     write_joint_state_with_sim_ids_kernel,
     write_joint_velocity_with_sim_ids_kernel,
 )
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -87,13 +94,14 @@ class Articulation(BaseArticulation):
     __backend_native_orderings__: tuple[str, ...] = ("physx",)
     """OVPhysX tensor-view order already matches the ``"physx"`` convention."""
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # the binding manager is created in ``_initialize_impl``; it owns all
         # TensorBinding creation, caching, and the CPU/GPU device policy.
         self._root_view: OvPhysxView | None = None
@@ -149,6 +157,35 @@ class Articulation(BaseArticulation):
     def backend_joint_names(self) -> list[str]:
         """Ordered names of joints as exposed by the active backend."""
         return self._joint_names
+
+    @property
+    def backend_body_paths(self) -> tuple[str, ...]:
+        """Resolve paths lazily when the tensor view exposes unambiguous names."""
+        if self._body_paths is None:
+            self._body_paths = self._resolve_body_paths()
+        return self._body_paths
+
+    def _resolve_body_paths(self) -> tuple[str, ...]:
+        """Match the OVPhysX view to rigid bodies in the source asset."""
+        root = sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, expected_num_matches=1)[0][0]
+        prefix = root.GetPath().pathString
+        by_name = {}
+        for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                name = prim.GetName()
+                by_name[name] = None if name in by_name else "." + str(prim.GetPath())[len(prefix) :]
+        if all(by_name.get(name) for name in self._body_names):
+            return tuple(by_name[name] for name in self._body_names)
+
+        # The tensor API exposes names only. Verify the emulated traversal against every native slot.
+        paths = _usd_ordering(self, ArticulationOrderingConvention.PHYSX)["body"]
+        for path, name in zip(paths, self._body_names, strict=True):
+            leaf = path.rsplit("/", 1)[-1]
+            if name != leaf and not (
+                leaf in by_name and by_name[leaf] is None and re.fullmatch(re.escape(leaf) + r"_\d+", name)
+            ):
+                raise ValueError(f"Body path {path} does not match OVPhysX link {name}")
+        return paths
 
     @property
     def backend_body_names(self) -> list[str]:
@@ -291,30 +328,6 @@ class Articulation(BaseArticulation):
     """
     Operations - Finders.
     """
-
-    def find_bodies(
-        self,
-        name_keys: str | Sequence[str],
-        preserve_order: bool = False,
-        *,
-        as_proxy: bool = False,
-    ) -> tuple[list[int] | ProxyArray, list[str]]:
-        """Find bodies in the articulation based on the name keys.
-
-        Please check the :func:`isaaclab.utils.string.resolve_matching_names` function for more
-        information on the name matching.
-
-        Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
-            preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
-            as_proxy: Whether to return cached proxy indices. Defaults to False.
-
-        Returns:
-            Matched body indices and names.
-        """
-        body_ids, body_names = resolve_matching_names(name_keys, self.body_names, preserve_order)
-        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
-        return resolved_ids, body_names
 
     def find_joints(
         self,
@@ -520,7 +533,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, env_ids],
-            outputs=[self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -559,7 +572,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_link_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, env_mask_wp],
-            outputs=[self.data.root_link_pose_w],
+            outputs=[self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -602,7 +615,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_ids],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w, sim_env_ids],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -642,7 +655,7 @@ class Articulation(BaseArticulation):
             shared_kernels.set_root_com_pose_to_sim_mask,
             dim=self._num_instances,
             inputs=[root_pose, self.data._backend_body_com_pose_b, env_mask_wp],
-            outputs=[self.data.root_com_pose_w, self.data.root_link_pose_w],
+            outputs=[self.data.root_com_pose_w, self.data._root_link_pose_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of pose-dependent properties.
@@ -745,8 +758,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[root_velocity, env_ids, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            inputs=[root_velocity, env_ids],
+            outputs=[self.data._root_com_vel_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -789,8 +802,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=self._num_instances,
-            inputs=[root_velocity, env_mask_wp, self._num_bodies],
-            outputs=[self.data.root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_mask_wp],
+            outputs=[self.data._root_com_vel_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -834,14 +847,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[
-                root_velocity,
-                self.data._backend_body_com_pose_b,
-                self.data.root_link_pose_w,
-                env_ids,
-                self._num_bodies,
-            ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w, sim_env_ids],
+            inputs=[root_velocity, self.data._backend_body_com_pose_b, self.data.root_link_pose_w, env_ids],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data, sim_env_ids],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -884,14 +891,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_link_velocity_to_sim_mask,
             dim=self._num_instances,
-            inputs=[
-                root_velocity,
-                self.data._backend_body_com_pose_b,
-                self.data.root_link_pose_w,
-                env_mask_wp,
-                self._num_bodies,
-            ],
-            outputs=[self.data.root_link_vel_w, self.data.root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, self.data._backend_body_com_pose_b, self.data.root_link_pose_w, env_mask_wp],
+            outputs=[self.data.root_link_vel_w, self.data._root_com_vel_w.data],
             device=self._device,
         )
         # Let the data class handle the invalidation of velocity-dependent properties.
@@ -1256,6 +1257,16 @@ class Articulation(BaseArticulation):
         self._backend_manager.kinematics_dirty = True
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
         self._root_view.set_attribute(TT.DOF_VELOCITY, joint_vel_backend, mask=env_mask_wp)
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root and joint state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self._data._reset_pose()
+        self._data._reset_velocity()
 
     """
     Operations - Simulation Parameters Writers.
@@ -1952,8 +1963,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_friction_coefficient_to_sim_index`:
-        Coulomb (static & dynamic) friction with an optional viscous term.  Any of the three
+        Writes Coulomb (static & dynamic) friction with an optional viscous term.  Any of the three
         components can be left unset by passing ``None``; the corresponding slot in the
         combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)`` binding is preserved.
 
@@ -2078,8 +2088,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint dynamic friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_dynamic_friction_coefficient_to_sim_index`:
-        updates only the dynamic (Coulomb) slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
+        Updates only the dynamic (Coulomb) slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and viscous components are preserved.
 
         ``DOF_FRICTION_PROPERTIES`` is a CPU-only OVPhysX binding, so the
@@ -2189,8 +2198,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint viscous friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_viscous_friction_coefficient_to_sim_index`:
-        updates only the viscous slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
+        Updates only the viscous slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and dynamic components are preserved.
 
         ``DOF_FRICTION_PROPERTIES`` is a CPU-only OVPhysX binding, so the
@@ -2632,12 +2640,15 @@ class Articulation(BaseArticulation):
             dtype=wp.float32,
             device=self._device,
         )
-        self._data._body_inertia.timestamp = self._data._sim_timestamp
         cpu_env_ids = self._get_cpu_env_ids(env_ids, sim_env_ids)
         wp.copy(self.data._cpu_body_inertia, body_inertia_backend)
         wp.synchronize_stream(self._device)
         self._root_view.set_attribute(TT.BODY_INERTIA, self.data._cpu_body_inertia, indices=cpu_env_ids)
-        self._data._reset_dynamics(mass_matrix=True)
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        # Its dependents include the inertia cache and the computed dynamics; the written inertia stays current.
+        reset_timestamps([self._data._body_com_pose_b, self._data._body_com_pose_b_backend])
+        self._data._reset_body_com_pose_b_dependents()
+        self._data._body_inertia.timestamp = self._data._sim_timestamp
 
     def set_inertias_mask(
         self,
@@ -2686,13 +2697,16 @@ class Articulation(BaseArticulation):
             dtype=wp.float32,
             device=self._device,
         )
-        self._data._body_inertia.timestamp = self._data._sim_timestamp
         wp.copy(self.data._cpu_body_inertia, body_inertia_backend)
         wp.synchronize_stream(self._device)
         self._root_view.set_attribute(
             TT.BODY_INERTIA, self.data._cpu_body_inertia, mask=self._get_cpu_env_mask(env_mask_wp)
         )
-        self._data._reset_dynamics(mass_matrix=True)
+        # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
+        # Its dependents include the inertia cache and the computed dynamics; the written inertia stays current.
+        reset_timestamps([self._data._body_com_pose_b, self._data._body_com_pose_b_backend])
+        self._data._reset_body_com_pose_b_dependents()
+        self._data._body_inertia.timestamp = self._data._sim_timestamp
 
     """
     Operations - Tendons.
@@ -3940,7 +3954,7 @@ class Articulation(BaseArticulation):
             TT.BODY_COM_POSE,
             TT.BODY_INERTIA,
         ]
-        paths = _expand_env_pattern(pattern, self._sim.get_clone_plan())
+        paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
         self._root_view = OvPhysxView(self._ovphysx, prim_paths=paths, device=self._device)
         # ``try_binding_for`` creates and caches each binding, returning ``None`` for tensor
         # types that do not apply to these prims (so a minimal articulation that lacks some
@@ -3962,6 +3976,12 @@ class Articulation(BaseArticulation):
         self._is_fixed_base = self._root_view.is_fixed_base
         self._joint_names = list(self._root_view.dof_names)
         self._body_names = list(self._root_view.body_names)
+
+        # OVPhysX may suffix repeated link names. Confirm against the asset before interpreting such names.
+        names = set(self._body_names)
+        parts = (name.rpartition("_") for name in names)
+        suffixed = any(stem in names and suffix.isdigit() for stem, _, suffix in parts)
+        self._body_paths = self._resolve_body_paths() if suffixed else None
 
         # tendon counts/names must be resolved before buffer allocation
         self._process_tendons()
@@ -4277,13 +4297,10 @@ class Articulation(BaseArticulation):
     def _validate_cfg(self) -> None:
         """Validate the configuration after processing.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation._validate_cfg` (raises
-        ``ValueError`` with a per-joint message when any default joint position
+        Raises ``ValueError`` with a per-joint message when any default joint position
         is outside ``[lower, upper]`` or any default joint velocity exceeds the
-        per-joint max velocity).  Reads come from :attr:`ArticulationData`
-        accessors instead of PhysX's ``root_view.get_dof_limits`` /
-        ``get_dof_max_velocities`` because OVPhysX's ``root_view`` is the
-        per-tensor-type bindings dict.
+        per-joint max velocity.  Reads come from :attr:`ArticulationData`
+        accessors because OVPhysX's ``root_view`` is the per-tensor-type bindings dict.
 
         .. note::
             Must be called only after :meth:`_create_buffers` /

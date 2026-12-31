@@ -5,9 +5,9 @@
 
 from isaaclab.utils import configclass
 
-from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg, RslRlSymmetryCfg
+from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
-from isaaclab_tasks.core.velocity.mdp.symmetry import anymal
+from isaaclab_tasks.core.velocity.config.symmetry_cfg import ANYMAL_SYMMETRY_CFG
 
 
 @configclass
@@ -73,9 +73,7 @@ class AnymalBFlatPPORunnerWithSymmetryCfg(AnymalBFlatPPORunnerCfg):
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
-        symmetry_cfg=RslRlSymmetryCfg(
-            use_data_augmentation=True, data_augmentation_func=anymal.compute_symmetric_states
-        ),
+        symmetry_cfg=ANYMAL_SYMMETRY_CFG,
     )
 
 
@@ -97,7 +95,5 @@ class AnymalBRoughPPORunnerWithSymmetryCfg(AnymalBRoughPPORunnerCfg):
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
-        symmetry_cfg=RslRlSymmetryCfg(
-            use_data_augmentation=True, data_augmentation_func=anymal.compute_symmetric_states
-        ),
+        symmetry_cfg=ANYMAL_SYMMETRY_CFG,
     )

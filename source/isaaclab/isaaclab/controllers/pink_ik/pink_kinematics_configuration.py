@@ -53,6 +53,11 @@ class PinkKinematicsConfiguration(Configuration):
             controlled_joint_names: List of joint names to be actively controlled.
             copy_data: If True, work on an internal copy of the input data. Defaults to True.
             forward_kinematics: If True, compute forward kinematics from the configuration vector. Defaults to True.
+
+        Raises:
+            ValueError: If the URDF's floating root joint has a non-zero origin, or if any other joint, controlled
+                or not, does not take exactly one entry of the configuration and velocity vectors (``nq == nv == 1``),
+                such as a continuous joint.
         """
         self._controlled_joint_names = controlled_joint_names
 
@@ -61,9 +66,33 @@ class PinkKinematicsConfiguration(Configuration):
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path, mesh_path)
         else:
             self.robot_wrapper = RobotWrapper.BuildFromURDF(urdf_path)
+        # The URDF exporter writes a floating root joint for a floating-base articulation. It has no articulation
+        # joint, and Pink IK targets are in the robot base frame, so it is locked at its neutral pose: the base at
+        # the origin. A floating root joint with a non-zero origin would not put the base there, so it is rejected.
+        model = self.robot_wrapper.model
+        if model.njoints > 1 and model.joints[1].shortname() == "JointModelFreeFlyer":
+            if not model.jointPlacements[1].isIdentity():
+                raise ValueError(
+                    f"Pink IK does not support a non-zero origin on the floating root joint '{model.names[1]}'."
+                )
+            self.robot_wrapper = self.robot_wrapper.buildReducedRobot([1])
         self.full_model = self.robot_wrapper.model
         self.full_data = self.robot_wrapper.data
         self.full_q = self.robot_wrapper.q0
+
+        # Each joint position fills one entry of q and each joint velocity one entry of v, so every joint, controlled
+        # or not, must have nq == nv == 1. A continuous joint is one DoF (nv == 1) but Pinocchio stores it as
+        # (cos, sin) (nq == 2), so it cannot be updated from a joint position and is rejected here.
+        unsupported = [
+            f"{self.full_model.names[i]} (nq={self.full_model.nqs[i]}, nv={self.full_model.nvs[i]})"
+            for i in range(1, self.full_model.njoints)
+            if self.full_model.nqs[i] != 1 or self.full_model.nvs[i] != 1
+        ]
+        if unsupported:
+            raise ValueError(
+                "Pink IK requires every joint besides the floating root, controlled or not, to have nq == nv == 1,"
+                f" got: {unsupported}."
+            )
 
         self._all_joint_names = self.full_model.names.tolist()[1:]
         # controlled_joint_indices: indices in all_joint_names for joints that are in controlled_joint_names,
@@ -131,16 +160,6 @@ class PinkKinematicsConfiguration(Configuration):
 
         Returns:
             Jacobian :math:`{}_B J_{WB}` of the frame.
-
-        When the robot model includes a floating base
-        (pin.JointModelFreeFlyer), the configuration vector :math:`q` consists
-        of:
-
-        - ``q[0:3]``: position in [m] of the floating base in the inertial
-          frame, formatted as :math:`[p_x, p_y, p_z]`.
-        - ``q[3:7]``: unit quaternion for the orientation of the floating base
-          in the inertial frame, formatted as :math:`[q_x, q_y, q_z, q_w]`.
-        - ``q[7:]``: joint angles in [rad].
         """
         if not self.full_model.existFrame(frame):
             raise FrameNotFound(frame, self.full_model.frames)

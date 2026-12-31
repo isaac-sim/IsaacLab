@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import importlib.util
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ import pytest
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import ClonePlan, PrototypeWorldTopology, make_clone_plan
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import PinholeCameraCfg, SimulationContext, SpawnerCfg
 
@@ -44,7 +45,7 @@ if not _MISSING_MODULES:
     )
     from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer, _resolve_env_light_partitions  # noqa: E402
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
 
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade  # noqa: E402
 else:
@@ -83,19 +84,27 @@ def _make_multi_env_stage(num_envs: int, env_template: str = "/World/envs/env_{}
 def _simulation(monkeypatch):
     sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {})
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
+        SimulationContext,
+        "from_stage",
+        lambda stage=None: SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp),
     )
 
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
-    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
-    renderer.backend = SimpleNamespace(
+    from isaaclab_ov.renderers import OVRTXBackendCfg
+    from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
+
+    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.from_stage())
+    renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
+    vars(renderer.backend).update(
         clone_copies=[],
+        clone_partitions=(),
         clone_env_paths=[],
         population_env_paths=[],
         clone_positions=None,
         render_products=set(),
-        cfg=SimpleNamespace(read_gpu_transforms=False),
+        unrendered={},
+        cfg=OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu"),
     )
     renderer.scene = renderer.backend
     renderer.backend.renderer = SimpleNamespace(
@@ -104,14 +113,14 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
         remove_usd=lambda reference: None,
         clone_usd=lambda *args, **kwargs: None,
         write_array_attribute=lambda *args, **kwargs: None,
-        write_attribute=lambda *args, **kwargs: None,
+        write_attribute=Mock(),
     )
     renderer._warp_device = SimpleNamespace(ordinal=0)
     renderer.scene.next_camera_id = 0
     return renderer
 
 
-def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> CameraRenderSpec:
+def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> SensorRenderSpec:
     spawn = PinholeCameraCfg(
         focal_length=24.0,
         focus_distance=400.0,
@@ -126,24 +135,20 @@ def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> CameraRe
         data_types=["rgb"],
     )
     camera_paths = tuple(f"/World/envs/env_{env_idx}/Camera" for env_idx in range(num_envs))
-    return CameraRenderSpec(
-        cfg=cfg, device=device, num_instances=num_envs, camera_prim_paths=camera_paths, view_count=num_envs
+    return SensorRenderSpec(
+        cfg=cfg, device=device, num_instances=num_envs, prim_paths=camera_paths, view_count=num_envs
     )
 
 
-def _prepare_clones(renderer, plan, routed=None):
-    from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg
-
-    cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=renderer._use_ovstage, read_gpu_transforms=True)
-    if renderer._use_ovstage:
+def _prepare_clones(renderer, plan, stage, routed=None):
+    if renderer.backend.cfg.use_ovstage:
         from isaaclab_ov.stage import OvstageBackendCfg
 
-        cfg = OvstageBackendCfg(scene_key=cfg)
-    renderer.scene.cfg = cfg
-    sim = SimpleNamespace(_backend_registry=[(cfg, renderer.scene)])
+        renderer.scene = SimpleNamespace(cfg=OvstageBackendCfg(scene_key=renderer.backend.cfg))
+    sim = SimpleNamespace(stage=stage, _backend_registry=[(renderer.scene.cfg, renderer.scene)])
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     routed = tuple(range(len(plan.asset_cfgs))) if routed is None else routed
-    context = OvstageReplicateContext if renderer._use_ovstage else OvrtxReplicateContext
+    context = OvstageReplicateContext if renderer.backend.cfg.use_ovstage else OvrtxReplicateContext
     context(sim).replicate(plan, routed)
 
 
@@ -166,19 +171,24 @@ def test_native_replication_applies_compositions_then_positions(
 ):
     """Native replication gates hierarchy preparation before copies and placement."""
     renderer = _make_ovrtx_renderer_without_backend()
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     positions = np.array([[0, 0, 0], [2, -1, 0.5], [-3, 4, 1.5], [5, 2, 0]], dtype=np.float32)
     assets = tuple(AssetBaseCfg(prim_path="/World/envs/env_[^/]+" + name) for name in names)
     plan = make_clone_plan(assets, worlds, 4, weights=weights, positions=positions)
-    _prepare_clones(renderer, plan)
+    stage = Usd.Stage.CreateInMemory()
+    for world in range(2):
+        for name in names:
+            stage.DefinePrim(f"/World/envs/env_{world}{name}", "Xform")
+    _prepare_clones(renderer, plan, stage)
     native = Mock()
-    backend = renderer.backend
+    backend = renderer.scene
     if use_ovstage:
         import ovstage
 
         paths = Mock()
         paths.create_path_list_from_strings.return_value = "env_paths"
         native.query_from_path_list.return_value = contextlib.nullcontext("env_query")
+        paths.intern_token.side_effect = lambda token: SimpleNamespace(raw_id=int(token[-1]) + 10)
         monkeypatch.setattr("isaaclab_ov.stage.xform_tensor_from_numpy", lambda value: value)
         ovstage_replicate(
             native, paths, backend.clone_copies, backend.clone_env_paths, backend.clone_positions, ordinal=3
@@ -251,7 +261,7 @@ def test_object_bindings_preserve_source_and_destination_scales(env_template):
         env_template=env_template,
     )
 
-    _prepare_clones(renderer, plan)
+    _prepare_clones(renderer, plan, stage)
     renderer._sdp.backend.transform_paths = (
         [f"{env_template.format(index)}/Object" for index in range(3)]
         + [f"{env_template.format(index)}/Object_1" for index in (0, 2)]
@@ -279,7 +289,7 @@ def test_prepare_stage_writes_debug_dump_only_when_requested(tmp_path, monkeypat
         monkeypatch.setattr(ovrtx_renderer_module, "_write_file", Mock(side_effect=AssertionError("Unexpected dump")))
     expected_pre_export = stage.ExportToString()
 
-    _prepare_clones(renderer, plan)
+    _prepare_clones(renderer, plan, stage)
     renderer.prepare_stage(stage, 2)
 
     assert output_dir.exists() is dump_enabled
@@ -288,7 +298,7 @@ def test_prepare_stage_writes_debug_dump_only_when_requested(tmp_path, monkeypat
     assert (output_dir / _OVRTX_STAGE_FILE).exists() is dump_enabled
 
 
-def test_resolve_env_light_partitions_maps_clones_and_skips_unsupported_sources(caplog):
+def test_native_cloning_partitions_lights_and_skips_instance_proxies(caplog):
     """Resolve clone destinations while leaving shared, instanced, and missing sources alone."""
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Xform.Define(stage, "/World")
@@ -304,15 +314,13 @@ def test_resolve_env_light_partitions_maps_clones_and_skips_unsupported_sources(
     fixture.SetInstanceable(True)
     assert stage.GetPrimAtPath("/World/envs/env_0/Fixture/Light").IsInstanceProxy()
 
-    env_paths = [f"/World/envs/env_{env_id}" for env_id in range(3)]
-    actual = _resolve_env_light_partitions(
-        stage,
-        env_paths,
-        copies=(
-            (env_paths[0], env_paths[1:]),
-            ("/Visuals/ContactSensor", ["/Visuals/ContactSensor_1"]),
-        ),
-    )
+    renderer = _make_ovrtx_renderer_without_backend()
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_[^/]+"),), ((0,),), 3)
+    _prepare_clones(renderer, plan, stage)
+    renderer.scene.populate(stage.ExportToString())
+    paths, attribute, tokens = renderer.backend.renderer.write_attribute.call_args.args
+    assert attribute == "omni:scenePartition"
+    actual = dict(zip(paths, tokens, strict=True))
 
     expected = {
         f"/World/envs/env_{env_id}/{light_path}": f"env_{env_id}"
@@ -357,8 +365,15 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     renderer._device = "cuda:1"
     renderer.prepare_stage(scene, 1)
     spec = _make_camera_render_spec(num_envs=1, device="cuda:1")
-    render_data = renderer.create_render_data(spec)
-    second_camera = renderer.create_render_data(spec)
+    assert renderer.create_render_data(spec, data_path="/Render/Camera") is None
+    with pytest.raises(FileExistsError, match="/Render/Camera"):
+        renderer.create_render_data(spec, data_path="/Render/Camera")
+    assert len(reference_calls) == 1
+    render_data = renderer._camera_render_data["/Render/Camera"]
+    renderer.create_render_data(spec, data_path="/Render/Camera2")
+    second_camera = renderer._camera_render_data["/Render/Camera2"]
+    (product,) = render_data.products
+    (second_product,) = second_camera.products
 
     combined_path = tmp_path / _OVRTX_STAGE_FILE
     combined_text = combined_path.read_text(encoding="utf-8")
@@ -366,23 +381,25 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     assert combined_layer.ImportFromString(combined_text)
     assert combined_layer.defaultPrim == "World"
     assert combined_layer.pseudoRoot.GetInfo("metersPerUnit") == 1.0
-    assert combined_layer.GetPrimAtPath(spec.camera_prim_paths[0])
-    assert combined_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetPrimAtPath(second_camera.render_product_path).typeName == "RenderProduct"
-    assert combined_layer.GetAttributeAtPath(render_data.render_product_path + ".deviceIds").default == [1]
+    assert combined_layer.GetPrimAtPath(spec.prim_paths[0])
+    assert combined_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
+    assert combined_layer.GetPrimAtPath(second_product.path).typeName == "RenderProduct"
+    assert combined_layer.GetAttributeAtPath(product.path + ".deviceIds").default == [1]
     assert len(open_calls) == 1
     reference_text, reference_path = reference_calls[0]
     assert reference_path == "/RenderCamera_0"
     reference_layer = Sdf.Layer.CreateAnonymous("reference.usda")
     assert reference_layer.ImportFromString(reference_text)
     assert reference_layer.defaultPrim == render_data.render_scope_name
-    assert reference_layer.GetPrimAtPath(render_data.render_product_path).typeName == "RenderProduct"
+    assert reference_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
     with pytest.raises(ValueError, match="simulation device"):
-        renderer.create_render_data(replace(spec, device="cpu"))
+        renderer.create_render_data(replace(spec, device="cpu"), data_path="/Render/CpuCamera")
+    renderer.cleanup("/Render/Camera")
+    renderer.create_render_data(spec, data_path="/Render/Camera")
 
 
 @pytest.mark.parametrize("global_camera", [False, True])
-def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camera):
+def test_create_render_data_binds_camera_after_cloning(global_camera):
     """Multi-environment initialization rewrites the RenderProduct cameras after cloning."""
     num_envs = 4
     renderer = _make_ovrtx_renderer_without_backend()
@@ -397,8 +414,9 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     write_array_calls: list[tuple[list[str], str, list[list[str]]]] = []
 
     renderer.backend.renderer.open_usd_from_string = lambda _usd_string: call_order.append("open")
-    _prepare_clones(renderer, plan)
-    monkeypatch.setattr(ovrtx_renderer_module, "ovrtx_replicate", lambda *args: call_order.append("clone"))
+    stage = _make_multi_env_stage(num_envs)
+    _prepare_clones(renderer, plan, stage)
+    renderer.backend.renderer.clone_usd = lambda *_: call_order.append("clone")
 
     def _write_array_attribute(prim_paths: list[str], attribute_name: str, tensors: list[list[str]]) -> None:
         call_order.append("rewrite_cameras")
@@ -411,16 +429,18 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
         if attribute_name == "primvars:omni:scenePartition"
         else None
     )
-    renderer.prepare_stage(_make_multi_env_stage(num_envs), num_envs)
+    renderer.prepare_stage(stage, num_envs)
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)
     if global_camera:
-        spec = replace(spec, camera_prim_paths=("/World/Camera",))
-    render_data = renderer.create_render_data(spec)
+        spec = replace(spec, prim_paths=("/World/Camera",))
+    renderer.create_render_data(spec, data_path="/Render/Camera")
+    render_data = renderer._camera_render_data["/Render/Camera"]
+    (product,) = render_data.products
 
     assert call_order == ["open", "clone", "partitions", "rewrite_cameras"]
     assert write_array_calls == [
         (
-            [render_data.render_product_path],
+            [product.path],
             "camera",
             [["/World/Camera"] if global_camera else [f"/World/envs/env_{i}/Camera" for i in range(num_envs)]],
         )
@@ -454,7 +474,7 @@ def test_prepare_stage_exports_only_clone_sources_and_their_materials(monkeypatc
         (asset, excluded), ((0, 1),), 3, env_template=env_template, positions=np.zeros((3, 3), dtype=np.float32)
     )
     renderer = _make_ovrtx_renderer_without_backend()
-    _prepare_clones(renderer, plan, routed=(0,))
+    _prepare_clones(renderer, plan, stage, routed=(0,))
     authored_stage = stage.ExportToString()
     renderer.prepare_stage(stage, 3)
     assert stage.ExportToString() == authored_stage
@@ -464,13 +484,14 @@ def test_prepare_stage_exports_only_clone_sources_and_their_materials(monkeypatc
 
         native, paths = Mock(), Mock()
         native.query_from_path_list.return_value = contextlib.nullcontext("env_query")
+        paths.intern_token.side_effect = lambda token: SimpleNamespace(raw_id=int(token[-1]) + 10)
         monkeypatch.setattr("isaaclab_ov.stage.create_ovstage", lambda _: contextlib.nullcontext(native))
         monkeypatch.setattr(ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
         imported = Mock()
         monkeypatch.setattr(ovstage.population, "open_usd_from_string", imported)
         cfg = OvstageBackendCfg(scene_key=renderer.cfg, population_domains=ovstage.PopulationDomain.RENDERING)
         backend = OvstageBackend(cfg)
-        sim = SimpleNamespace(_backend_registry=[(cfg, backend)])
+        sim = SimpleNamespace(stage=stage, _backend_registry=[(cfg, backend)])
         sim.get_backends = SimulationContext.get_backends.__get__(sim)
         OvstageReplicateContext(sim).replicate(plan, (0,))
         exported_usd = renderer.backend.renderer.open_usd_from_string.call_args.args[0]
@@ -550,30 +571,36 @@ def test_deferred_render_copy_failure_requires_stage_reset(monkeypatch: pytest.M
         backend.close()
 
 
-def test_clone_dependency_boundaries():
+def test_clone_dependency_boundaries() -> None:
     """Contexts select routes without importing consumers; consumers do not reinterpret topology."""
     import isaaclab_ov.cloner.replicate as clone_module
     import isaaclab_ov.stage as stage_module
+
+    def imported_names(tree: ast.AST, package: str) -> Iterator[str]:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                yield from (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                module = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                yield module
+                yield from (f"{module}.{alias.name}" for alias in node.names)
 
     renderer_tree = ast.parse(Path(ovrtx_renderer_module.__file__).read_text())
     assert not any(
         isinstance(node, ast.Name)
         and node.id in {"ClonePlan", "OvPhysxReplicateContext"}
         or isinstance(node, ast.Attribute)
-        and node.attr == "clone_context_type"
+        and node.attr in {"clone_context_type", "partition_scene", "clone_partitions"}
         for node in ast.walk(renderer_tree)
     )
     stage_tree = ast.parse(Path(stage_module.__file__).read_text())
     assert not any(
-        isinstance(node, ast.ImportFrom) and node.module.startswith("isaaclab_ov.renderers")
-        for node in ast.walk(stage_tree)
+        name == "isaaclab_ov.renderers" or name.startswith("isaaclab_ov.renderers.")
+        for name in imported_names(stage_tree, "isaaclab_ov")
     )
     clone_tree = ast.parse(Path(clone_module.__file__).read_text())
     for function in (node for node in ast.walk(clone_tree) if isinstance(node, ast.FunctionDef)):
-        assert not any(
-            isinstance(node, ast.ImportFrom) and node.module == "isaaclab_ov.renderers.ovrtx_renderer"
-            for node in ast.walk(function)
-        )
+        assert "isaaclab_ov.renderers.ovrtx_renderer" not in imported_names(function, "isaaclab_ov.cloner")
 
 
 @pytest.mark.parametrize(
@@ -601,16 +628,26 @@ def test_clone_dependency_boundaries():
             [("/Sources/Robot/Camera", ["/World/envs/env_0/Robot/Camera", "/World/envs/env_1/Robot/Camera"])],
         ),
         ("/Sources/Robot/Camera", (), []),
+        (
+            "/Sources/Robot/(Geometry/.*/)?Camera",
+            (0, 1),
+            [
+                ("/Sources/Robot", ["/World/envs/env_0/Robot"]),
+                ("/Sources/Robot/Camera", ["/World/envs/env_1/Robot/Camera"]),
+                ("/Sources/Robot/Geometry/link/Camera", ["/World/envs/env_1/Robot/Geometry/link/Camera"]),
+            ],
+        ),
     ],
-    ids=["child covered by its parent", "independent child", "parent not routed", "nothing routed"],
+    ids=["child covered by its parent", "independent child", "parent not routed", "nothing routed", "regex child"],
 )
 def test_clone_context_omits_covered_children_and_honors_routing(child_source, routed, expected):
     """Each context prepares only its own backend; routed parents carry their covered children."""
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg
     from isaaclab_ov.stage import OvstageBackendCfg
 
+    camera_path = "Robot/(Geometry/.*/)?Camera" if "(" in child_source else "Robot/Camera"
     cfgs = (
-        AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot/Camera", spawn=SpawnerCfg(spawn_path=child_source)),
+        AssetBaseCfg(prim_path="/World/envs/env_[^/]+/" + camera_path, spawn=SpawnerCfg(spawn_path=child_source)),
         AssetBaseCfg(prim_path="/World/envs/env_[^/]+/Robot", spawn=SpawnerCfg(spawn_path="/Sources/Robot")),
     )
     plan = make_clone_plan(cfgs, ((0, 1), (0,)), 2, positions=np.zeros((2, 3), dtype=np.float32))
@@ -621,9 +658,14 @@ def test_clone_context_omits_covered_children_and_honors_routing(child_source, r
         OvstageBackendCfg(scene_key=renderer_cfg),
         OVRTXBackendCfg(scene_key=renderer_cfg, use_ovstage=True, read_gpu_transforms=True),
     )
+    stage = Usd.Stage.CreateInMemory()
+    for path in ("/Sources/Camera", "/Sources/Robot/Camera", "/Sources/Robot/Geometry/link/Camera"):
+        stage.DefinePrim(path, "Camera")
     for selected, context in enumerate((OvrtxReplicateContext, OvstageReplicateContext)):
         backends = [SimpleNamespace() for _ in configs]
-        sim = SimpleNamespace(_backend_registry=list(zip(configs, backends)), backend_manager=SimpleNamespace())
+        sim = SimpleNamespace(
+            stage=stage, _backend_registry=list(zip(configs, backends)), backend_manager=SimpleNamespace()
+        )
         sim.get_backends = SimulationContext.get_backends.__get__(sim)
         for cfg, backend in sim._backend_registry:
             backend.cfg = cfg

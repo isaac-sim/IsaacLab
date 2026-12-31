@@ -117,6 +117,31 @@ def test_repeated_objects_default_object_type():
     assert origin.shape == (3,)
 
 
+def test_repeated_objects_stay_inside_terrain_and_off_platform():
+    """Object footprints stay inside the terrain and clear of the platform grown by its 10% clearance."""
+    object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=40, height=0.1, size=(0.6, 0.6), max_yx_angle=30.0)
+    cfg = MeshRepeatedBoxesTerrainCfg(
+        size=(8.0, 4.0), platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg
+    )
+    np.random.seed(0)
+    meshes, origin = cfg.function(0.5, cfg)
+    # the last two meshes are the ground plane and the platform
+    low, high = np.stack([mesh.bounds[:, :2] for mesh in meshes[:-2]]).transpose(1, 0, 2)
+    assert np.all(low >= -1e-6) and np.all(high <= np.asarray(cfg.size) + 1e-6)
+    on_platform = np.all(high > origin[:2] - 0.55 + 1e-6, axis=1) & np.all(low < origin[:2] + 0.55 - 1e-6, axis=1)
+    assert not np.any(on_platform)
+
+
+def test_repeated_objects_not_fitting_beside_platform_raises():
+    """An object that fits the terrain but not beside the platform raises instead of sampling forever."""
+    object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=1, height=0.1, size=(3.6, 3.6))
+    cfg = MeshRepeatedBoxesTerrainCfg(
+        size=(8.0, 8.0), platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg
+    )
+    with pytest.raises(ValueError, match="does not fit"):
+        cfg.function(0.0, cfg)
+
+
 def test_mesh_file_terrain(tmp_path):
     """A mesh file is centered on the sub-terrain with its height kept and the origin on its top surface."""
     mesh_path = tmp_path / "terrain.obj"
@@ -159,7 +184,7 @@ def test_inverted_pyramid_origin_matches_platform(platform_width: float, border_
         (HfPyramidStairsTerrainCfg, {"step_height_range": (0.1, 0.1), "step_width": 0.3}),
         (
             HfDiscreteObstaclesTerrainCfg,
-            {"obstacle_width_range": (0.5, 1.0), "obstacle_height_range": (0.05, 0.2), "num_obstacles": 5},
+            {"obstacle_width_range": (0.5, 0.5), "obstacle_height_range": (0.05, 0.2), "num_obstacles": 5},
         ),
         (HfWaveTerrainCfg, {"amplitude_range": (0.1, 0.1), "num_waves": 2}),
         (
@@ -182,11 +207,20 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     """Without a downsampled scale, random uniform terrain samples every pixel and keeps heights on noise steps."""
     # The 0.4 m border hands the generator 91 * 0.1 m; resampling one sample short would interpolate between steps.
     cfg = HfRandomUniformTerrainCfg(
-        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.1), noise_step=0.02
+        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.11), noise_step=0.02
     )
     meshes, _ = cfg.function(0.5, cfg)
 
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
+
+
+def test_level_stepping_stones_form_a_flat_surface():
+    """With no height variation or gaps, the entire course is level with the starting platform."""
+    cfg = HfSteppingStonesTerrainCfg(
+        size=(2.0, 3.0), stone_height_max=0.0, stone_width_range=(0.3, 0.3), stone_distance_range=(0.0, 0.0)
+    )
+    meshes, origin = cfg.function(0.5, cfg)
+    np.testing.assert_allclose(meshes[0].bounds[:, 2], origin[2])
 
 
 def test_height_field_generator_without_origin_raises_type_error():

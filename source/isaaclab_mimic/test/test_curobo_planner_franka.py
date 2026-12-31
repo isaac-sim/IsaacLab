@@ -22,7 +22,7 @@ launch_test_simulation(cfg=NewtonCfg())
 import gymnasium as gym
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.utils.assets as _al_assets
 import isaaclab.utils.math as math_utils
@@ -99,7 +99,7 @@ def curobo_test_env() -> Generator[dict[str, Any], None, None]:
 
     # Allow the simulation to settle
     for _ in range(3):
-        env.sim.step(render=False)
+        env.sim.step(visualize=False)
 
     planner.update_world()
 
@@ -146,7 +146,7 @@ class TestCuroboPlanner:
         for q in self.planner.current_plan.position:
             q_tensor = q if isinstance(q, torch.Tensor) else torch.as_tensor(q, dtype=torch.float32)
             self._set_arm_positions(q_tensor)
-            self.env.sim.step(render=True)
+            self.env.sim.step(visualize=True)
 
     def _set_arm_positions(self, q: torch.Tensor) -> None:
         """Set the joint positions of the robot's arm, appending default gripper values if necessary."""

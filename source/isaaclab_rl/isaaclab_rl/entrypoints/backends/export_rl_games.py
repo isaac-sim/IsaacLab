@@ -92,7 +92,7 @@ def _required_obs_groups(agent_cfg: dict) -> set[str]:
 def _resolve_checkpoint(args_cli: argparse.Namespace, agent_cfg: dict, env_cfg: Any, log_root_path: str) -> str | None:
     """Resolve the checkpoint to export, or None when no published checkpoint exists."""
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("rl_games", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("rl_games", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint is None:
         config = agent_cfg["params"]["config"]
         run_dir = config.get("full_experiment_name", ".*")

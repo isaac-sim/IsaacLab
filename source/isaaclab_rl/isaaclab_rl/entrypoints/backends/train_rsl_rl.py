@@ -24,7 +24,6 @@ from isaaclab.utils.string import list_intersection
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
-from ...rsl_rl import RslRlVecEnvWrapper
 from ...utils.wandb import announce_new_run, resolve_wandb_entity
 from ..common import (
     add_common_train_args,
@@ -33,7 +32,6 @@ from ..common import (
     close_env,
     create_isaaclab_env,
     dump_train_configs,
-    enable_cameras_for_video,
     pre_launch_video_config,
     scoped_torch_backend_flags,
     set_hydra_args,
@@ -43,7 +41,7 @@ from ..common import (
     write_run_manifest,
 )
 from . import cli_args_rsl_rl as cli_args
-from .runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner, rsl_rl_load_cfg
+from .runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner, rsl_rl_load_cfg, wrap_rsl_rl_env
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +73,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     if remaining_args_env_registration is not None:
         _, remaining_args_env_registration = setup_preset_cli(parser, remaining_args_env_registration)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(list_intersection(remaining_args, remaining_args_env_registration))
     return args_cli
 
@@ -113,9 +110,9 @@ def _run(args_cli: argparse.Namespace) -> None:
             logger.info(f"Logging experiment in directory: {log_root_path}")
             resume_path = cli_args.resolve_rsl_rl_training_checkpoint(args_cli, agent_cfg, log_root_path)
             run_name = args_cli.run_timestamp or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            logger.info(f"Exact experiment name requested from command line: {run_name}")
             if agent_cfg.run_name:
                 run_name += f"_{agent_cfg.run_name}"
+            logger.info(f"Exact experiment name requested from command line: {run_name}")
             log_dir = os.path.join(log_root_path, run_name)
             # rank 0 writes its settings and videos where a single-GPU run does; other ranks use rank_<rank>/
             rank_dir = log_dir if rank in (None, 0) else os.path.join(log_dir, f"rank_{rank}")
@@ -135,12 +132,12 @@ def _run(args_cli: argparse.Namespace) -> None:
                 convert_marl_to_single_agent=isinstance(env_cfg, DirectMARLEnvCfg),
             )
             cleanup.callback(lambda: close_env(env))
-            env = wrap_sensor_capture(env, rank_dir, args_cli)
+            env = wrap_sensor_capture(env, rank_dir, args_cli, logger_images=True)
 
             screen.stage("Preparing agent")
             start_time = time.time()
             report_activity("Wrapping environment")
-            env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+            env = wrap_rsl_rl_env(env, agent_cfg)
             report_activity(None)
             report_activity("Building policy")
             runner = create_rsl_rl_runner(env, agent_cfg, log_dir=log_dir)

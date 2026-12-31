@@ -31,17 +31,11 @@ class ViserBackendCfg(VisualizerBackendCfg):
     port: int = 8080
     """Port of the local viser web server."""
 
-    bind_address: str = "0.0.0.0"
-    """Host/interface for the Viser server to bind.
-
-    Use ``"0.0.0.0"`` to listen on all interfaces for remote access.
-    """
+    bind_address: str = "127.0.0.1"
+    """Loopback interface for Viser. Use secure port forwarding for remote access."""
 
     display_address: str = "localhost"
-    """Host name or IP address shown in the printed browser URL.
-
-    For remote access, set this to the hostname/IP reachable from your browser.
-    """
+    """Local browser host, either ``localhost`` or ``127.0.0.1``."""
 
     open_browser: bool = False
     """Whether to attempt opening the viser web viewer URL in a browser.
@@ -65,6 +59,13 @@ class ViserBackendCfg(VisualizerBackendCfg):
     Defaults to ``True`` so particle simulations (granular, cloth, soft-body) are
     visible on startup.  Can also be toggled at runtime via the Visualization Markers
     panel in the Viser sidebar.
+    """
+
+    show_lidar_hits: bool = False
+    """Copy lidar hits to the viewer and draw them.
+
+    Off by default. A dense scan is expensive to move to the host and upload every visualizer step.
+    Viser exposes a runtime checkbox.
     """
 
 

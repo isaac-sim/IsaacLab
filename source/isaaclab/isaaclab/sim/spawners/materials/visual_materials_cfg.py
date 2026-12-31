@@ -29,6 +29,9 @@ class PreviewSurfaceCfg(VisualMaterialCfg):
 
     diffuse_color: tuple[float, float, float] = (0.18, 0.18, 0.18)
     """The RGB diffusion color. This is the base color of the surface. Defaults to a dark gray."""
+    diffuse_color_primvar: str | None = None
+    """Primvar of the bound geometry that supplies the diffuse color instead of :attr:`diffuse_color`, such as
+    ``"displayColor"`` for a mesh's vertex colors. Defaults to None, which uses :attr:`diffuse_color`."""
     emissive_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """The RGB emission component of the surface. Defaults to black."""
     roughness: float = 0.5

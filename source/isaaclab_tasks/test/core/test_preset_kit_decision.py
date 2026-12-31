@@ -3,67 +3,54 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for preset resolution and Kit decision logic.
+"""Tests for preset resolution.
 
-These tests verify that given presets (e.g. ``presets=newton_mjwarp,ovrtx``),
-the config-based logic correctly decides whether Isaac Sim Kit is needed.
-No Kit/GPU required — safe for CI and beginners.
+These tests verify that given presets (e.g. ``presets=newton_mjwarp,ovrtx``) resolve to the
+expected configurations. No GPU required.
 """
 
 import sys
 from types import SimpleNamespace
+from unittest import mock
 
 import gymnasium as gym
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
+from isaaclab.app import validate_launch
 from isaaclab.envs import ManagerBasedEnvCfg
-from isaaclab.physics import PhysicsCfg, PhysxAutoCfg
+from isaaclab.utils import configclass, to_dict
 from isaaclab.utils.string import string_to_callable
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
 from isaaclab_tasks.utils.hydra import (
     PresetTarget,
-    collect_presets,
     enumerate_task_presets,
+    preset,
     resolve_presets,
     resolve_task_runs,
 )
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
 _CAMERA_PRESETS_TASK = "Isaac-Cartpole-Camera-Direct"
-
-
-def _physics_cfg(value):
-    return value if isinstance(value, PhysicsCfg) else getattr(value, "physics", None)
-
-
-def _resolve_with_presets(presets: str):
-    """Resolve env_cfg with given presets. Modifies sys.argv temporarily."""
-    return _resolve_with_args(f"presets={presets}")
+_FRANKA_DEFORMABLE_TASKS = (
+    "Isaac-Lift-Cloth-Franka",
+    "Isaac-Lift-Cloth-Franka-Camera",
+    "Isaac-Lift-Soft-Franka",
+    "Isaac-Lift-Soft-Franka-Camera",
+)
 
 
 def _resolve_with_args(*args: str):
     """Resolve env_cfg with the given Hydra-style args. Modifies sys.argv temporarily."""
-    old_argv = sys.argv.copy()
-    try:
-        sys.argv = [sys.argv[0], *args]
-        env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, "rl_games_cfg_entry_point")
-        return env_cfg
-    finally:
-        sys.argv = old_argv
+    with mock.patch.object(sys, "argv", [sys.argv[0], *args]):
+        return resolve_task_config(_CAMERA_PRESETS_TASK, "rl_games_cfg_entry_point")[0]
 
 
 def test_resolve_task_config_applies_plain_scalar_override():
     """Plain ``env.*=value`` overrides should resolve without requiring Hydra composition."""
-    old_argv = sys.argv.copy()
-    try:
-        sys.argv = [sys.argv[0], "env.scene.num_envs=123"]
-        env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, "rl_games_cfg_entry_point")
-    finally:
-        sys.argv = old_argv
-
+    env_cfg = _resolve_with_args("env.scene.num_envs=123")
     assert env_cfg.scene.num_envs == 123
 
 
@@ -95,40 +82,30 @@ def test_camera_cli_size_overrides_update_observation_space(monkeypatch: pytest.
     assert env.observation_space.shape == (2, 3, 45, 80)
 
 
-def test_rtx_and_isaacsim_physx_are_typed_selectors():
-    """``renderer=rtx`` (automatic RTX) and ``physics=isaacsim_physx`` (concrete Isaac Sim PhysX) are exposed."""
+def test_rtx_is_a_typed_selector():
+    """``renderer=rtx`` is exposed as a renderer selector."""
     preset_map = enumerate_task_presets(_CAMERA_PRESETS_TASK)
 
     assert preset_map is not None
     assert "rtx" in preset_map[PresetTarget.RENDERER]
-    assert "isaacsim_physx" in preset_map[PresetTarget.PHYSICS]
 
 
-def test_registered_task_physx_presets_keep_auto_selection_explicit():
-    """PhysX defaults are concrete while ``physx`` remains the automatic selector."""
+@pytest.mark.parametrize("task_id", _FRANKA_DEFORMABLE_TASKS)
+def test_franka_deformable_ovphysx_requires_explicit_selection(task_id):
+    """The OvPhysX variant is available through its explicit selector."""
+    explicit_cfg, _ = resolve_task_config(task_id, None, overrides=["physics=ovphysx"])
+    validate_launch(explicit_cfg)
+    assert isinstance(explicit_cfg.sim.physics, OvPhysxCfg)
+    assert explicit_cfg.sim.physics.disable_compiled_stage_cache
 
-    for task_id, task_spec in gym.registry.items():
-        if not task_id.startswith(("Isaac-", "IsaacContrib-")) or "env_cfg_entry_point" not in task_spec.kwargs:
-            continue
-        env_cfg = load_cfg_from_registry(task_id, "env_cfg_entry_point")
-        presets = collect_presets(env_cfg)
-        has_auto_physx = any(isinstance(_physics_cfg(fields.get("physx")), PhysxAutoCfg) for fields in presets.values())
-        for path, fields in presets.items():
-            location = f"{task_id}:{path}"
-            physics_fields = {name: _physics_cfg(value) for name, value in fields.items()}
-            if any(isinstance(value, PhysxCfg) for value in physics_fields.values()):
-                auto_cfg = physics_fields.get("physx")
-                isaacsim_cfg = physics_fields.get("isaacsim_physx")
-                default_cfg = physics_fields.get("default")
-                assert isinstance(auto_cfg, PhysxAutoCfg), location
-                assert isinstance(isaacsim_cfg, PhysxCfg), location
-                assert not isinstance(default_cfg, PhysxAutoCfg), location
-                if isinstance(default_cfg, PhysxCfg):
-                    assert default_cfg == isaacsim_cfg, location
-                assert auto_cfg.isaacsim_physx == isaacsim_cfg, location
-                assert auto_cfg.ovphysx == physics_fields.get("ovphysx"), location
-            elif has_auto_physx and "physx" in fields:
-                assert fields.get("isaacsim_physx") == fields["physx"], location
+
+def test_keyboard_so101_ovphysx_preset() -> None:
+    """Verify OvPhysX selects the matching keyboard and robot assets."""
+    cfg, _ = resolve_task_config("IsaacContrib-Keyboard-SO101", None, overrides=("presets=ovphysx",))
+
+    assert isinstance(cfg.sim.physics, OvPhysxCfg)
+    assert {asset.partition_mode for asset in cfg.scene.keyboard.spawn.assets_cfg} == {"fixed_dof"}
+    assert cfg.scene.robot.spawn.variants["Physics"] == "physx"
 
 
 @pytest.mark.parametrize(
@@ -152,20 +129,62 @@ def test_registered_manager_based_configs_name_their_env_class():
             assert string_to_callable(str(env_cfg.class_type)) is string_to_callable(task_spec.entry_point), task_id
 
 
-def test_physx_and_isaacsim_physx_presets_conflict():
-    """``physx`` and ``isaacsim_physx`` are distinct choices even when both use PhysxCfg."""
-    with pytest.raises(ValueError, match="Conflicting global presets"):
-        _resolve_with_presets("physx,isaacsim_physx")
-
-
 def test_resolve_task_runs_lists_each_launchable_combination_once():
-    """OvPhysX and OVRTX never pair with Kit, env-config checks apply, and a selector folds into its target."""
-    runs = resolve_task_runs(_CAMERA_PRESETS_TASK)
+    """Each launchable combination is listed once, env-config checks apply, and a selector folds into its target."""
+    template = load_cfg_from_registry(_CAMERA_PRESETS_TASK, "env_cfg_entry_point")
+    before = to_dict(template)
+    with mock.patch("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", return_value=template) as load_cfg:
+        runs = resolve_task_runs(f"isaaclab_tasks:{_CAMERA_PRESETS_TASK}")
+    load_cfg.assert_called_once()
+    assert to_dict(template) == before
 
     pairs = {(physics, renderer) for physics, renderer, _ in runs}
-    assert {("ovphysx", "ovrtx"), ("isaacsim_physx", "isaacsim_rtx")} <= pairs
-    assert not {("isaacsim_physx", "ovrtx"), ("ovphysx", "isaacsim_rtx")} & pairs
+    assert ("ovphysx", "ovrtx") in pairs
     # The Warp renderer cannot produce shaded images; the env config rejects that pairing.
     assert ("newton_mjwarp", "newton_warp", "simple_shading_full_mdl") not in runs
     # ``physx`` and ``rtx`` select a concrete backend, so they resolve to a run already listed.
     assert not {"physx", "rtx"} & {name for physics, renderer, _ in runs for name in (physics, renderer)}
+
+
+def test_preset_aliases_share_validation_only_for_equivalent_types():
+    """Equal fields can belong to different validators. Build and validate equivalent choices at most once."""
+    checked = []
+    copied = []
+
+    @configclass
+    class Accepted:
+        value: int = 1
+
+        def __copy__(self):
+            copied.append(type(self))
+            return type(self)(value=self.value)
+
+        def validate_config(self):
+            checked.append(type(self))
+
+    @configclass
+    class Rejected(Accepted):
+        def validate_config(self):
+            super().validate_config()
+            raise ValueError("unsupported")
+
+    cfg = preset(default=Accepted(), accepted=Accepted(), rejected=Rejected())
+    with mock.patch("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", return_value=cfg):
+        assert resolve_task_runs("Test") == [(None, None, "accepted")]
+    assert checked == [Accepted, Rejected]
+    assert copied.count(Accepted) <= 1
+
+
+def test_preset_resolution_preserves_dict_space_fields():
+    """A Gym Dict space exposes child spaces by key, not as attributes of the space."""
+
+    @configclass
+    class EnvCfg:
+        observation_space = gym.spaces.Dict({"camera": gym.spaces.Discrete(2)})
+
+        def validate_config(self):
+            assert self.observation_space["camera"].n == 2
+            assert not hasattr(self.observation_space, "camera")
+
+    with mock.patch("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", return_value=EnvCfg()):
+        assert resolve_task_runs("Test") == [(None, None, None)]

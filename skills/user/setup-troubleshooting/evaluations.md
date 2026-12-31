@@ -6,7 +6,7 @@ Query: "Help me install Isaac Lab from source on my machine."
 
 Expected behavior:
 
-- Asks for OS, Python environment, Isaac Sim source, GPU/driver context, and desired backend.
+- Asks for OS, Python environment, GPU/driver context, and desired backend.
 - Points to the official automatic uv installation guide unless the user has a reason to use another supported path.
 - Uses documented uv commands for verification.
 
@@ -71,7 +71,7 @@ Expected behavior:
 - Routes first to the performance section in the troubleshooting reference.
 - Recommends profiling a representative workload with the Nsight Systems guide before changing settings.
 - Explains that the collider warning indicates a CPU fallback and uses the documented collider workarounds.
-- Defers general PhysX and Isaac Sim tuning to the maintained upstream performance guides.
+- Defers general PhysX tuning to the maintained upstream performance guides.
 
 Known failure modes:
 

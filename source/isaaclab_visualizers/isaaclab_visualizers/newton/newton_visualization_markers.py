@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -17,7 +18,7 @@ import warp as wp
 from newton import Axis, Mesh
 from newton.viewer import ViewerBase, ViewerRerun
 
-import isaaclab.sim as sim_utils
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.utils.math import quat_apply
 
@@ -60,7 +61,9 @@ def render_newton_visualization_markers(
 class NewtonVisualizationMarkers:
     """Newton-family backend for visualization markers."""
 
-    def __init__(self, cfg: VisualizationMarkersCfg, visible: bool = True):
+    def __init__(
+        self, cfg: VisualizationMarkersCfg, visible: bool = True, *, registry: VisMarkerRegistry | None = None
+    ):
         self.cfg = cfg
         self.group_id = f"{cfg.prim_path}_{id(self)}"
         self.visible = visible
@@ -69,7 +72,7 @@ class NewtonVisualizationMarkers:
         self.scales: torch.Tensor | None = None
         self.marker_indices: torch.Tensor | None = None
         self.count = len(cfg.markers)
-        self._registered_meshes: set[tuple[int, str]] = set()
+        self._registered_meshes: dict[tuple[int, str], weakref.ref] = {}
         self._batches: list[tuple[str, str, _NewtonMarkerSpec, int]] = []
         self._rerun_batches: list[tuple[str, str, _NewtonMarkerSpec, int]] = []
         batch_ids: dict[object, int] = {}
@@ -97,8 +100,7 @@ class NewtonVisualizationMarkers:
         self._prototype_batches = torch.tensor(prototype_batches, dtype=torch.int32)
         self._prototype_styles = torch.tensor(prototype_styles, dtype=torch.float32).reshape(-1, 6)
 
-        sim = sim_utils.SimulationContext.instance()
-        self._registry = sim.vis_marker_registry if sim is not None else None
+        self._registry = registry
         if self._registry is not None:
             self._registry.set_group(self.group_id, self)
 
@@ -125,10 +127,8 @@ class NewtonVisualizationMarkers:
         orientations: torch.Tensor | None,
         scales: torch.Tensor | None,
         marker_indices: torch.Tensor | None,
-        environment_ids: torch.Tensor | None = None,
     ) -> None:
         """Update marker state consumed by Newton-family visualizers."""
-        del environment_ids
         if translations is not None:
             self.translations = translations.detach()
             self.count = translations.shape[0]
@@ -250,9 +250,10 @@ class NewtonVisualizationMarkers:
                 )
 
     def _ensure_mesh_registered(self, viewer: ViewerBase, mesh_name: str, spec: _NewtonMarkerSpec) -> None:
-        # Registration belongs to each viewer, even when marker state is shared.
+        # Registration belongs to each viewer's model: set_model() discards the meshes logged for the previous one.
         registered_key = (id(viewer), mesh_name)
-        if registered_key in self._registered_meshes:
+        registered_model = self._registered_meshes.get(registered_key)
+        if registered_model is not None and registered_model() is viewer.model:
             return
         mesh = _create_mesh(spec)
         viewer.log_mesh(
@@ -268,7 +269,7 @@ class NewtonVisualizationMarkers:
             texture=spec.texture,
             hidden=True,
         )
-        self._registered_meshes.add(registered_key)
+        self._registered_meshes[registered_key] = weakref.ref(viewer.model)
 
 
 def _infer_newton_marker_cfg(marker_cfg: object) -> _NewtonMarkerSpec:

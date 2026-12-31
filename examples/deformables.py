@@ -23,25 +23,14 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "--physics",
     default="newton_vbd",
-    choices=["isaacsim_physx", "newton_vbd", "ovphysx"],
+    choices=["newton_vbd", "ovphysx"],
     help="Physics backend.",
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-backend_args, _ = parser.parse_known_args()
-default_visualizer = None if backend_args.physics == "ovphysx" else ["newton"]
-if backend_args.physics == "isaacsim_physx":
-    default_visualizer = ["kit"]
-parser.set_defaults(visualizer=default_visualizer)
 args_cli = parser.parse_args()
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
-
-if args_cli.visualizer and "newton" in args_cli.visualizer and args_cli.physics != "newton_vbd":
-    raise ValueError(
-        "Newton visualizer is only compatible with newton physics backend for deformables. "
-        "Please use --physics newton_vbd."
-    )
 
 import random
 
@@ -61,7 +50,7 @@ if TYPE_CHECKING:
     from isaaclab.assets import DeformableObject
 
 if args_cli.physics == "newton_vbd":
-    from isaaclab_newton.physics import NewtonSoftContactCfg  # isort:skip
+    from isaaclab_newton.physics import NewtonCfg, NewtonSoftContactCfg, VBDSolverCfg
     from isaaclab_newton.sim.spawners.materials import (
         NewtonDeformableBodyMaterialCfg as VolumeDeformableMaterialCfg,
     )
@@ -69,19 +58,32 @@ if args_cli.physics == "newton_vbd":
         NewtonSurfaceDeformableBodyMaterialCfg as SurfaceDeformableMaterialCfg,
     )
 
+    PHYSICS_CFG = NewtonCfg(
+        solver_cfg=VBDSolverCfg(
+            iterations=20,
+            particle_enable_self_contact=True,
+            particle_self_contact_radius=0.0001,
+            particle_self_contact_margin=0.1,
+        ),
+        num_substeps=4,
+        collision_decimation=1,
+        soft_contact_cfg=NewtonSoftContactCfg(soft_contact_ke=1.0e5, soft_contact_kd=1.0, soft_contact_mu=0.01),
+    )
     # Newton needs no deformable-body attributes; an empty slot still creates the deformable body
     DEFORMABLE_BODY_PROPS = []
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxDeformableBodyMaterialCfg as VolumeDeformableMaterialCfg,
     )
-    from isaaclab_isaacsim.sim.spawners.materials import (
+    from isaaclab_ov.sim.spawners.materials import (
         PhysxSurfaceDeformableBodyMaterialCfg as SurfaceDeformableMaterialCfg,
     )
 
     from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg
 
+    PHYSICS_CFG = OvPhysxCfg()
     # deformable-body schema fragments, shared by the volume and surface slots
     DEFORMABLE_BODY_PROPS = [
         OmniPhysicsDeformableBodyCfg(kinematic_enabled=False),
@@ -143,8 +145,6 @@ OBJECT_CFGS = {
 @configclass
 class DeformablesSceneCfg(InteractiveSceneCfg):
     """Randomized deformable objects with ground and lighting."""
-
-    filter_collisions = False
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
     light = AssetBaseCfg(
@@ -215,7 +215,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
     count = 0
 
     step_count = 0
-    # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+    # Step while a visualizer window is still open (or none exist, e.g. headless).
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
         # reset
         if count % int(3.0 / sim_dt) == 0:
@@ -242,27 +242,14 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
-    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
-        # Tune the CLI-selected backend for this example.
-        if args_cli.physics == "newton_vbd":
-            physics_cfg.solver_cfg.iterations = 20
-            physics_cfg.solver_cfg.particle_enable_self_contact = True
-            physics_cfg.solver_cfg.particle_self_contact_radius = 0.0001
-            physics_cfg.solver_cfg.particle_self_contact_margin = 0.1
-            physics_cfg.num_substeps = 4
-            physics_cfg.collision_decimation = 1
-            physics_cfg.soft_contact_cfg = NewtonSoftContactCfg(
-                soft_contact_ke=1.0e5,
-                soft_contact_kd=1.0e0,
-                soft_contact_mu=0.01,
-            )
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=PHYSICS_CFG)
+    scene_cfg = DeformablesSceneCfg(num_envs=1, env_spacing=0.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([4.0, 4.0, 3.0], [0.5, 0.5, 0.0])
 
-        scene_cfg = DeformablesSceneCfg(num_envs=1, env_spacing=0.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene.deformable_objects)

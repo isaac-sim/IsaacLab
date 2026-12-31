@@ -59,62 +59,39 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
     from pxr import UsdGeom
 
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
+
     points = torch.zeros((num_envs, num_points, 3), dtype=torch.float32, device=device)
     xform_cache = UsdGeom.XformCache()
     # Obtain stage handle
     stage = sim_utils.get_current_stage()
 
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    plan = sim_utils.SimulationContext.from_stage(stage).get_clone_plan()
     source_paths = cloner.path.get_asset_prototype_paths(plan)
+    object_types = set(PRIMITIVE_MESH_TYPES) - {"Plane"}
     for index in cloner.path.get_asset_prototypes(plan, prim_path):
         env_ids, _ = cloner.query.get_asset_prototype_unique_world_index(plan.topology, index)
         if not len(env_ids):
             continue
         obj_path = source_paths[index]
         # Gather prims
-        prims = sim_utils.get_all_matching_child_prims(
-            obj_path, predicate=lambda p: p.GetTypeName() in ("Mesh", "Cube", "Sphere", "Cylinder", "Capsule", "Cone")
-        )
+        prims = sim_utils.get_all_matching_child_prims(obj_path, predicate=lambda p: p.GetTypeName() in object_types)
         if not prims:
             raise KeyError(f"No valid prims under {obj_path}")
 
         object_prim = stage.GetPrimAtPath(obj_path)
         world_root = xform_cache.GetLocalToWorldTransform(object_prim)
 
-        # hash each child prim by its rel transform + geometry
-        prim_hashes = []
+        # Cache the geometry we sample, including its topology and transform into the object frame.
+        meshes, transforms, prim_hashes = [], [], []
         for prim in prims:
-            prim_type = prim.GetTypeName()
+            mesh = create_trimesh_from_geom_shape(prim)
+            transform = np.asarray(xform_cache.GetLocalToWorldTransform(prim) * world_root.GetInverse()).T
             hasher = hashlib.sha256()
-
-            rel = world_root.GetInverse() * xform_cache.GetLocalToWorldTransform(prim)  # prim -> root
-            mat_np = np.array([[rel[r][c] for c in range(4)] for r in range(4)], dtype=np.float32)
-            hasher.update(mat_np.tobytes())
-
-            if prim_type == "Mesh":
-                mesh = UsdGeom.Mesh(prim)
-                verts = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float32)
-                hasher.update(verts.tobytes())
-            else:
-                if prim_type == "Cube":
-                    size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-                    hasher.update(np.float32(size).tobytes())
-                elif prim_type == "Sphere":
-                    r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-                    hasher.update(np.float32(r).tobytes())
-                elif prim_type == "Cylinder":
-                    c = UsdGeom.Cylinder(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Capsule":
-                    c = UsdGeom.Capsule(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-                elif prim_type == "Cone":
-                    c = UsdGeom.Cone(prim)
-                    hasher.update(np.float32(c.GetRadiusAttr().Get()).tobytes())
-                    hasher.update(np.float32(c.GetHeightAttr().Get()).tobytes())
-
+            for data in (mesh.vertices, mesh.faces, transform):
+                hasher.update(data.tobytes())
+            meshes.append(mesh)
+            transforms.append(transform)
             prim_hashes.append(hasher.hexdigest())
 
         # scale on root (default to 1 if missing)
@@ -139,40 +116,17 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
 
         # otherwise build per-prim samples (with per-prim cache)
         all_samples_np: list[np.ndarray] = []
-        for prim, ph in zip(prims, prim_hashes):
+        for mesh, transform, ph in zip(meshes, transforms, prim_hashes):
             key = (ph, num_points)
             if key in _PRIM_SAMPLE_CACHE:
                 samples = _PRIM_SAMPLE_CACHE[key]
             else:
-                prim_type = prim.GetTypeName()
-                if prim_type == "Mesh":
-                    mesh = UsdGeom.Mesh(prim)
-                    verts = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float32)
-                    faces = _triangulate_faces(prim)
-                    mesh_tm = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
-                else:
-                    mesh_tm = create_primitive_mesh(prim)
-
-                face_weights = mesh_tm.area_faces
-                samples_np, _ = sample_surface(mesh_tm, num_points * 2, face_weight=face_weights)
+                samples_np, _ = sample_surface(mesh, num_points * 2)
 
                 # FPS to num_points on chosen device
                 tensor_pts = torch.from_numpy(samples_np.astype(np.float32)).to(device)
                 prim_idxs = farthest_point_sampling(tensor_pts, num_points)
-                local_pts = tensor_pts[prim_idxs]
-
-                # prim -> root transform
-                rel = xform_cache.GetLocalToWorldTransform(prim) * world_root.GetInverse()
-                mat_np = np.array([[rel[r][c] for c in range(4)] for r in range(4)], dtype=np.float32)
-                mat_t = torch.from_numpy(mat_np).to(device)
-
-                ones = torch.ones((num_points, 1), device=device)
-                pts_h = torch.cat([local_pts, ones], dim=1)
-                root_h = pts_h @ mat_t
-                samples = root_h[:, :3].detach().cpu().numpy()
-
-                if prim_type == "Cone":
-                    samples[:, 2] -= UsdGeom.Cone(prim).GetHeightAttr().Get() / 2
+                samples = trimesh.transform_points(samples_np[prim_idxs.cpu().numpy()], transform).astype(np.float32)
 
                 _PRIM_SAMPLE_CACHE[key] = samples  # cache in root frame @ num_points
 
@@ -195,48 +149,6 @@ def sample_object_point_cloud(num_envs: int, num_points: int, prim_path: str, de
             points[env_id] = scaled_samples
 
     return points
-
-
-def _triangulate_faces(prim) -> np.ndarray:
-    """Convert a USD Mesh prim into triangulated face indices (N, 3)."""
-    from pxr import UsdGeom
-
-    mesh = UsdGeom.Mesh(prim)
-    counts = mesh.GetFaceVertexCountsAttr().Get()
-    indices = mesh.GetFaceVertexIndicesAttr().Get()
-    faces = []
-    it = iter(indices)
-    for cnt in counts:
-        poly = [next(it) for _ in range(cnt)]
-        for k in range(1, cnt - 1):
-            faces.append([poly[0], poly[k], poly[k + 1]])
-    return np.asarray(faces, dtype=np.int64)
-
-
-def create_primitive_mesh(prim) -> trimesh.Trimesh:
-    """Create a trimesh mesh from a USD primitive (Cube, Sphere, Cylinder, etc.)."""
-    import trimesh
-
-    from pxr import UsdGeom
-
-    prim_type = prim.GetTypeName()
-    if prim_type == "Cube":
-        size = UsdGeom.Cube(prim).GetSizeAttr().Get()
-        return trimesh.creation.box(extents=(size, size, size))
-    elif prim_type == "Sphere":
-        r = UsdGeom.Sphere(prim).GetRadiusAttr().Get()
-        return trimesh.creation.icosphere(subdivisions=3, radius=r)
-    elif prim_type == "Cylinder":
-        c = UsdGeom.Cylinder(prim)
-        return trimesh.creation.cylinder(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Capsule":
-        c = UsdGeom.Capsule(prim)
-        return trimesh.creation.capsule(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    elif prim_type == "Cone":
-        c = UsdGeom.Cone(prim)
-        return trimesh.creation.cone(radius=c.GetRadiusAttr().Get(), height=c.GetHeightAttr().Get())
-    else:
-        raise KeyError(f"{prim_type} is not a valid primitive mesh type")
 
 
 def farthest_point_sampling(
@@ -304,17 +216,12 @@ def collect_collision_meshes(root_prim, owner_frame_fn: Callable) -> dict[int, t
 
     from pxr import UsdPhysics
 
-    from isaaclab.utils.mesh import (
-        PRIMITIVE_MESH_TYPES,
-        create_trimesh_from_geom_mesh,
-        create_trimesh_from_geom_shape,
-    )
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape
 
-    mesh_types = PRIMITIVE_MESH_TYPES + ["Mesh"]
     mesh_prims = sim_utils.get_all_matching_child_prims(
         root_prim.GetPath(),
         lambda prim: (
-            prim.GetTypeName() in mesh_types
+            prim.GetTypeName() in PRIMITIVE_MESH_TYPES
             and prim.HasAPI(UsdPhysics.CollisionAPI)
             and UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
         ),
@@ -326,11 +233,7 @@ def collect_collision_meshes(root_prim, owner_frame_fn: Callable) -> dict[int, t
         if owner_frame is None:
             continue
         owner, frame_prim = owner_frame
-        mesh = (
-            create_trimesh_from_geom_mesh(prim)
-            if prim.GetTypeName() == "Mesh"
-            else create_trimesh_from_geom_shape(prim)
-        )
+        mesh = create_trimesh_from_geom_shape(prim)
         mesh.apply_scale(sim_utils.resolve_prim_scale(prim))
         position, quat_xyzw = sim_utils.resolve_prim_pose(prim, frame_prim)
         transform = trimesh.transformations.quaternion_matrix([quat_xyzw[3], quat_xyzw[0], quat_xyzw[1], quat_xyzw[2]])

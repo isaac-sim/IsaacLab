@@ -51,9 +51,9 @@ class VisualMaterial(AssetBase):
 
     cfg: VisualMaterialCfg
 
-    def __init__(self, cfg: VisualMaterialCfg):
-        super().__init__(cfg)
-        self._render_context = SimulationContext.instance().render_context
+    def __init__(self, cfg: VisualMaterialCfg, sim: SimulationContext):
+        super().__init__(cfg, sim)
+        self._render_context = sim.render_context
         source_material_paths = tuple(find_matching_prim_paths(self.cfg.prim_path))
         self._source_material_path = source_material_paths[0]
         self._is_per_env = self._source_material_path != self.cfg.prim_path
@@ -136,7 +136,7 @@ class VisualMaterial(AssetBase):
 
     def _initialize_impl(self) -> None:
         if self._is_per_env:
-            plan = SimulationContext.instance().get_clone_plan()
+            plan = self._sim.get_clone_plan()
             templates, starts = cloner.path.get_world_prototype_asset_templates(plan)
             # Nested materials inherit their owner's copies without becoming separate prototypes.
             material_templates = [""] * (len(starts) - 2)

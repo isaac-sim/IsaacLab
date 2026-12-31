@@ -12,8 +12,6 @@ from .base_imu import BaseImu
 from .base_imu_data import BaseImuData
 
 if TYPE_CHECKING:
-    from isaaclab_isaacsim.sensors.imu import Imu as PhysXImu
-    from isaaclab_isaacsim.sensors.imu import ImuData as PhysXImuData
     from isaaclab_newton.sensors.imu import Imu as NewtonImu
     from isaaclab_newton.sensors.imu import ImuData as NewtonImuData
 
@@ -21,8 +19,8 @@ if TYPE_CHECKING:
 class Imu(FactoryBase, BaseImu):
     """Factory for creating IMU sensor instances."""
 
-    data: BaseImuData | PhysXImuData | NewtonImuData
+    data: BaseImuData | NewtonImuData
 
-    def __new__(cls, *args, **kwargs) -> BaseImu | PhysXImu | NewtonImu:
+    def __new__(cls, *args, **kwargs) -> BaseImu | NewtonImu:
         """Create a new instance of an IMU sensor based on the backend."""
         return super().__new__(cls, *args, **kwargs)

@@ -13,9 +13,12 @@ import os
 import sys
 import tempfile
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import lazy_loader as lazy
+
+_MISSING = object()
 
 
 def _parse_stub(
@@ -236,3 +239,24 @@ def lazy_export(
     setattr(mod, "__dir__", __dir__)
     setattr(mod, "__all__", __all__)
     return __getattr__, __dir__, __all__
+
+
+@contextmanager
+def preserve_attribute(target: object, name: str) -> Iterator[None]:
+    """Restore an attribute after a scoped operation.
+
+    The attribute is deleted on exit when it did not exist before entering the context.
+
+    Args:
+        target: Object containing the attribute.
+        name: Name of the attribute to restore.
+    """
+    previous = getattr(target, name, _MISSING)
+    try:
+        yield
+    finally:
+        if previous is _MISSING:
+            if hasattr(target, name):
+                delattr(target, name)
+        else:
+            setattr(target, name, previous)

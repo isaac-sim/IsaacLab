@@ -24,10 +24,11 @@ The data (accessed by key) is described in the following table, where:
 
 The `motion_viewer.py` file allows to visualize the skeleton motion recorded in a motion file.
 
-Open an terminal in the `motions` folder and run the following command.
+Run the following command from the repository root.
 
 ```bash
-python motion_viewer.py --file MOTION_FILE_NAME.npz
+uv run python source/isaaclab_tasks/isaaclab_tasks/contrib/humanoid_amp/motions/motion_viewer.py \
+    --file source/isaaclab_tasks/isaaclab_tasks/contrib/humanoid_amp/motions/MOTION_FILE_NAME.npz
 ```
 
-See `python motion_viewer.py --help` for available arguments.
+Pass `--help` for available arguments.

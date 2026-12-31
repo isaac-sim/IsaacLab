@@ -6,10 +6,9 @@
 """Execute the real replay bootstrap without starting a simulator.
 
 Only device/simulator endpoints are isolated; the replay/reset function bodies
-and Kit detection are production code. These tests do not qualify MCAP motion.
+are production code. These tests do not qualify MCAP motion.
 """
 
-import builtins
 import sys
 import threading
 from types import ModuleType, SimpleNamespace
@@ -20,7 +19,7 @@ import pytest
 
 @pytest.mark.parametrize("layout_mode", ["horizontal", "manual", None])
 def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
-    """The forced head-locked placement keeps task packing, and the viewer receives the CLI rates."""
+    """Head-locked panels keep the task packing, and the viewer receives the CLI rates."""
     # These adapter tests require the optional Capture OVXR session module.
     pytest.importorskip("isaaccapture.ovxr_session_manager")
     import isaaclab_teleop
@@ -30,14 +29,16 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
     names = ["left", "right"]
     config = SimpleNamespace(
-        scene=SimpleNamespace(**{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}),
+        scene=SimpleNamespace(
+            num_envs=1, **{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}
+        ),
         sim=object(),
+        observations=None,
         isaac_teleop=IsaacTeleopCfg(
             xr_camera_feeds=[XrCameraFeedCfg(camera_name=name, panel_width_m=0.4) for name in names],
             xr_camera_feed_layout=(
                 XrCameraFeedLayoutCfg(
                     mode=layout_mode,
-                    placement="viewer_start",
                     center_offset_m=(0.1, -0.2),
                     panel_gap_m=0.1,
                     distance_m=1.2,
@@ -50,8 +51,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     original_layout = config.isaac_teleop.xr_camera_feed_layout
     original_layout_fields = original_layout.to_dict() if original_layout is not None else None
     original_feeds = [feed.to_dict() for feed in config.isaac_teleop.xr_camera_feeds]
-    from isaaclab_teleop.entrypoints._ovxr_launch import resolve_ovxr_camera_feeds
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
     args = SimpleNamespace(
         ovxr_camera_feed=names,
@@ -64,7 +64,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
         ovxr_desktop_mirror_fps=20.0,
     )
     # Environment preparation resolves the panels that the presentation receives.
-    cameras = resolve_ovxr_camera_feeds(config, args, OvxrRendererCfg())
+    cameras = prepare_teleop_launch(config, args, ovxr=True)
     prepare = Mock()
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation
@@ -90,18 +90,16 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "kit_active,run_index,backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        (False, 0, "ovphysx", False, False),
-        (True, 0, "physx", False, True),
-        (True, 1, "physx", False, True),
-        (False, 0, "ovphysx", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_replay_bootstrap_waits_only_for_an_active_kit_application(
-    monkeypatch, kit_active, run_index, backend, viewer, hard_reset
-):
-    """A viewer preserves backend reset policy; kitless replay never waits for Kit assets."""
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer):
+    """A viewer preserves backend reset policy."""
     calls = []
 
     class Device:
@@ -121,32 +119,15 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
         def __exit__(self, *args):
             calls.append("device-exit")
 
-    app = ModuleType("omni.kit.app")
-    app.get_app = lambda: object()
-    if kit_active:
-        monkeypatch.setitem(sys.modules, "omni.kit.app", app)
-    else:
-        monkeypatch.delitem(sys.modules, "omni.kit.app", raising=False)
-    wait_module = ModuleType("isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils")
-    wait_module.wait_for_stage_load = lambda *args, **kwargs: calls.append("kit-wait")
-    monkeypatch.setitem(sys.modules, wait_module.__name__, wait_module)
-    original_import = builtins.__import__
-
-    def import_with_kit_guard(name, *args, **kwargs):
-        if name == wait_module.__name__ and not kit_active:
-            raise AssertionError("Kit-only stage loader imported by a kitless replay")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", import_with_kit_guard)
-
     def render():
         calls.append("render")
 
     env = SimpleNamespace(
+        device="cpu",
         scene=SimpleNamespace(physics_backend=backend, env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(
             device="cpu",
-            render=render,
+            step_visualization=render,
             reset=lambda: calls.append("sim-reset"),
             is_running=lambda: False,
             get_physics_step_count=lambda: 0,
@@ -163,13 +144,11 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
             device="cpu",
             replay_file="fixture.mcap",
             enable_debug_visualization=False,
-            max_stage_load_wait_s=5,
             replay_start_delay_s=0,
             start_on_replay=False,
             max_replay_duration_s=1,
         ),
         "NvmlGpuStatsProvider": lambda: SimpleNamespace(_available=True, summary=lambda: {}),
-        "_RENDERER_SETTLE_FRAMES": 30,
     }
     for name, value in namespace.items():
         monkeypatch.setattr(replay, name, value, raising=False)
@@ -183,17 +162,12 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
             report_host_timing=lambda *_args: None,
         )
         presentation = OvxrPresentation(session)
-    replay._run_single_replay(env, cfg, None, run_index, 2, Device(), presentation)
-    expected = ["device-enter"]
-    if hard_reset:
-        expected.append("sim-reset")
-    expected.extend(["env-reset", "device-reset"])
+    replay._run_single_replay(env, cfg, None, 0, 2, Device(), presentation)
+    expected = ["device-enter", "env-reset", "device-reset"]
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
-    if kit_active and run_index == 0:
-        expected.append("kit-wait")
     assert calls == [*expected, "device-exit"]
-    assert env.sim.render is render
+    assert env.sim.step_visualization is render
 
 
 @pytest.mark.parametrize(
@@ -201,30 +175,19 @@ def test_replay_bootstrap_waits_only_for_an_active_kit_application(
     [
         ("startup", 2),
         ("startup-second-signal", 2),
-        ("construction-new", 2),
-        ("construction-previous", 2),
+        ("construction", 2),
         ("after-first", 2),
         ("after-first", 1),
         ("native-replaced", 1),
     ],
 )
 def test_presented_replay_preserves_startup_ownership_and_batch_completion(monkeypatch, stop_at, requested):
-    """Failed construction preserves prior owners; a partial batch never reports completion."""
-    from isaaclab.sim import SimulationContext
+    """Failed construction closes the presentation and a partial batch never reports completion."""
 
     calls = []
-    previous = object()
-    context_state = {"current": previous}
-
-    def clear_context():
-        calls.append("context-clear")
-        context_state["current"] = None
-
-    monkeypatch.setattr(SimulationContext, "instance", lambda: context_state["current"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
     handlers = {}
     reports = []
-    session = SimpleNamespace(shutdown_requested=False, request_shutdown=lambda: None)
+    session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
 
     class Presentation:
         @classmethod
@@ -247,14 +210,13 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return
 
     def make_env(*args, **kwargs):
+        assert kwargs["sim"] is session.simulation_context
         if stop_at == "native-replaced":
             # An embedded native library replaces both dispositions during initialization.
             handlers.update({1: "native", 2: "native"})
         if stop_at.startswith("startup"):
             handlers[1](1, None)
-        if stop_at.startswith("construction"):
-            if stop_at == "construction-new":
-                context_state["current"] = object()
+        if stop_at == "construction":
             raise RuntimeError("environment construction failed")
         return SimpleNamespace(unwrapped=env)
 
@@ -268,6 +230,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return SimpleNamespace(outcome="success", to_dict=lambda index: {"outcome": "success"})
 
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/Lab/Cells/Cell0"]),
         close=lambda: calls.append("env-close"),
@@ -279,7 +242,6 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             ovxr=True,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="fixture.mcap",
             num_replays=requested,
@@ -300,11 +262,10 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         with pytest.raises(KeyboardInterrupt):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-    elif stop_at.startswith("construction"):
+    elif stop_at == "construction":
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
-        assert calls == ["presentation-close"] + (["context-clear"] if stop_at == "construction-new" else [])
-        assert context_state["current"] is (None if stop_at == "construction-new" else previous)
+        assert calls == ["presentation-close"]
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)
@@ -329,16 +290,13 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
 
     from isaaclab.app import launch_simulation
     from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
 
     original = RuntimeError("replay failed")
     cleanup = RuntimeError("environment close failed")
-    previous, current = object(), object()
-    state = {"context": previous}
-    clear = Mock()
     runtime = SimpleNamespace(stop=Mock())
     device = SimpleNamespace(session_cleanup_failed=False)
     env = SimpleNamespace(
+        device="cpu",
         scene=SimpleNamespace(env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(is_running=lambda: True),
         close=Mock(side_effect=cleanup),
@@ -346,10 +304,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     cfg = SimpleNamespace(
         isaac_teleop=SimpleNamespace(retargeting_execution=RetargetingExecutionConfig(mode="pipelined"))
     )
-
-    def make_env(*_args, **_kwargs):
-        state["context"] = current
-        return SimpleNamespace(unwrapped=env)
 
     def create_device(selected, **kwargs):
         assert selected.retargeting_execution.mode == "pipelined"
@@ -364,8 +318,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             raise original
         return SimpleNamespace(outcome="success")
 
-    monkeypatch.setattr(SimulationContext, "instance", lambda: state["context"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear)
     monkeypatch.setattr(replay, "_prepare_env_cfg", lambda *_args, **_kwargs: (cfg, None, ()))
     monkeypatch.setattr(replay, "hydra_overrides", [], raising=False)
     monkeypatch.setattr(
@@ -377,7 +329,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             num_envs=1,
             device="cpu",
             ovxr=False,
-            require_kit=False,
             cloudxr_env="standalone",
             auto_launch_cloudxr=True,
             replay_file="fixture.mcap",
@@ -387,7 +338,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
         raising=False,
     )
     monkeypatch.setattr(replay, "launch_simulation", lambda _cfg, _args: launch_simulation(PhysicsCfg()))
-    monkeypatch.setattr(replay.gym, "make", make_env)
+    monkeypatch.setattr(replay.gym, "make", Mock(return_value=SimpleNamespace(unwrapped=env)))
     monkeypatch.setattr(replay, "_maybe_launch_cloudxr", lambda *_args: runtime)
     monkeypatch.setattr(replay, "create_isaac_teleop_device", create_device)
     monkeypatch.setattr(replay, "_run_single_replay", run)
@@ -396,8 +347,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     assert caught.value is (original if primary else cleanup)
     env.close.assert_called_once_with()
     assert runtime.stop.call_count == int(not drain_failed)
-    # The environment double leaves the context, which the launcher then releases.
-    clear.assert_called_once_with()
     if primary:
         assert any(
             ("drain failed" if drain_failed else "environment close failed") in note for note in original.__notes__
@@ -470,16 +419,17 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
             return torch.zeros(1)
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="newton_mjwarp", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: frame < 15),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: frame < 15),
         recorder_manager=SimpleNamespace(reset=lambda: recorder_resets.append(frame)),
         reset=lambda: resets.append(frame),
     )
 
     def step(_actions):
         applied.append(frame)
-        env.sim.render()
+        env.sim.step_visualization()
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env.step = step
@@ -523,9 +473,8 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
     assert stats.outcome == "incomplete"
 
 
-@pytest.mark.parametrize("kit_active", [False, True])
-def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit_active):
-    """A kitless replay has no application render loop to time; under Kit an unmeasured run still fails."""
+def test_unrendered_replay_reports_its_outcome(monkeypatch):
+    """A replay without an application render loop reports its outcome with empty timing statistics."""
     import torch
     from isaaclab_teleop import IsaacTeleopCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
@@ -552,13 +501,13 @@ def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(steps) < 3),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(steps) < 3),
         reset=lambda: None,
         step=step,
     )
-    monkeypatch.setattr(replay, "has_kit", lambda: kit_active)
     monkeypatch.setattr(
         replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(sample=lambda: None, summary=lambda: {})
     )
@@ -576,18 +525,9 @@ def test_unrendered_replay_reports_its_outcome_only_without_kit(monkeypatch, kit
         raising=False,
     )
 
-    def run():
-        return replay._run_single_replay(
-            env, IsaacTeleopCfg(), None, run_index=1, total_runs=2, teleop_interface=Device()
-        )
-
-    if kit_active:
-        with pytest.raises(RuntimeError, match="no usable frame intervals"):
-            run()
-    else:
-        stats = run()
-        assert stats.active_iterations == 3
-        assert not stats.active_frame_times_ms
+    stats = replay._run_single_replay(env, IsaacTeleopCfg(), None, run_index=1, total_runs=2, teleop_interface=Device())
+    assert stats.active_iterations == 3
+    assert not stats.active_frame_times_ms
 
 
 def test_replay_renderer_startup_shares_the_cold_start_bound():
@@ -657,13 +597,13 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env = SimpleNamespace(
+        device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(frames) < 6),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(frames) < 6),
         reset=lambda: None,
         step=step,
     )
-    monkeypatch.setattr(replay, "has_kit", lambda: False)
     monkeypatch.setattr(
         replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(sample=lambda: None, summary=lambda: {})
     )
@@ -753,18 +693,15 @@ def test_recorded_hand_frames_are_counted_with_an_independent_reader(monkeypatch
     assert events == [("open", ("capture.mcap", [(HandTracker, "hands")])), ("close", frames_read)]
 
 
-@pytest.mark.parametrize("case", ["task_default", "task_mode", "no_two_hand_frame"])
-def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronously(monkeypatch, case):
-    """A capture without two-hand data is refused before anything is built; a task-selected mode is kept."""
+@pytest.mark.parametrize("case", ["replayed", "no_two_hand_frame"])
+def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
+    """A capture without two-hand data is refused before anything is built; each run gets the task's config."""
     from isaaclab_teleop import IsaacTeleopCfg
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
-    from isaacteleop.teleop_session_manager import RetargetingExecutionConfig
 
     from isaaclab.sim import SimulationContext
 
     task_cfg = IsaacTeleopCfg()
-    if case == "task_mode":
-        task_cfg.retargeting_execution = RetargetingExecutionConfig(mode="pipelined")
     calls = []
 
     def count(path):
@@ -774,7 +711,7 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         return 7
 
     def create_device(selected, **_kwargs):
-        calls.append(("device", selected.retargeting_execution.mode.value))
+        calls.append(("device", selected is task_cfg))
         return SimpleNamespace(session_cleanup_failed=False)
 
     def run(**kwargs):
@@ -782,17 +719,17 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         return SimpleNamespace(outcome="success", to_dict=lambda index: {"outcome": "success"})
 
     env = SimpleNamespace(
+        device="cpu",
         sim=SimpleNamespace(is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         close=lambda: calls.append("env-close"),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     namespace = {
         "args_cli": SimpleNamespace(
             ovxr=False,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="capture.mcap",
             num_replays=2,
@@ -801,7 +738,6 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
             auto_launch_cloudxr=False,
             require_hand_replay_data=True,
         ),
-        "has_kit": lambda: False,
         "_count_recorded_hand_frames": count,
         "_maybe_launch_cloudxr": lambda *_args: None,
         "gym": SimpleNamespace(make=lambda *_args, **_kwargs: calls.append("make") or SimpleNamespace(unwrapped=env)),
@@ -819,18 +755,15 @@ def test_required_hand_data_is_counted_before_the_batch_and_replayed_synchronous
         assert calls == [("count", "capture.mcap")]
         return
     assert replay._run_replay_batch(env_cfg, None, ()) == 0
-    mode = "pipelined" if case == "task_mode" else "sync"
     assert calls == [
         ("count", "capture.mcap"),
         "make",
-        ("device", mode),
+        ("device", True),
         ("run", 7),
-        ("device", mode),
+        ("device", True),
         ("run", 7),
         "env-close",
     ]
-    # Only the runs' configuration is changed, not the task's.
-    assert (task_cfg.retargeting_execution is None) is (case == "task_default")
 
 
 @pytest.mark.parametrize(

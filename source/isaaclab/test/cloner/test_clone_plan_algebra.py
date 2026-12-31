@@ -394,6 +394,33 @@ def test_inclusion_semantic_groups_remain_factorized_until_scene_selection():
     assert (rows % 5 == rows[:, :1] % 5).all()
     assert (rows[:, 0] % 1000 != rows[:, 1] % 1000).any()
 
+    # Category-first sampling alone must not mean all slots share a category or enumerate worlds.
+    sampled, weights = make_valid_clone_combinations(
+        ["left", "right"],
+        [variants, list(reversed(variants))],
+        [InclusionSet(assets=["left", "right"], sample_by="category")],
+    )
+    assert len(sampled) == 1
+    plan = make_clone_plan(variants + list(reversed(variants)), sampled, 5, weights=weights)
+    rows = plan.topology.world_prototypes.reshape(-1, 2)
+    np.testing.assert_array_equal(rows[:, 0] % 5, np.arange(5))
+    np.testing.assert_array_equal((1999 - rows[:, 1]) % 5, np.arange(4, -1, -1))
+    untagged = variants[0].replace(semantic_tags=[])
+    # Entry sampling treats each asset equally and does not require category tags.
+    entries = [variants[0], variants[5], untagged]
+    direct, weights = make_valid_clone_combinations(
+        ["item"], [entries], [InclusionSet(assets=["item"], sample_by="entry")]
+    )
+    plan = make_clone_plan(entries, direct, 6, weights=weights)
+    topology = plan.topology
+    selected = topology.world_prototypes[topology.world_prototype_starts[topology.world_prototype_layout + 1]]
+    np.testing.assert_array_equal(np.bincount(selected), [2, 2, 2])
+    for mode in ("size", None):
+        with pytest.raises(ValueError, match="sample_by must be 'category' or 'entry'"):
+            make_valid_clone_combinations(["item"], [entries], [InclusionSet(assets=["item"], sample_by=mode)])
+    with pytest.raises(ValueError, match="without 'category' tags"):
+        make_valid_clone_combinations(["item"], [[untagged]], [InclusionSet(assets=["item"], sample_by="category")])
+
 
 def test_inclusion_multi_value_tags_repeated_instances_and_unclaimed_assets():
     gears = [
@@ -456,3 +483,15 @@ def test_inclusion_matching_rejects_invalid_definitions(invalid):
         message = "nonempty group"
     with pytest.raises(ValueError, match=message):
         make_valid_clone_combinations(["part", "tool"], candidates, [inclusion])
+
+
+def test_root_worlds_resolve_environment_root_expressions():
+    """Environment-root expressions name their worlds; others are no roots; unknown worlds raise."""
+    plan = make_clone_plan((AssetBaseCfg(prim_path="/World/envs/env_.*/Box"),), ((0,),), 4)
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_.*"), [0, 1, 2, 3])
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_[^/]+"), [0, 1, 2, 3])
+    np.testing.assert_array_equal(cloner.path.get_root_worlds(plan, "/World/envs/env_[13]"), [1, 3])
+    assert cloner.path.get_root_worlds(plan, "/World/envs/env_.*/Box") is None
+    assert cloner.path.get_root_worlds(plan, "/World/ground") is None
+    with pytest.raises(ValueError, match="names environment '99', but the scene clones environments 0 to 3"):
+        cloner.path.get_root_worlds(plan, "/World/envs/env_99")

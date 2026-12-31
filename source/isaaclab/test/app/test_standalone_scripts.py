@@ -11,10 +11,8 @@ exit cleanly. Other scripts must print their readiness marker and survive a soak
 GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 ``ISAACLAB_STANDALONE_SOAK_TIME`` and ``ISAACLAB_STANDALONE_STARTUP_TIMEOUT``
 may be used to tune the default five-second soak and five-minute time limit.
-Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, or ``default`` for the
+Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, ``default`` for the
 launches without ``--viz``.
-Set ``ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP`` to ``kit`` or ``non-kit`` to
-run the corresponding backend-runtime group.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -41,7 +39,6 @@ from standalone_script_cases import (
     discover_specs,
     gui_is_available,
     run_until_ready,
-    select_runtime_group,
     select_script_scope,
     visualizer_is_available,
 )
@@ -50,15 +47,15 @@ SPECS = discover_specs()
 SCOPE = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_SCOPE", "all")
 SELECTED_SPECS = select_script_scope(SPECS, SCOPE)
 CASES = build_cases(SELECTED_SPECS)
+# Start the long scene builds while other workers run the shorter launches.
+CASES.sort(key=lambda case: case.spec.path.name not in ("zoo.py", "rizon_sharpa_teapot.py"))
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
     if selected_visualizer not in script_cases.VISUALIZERS:
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
-RUNTIME_GROUP = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP")
-if RUNTIME_GROUP:
-    CASES = select_runtime_group(CASES, RUNTIME_GROUP)
+PPISP_CASES = [case for case in CASES if case.spec.relative_path == "examples/sensors/ppisp_camera.py"]
 MULTI_MESH_RAYCASTER_CASES = [
     case
     for case in CASES
@@ -86,6 +83,23 @@ def _python(source: str) -> list[str]:
 # Script contracts.
 
 
+def test_convert_instanceable_keeps_each_mesh(monkeypatch, tmp_path):
+    """Only colliding mesh names need their parent directory or extension in the output path."""
+    import trimesh
+
+    script = script_cases.ROOT / "scripts/tools/convert_instanceable.py"
+    source, output = tmp_path / "in", tmp_path / "out"
+    box = trimesh.creation.box()
+    for name in ("visual/link.stl", "visual/link.obj", "proxy/link.stl", "visual/unique.stl"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        box.export(source / name)
+    monkeypatch.setattr(sys, "argv", [str(script), str(source), str(output), "--conversion-type", "mesh"])
+    runpy.run_path(str(script))["main"]()
+
+    for name in ("visual/link.stl/link.usd", "visual/link.obj/link.usd", "proxy/link/link.usd", "unique/unique.usd"):
+        assert (output / name).is_file()
+
+
 def test_haply_scene_config_stays_lazy_until_scene_construction():
     """The Haply module must configure its robot without constructing an articulation."""
     script = script_cases.ROOT / "examples" / "haply_teleoperation.py"
@@ -96,7 +110,7 @@ import sys
 from isaaclab.assets import ArticulationCfg
 
 script = sys.argv[1]
-sys.argv = [script, '--physics', 'newton_mjwarp', '--visualizer', 'none']
+sys.argv = [script, '--physics', 'newton_mjwarp']
 namespace = runpy.run_path(script)
 scene_cfg = namespace['FrankaHaplySceneCfg'](num_envs=1, env_spacing=2.0)
 assert isinstance(scene_cfg.robot, ArticulationCfg)
@@ -135,28 +149,32 @@ import runpy
 import sys
 
 import isaaclab.app
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.utils.configclass import walk_config
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_tasks.utils.hydra import collect_presets
 
 def check_launch(cfg, args):
     assert not collect_presets(cfg), "Preset composition must finish before core launch"
-    simulation = cfg if isinstance(cfg, SimulationCfg) else cfg.sim
+    simulation, = (node for _, node in walk_config(cfg) if isinstance(node, SimulationCfg))
     shared = simulation.visualizer_cfgs
     if isinstance(shared, list):
         shared, = shared
     assert isinstance(shared, VisualizerCfg)
     assert [backend.visualizer_type for backend in shared.backend] == ['newton', 'rerun']
-    configs, _ = isaaclab.app.validate_launch(cfg, args)
+    configs = isaaclab.app.validate_launch(cfg, args)
     viewers = [cfg for cfg in configs if isinstance(cfg, VisualizerCfg)]
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
     assert viewers[0].backend.show_particles
+    camera_path = viewers[0].backend.rtx_camera_path
+    assert camera_path and any(isinstance(node, CameraCfg) and node.prim_path == camera_path for node in configs)
     raise SystemExit(0)
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton_gl,rerun']
+sys.argv = [script, '--visualizer', 'newton_rtx,rerun']
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'both', '--rtx_quality', '2'])
 else:
@@ -184,26 +202,24 @@ def check_launch(cfg, args):
     assert isinstance(cfg.visualizer_cfgs.backend, NewtonGLBackendCfg)
     assert cfg.visualizer_cfgs.backend.show_particles
     assert 'isaaclab_tasks' not in sys.modules
-    isaaclab.app.validate_launch(cfg, args)
+    cfg, *_ = isaaclab.app.validate_launch(cfg, args)
     assert [view.backend.visualizer_type for view in cfg.visualizer_cfgs] == ['newton']
     raise SystemExit(0)
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
-namespace = runpy.run_path(script)
-parser = namespace['parser']
-for option, value in (
-    ('--visualizer', 'newton_rtx'), ('--viz', 'kit'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
-):
+for value in ('rtx', 'newton_rtx', 'kit', 'newton_gl,rerun'):
+    sys.argv = [script, '--viz', value]
     try:
-        parser.parse_args([option, value])
+        runpy.run_path(script)
     except SystemExit as error:
         assert error.code == 2
     else:
         raise AssertionError(f'Teapot accepted unsupported visualizer: {value}')
-assert parser.parse_args([]).visualizer == 'newton'
-assert parser.parse_args(['--viz', 'newton']).visualizer == 'newton'
+sys.argv = [script]
+assert not runpy.run_path(script)['SHOW_FLUID_SURFACE']
+sys.argv = [script, '--viz', 'newton', '--fluid_render_mode', 'both']
+namespace = runpy.run_path(script)
 namespace['main']()
 raise AssertionError('The demo did not reach launch_simulation')
 """
@@ -213,8 +229,8 @@ raise AssertionError('The demo did not reach launch_simulation')
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_mpm_surface_reconstruction_defaults_to_newton():
-    """The surface example must launch with base Newton dependencies by default."""
+def test_mpm_surface_reconstruction_without_a_viewer():
+    """Surface extraction needs a viewer and must stay off in a headless simulation."""
     script = script_cases.ROOT / "scripts" / "tutorials" / "08_mpm" / "surface_reconstruction.py"
     code = """
 import runpy
@@ -223,7 +239,8 @@ import sys
 script = sys.argv[1]
 sys.argv = [script]
 namespace = runpy.run_path(script)
-assert namespace['args_cli'].visualizer == ['newton']
+assert namespace['args_cli'].visualizer == []
+assert not namespace['SHOW_SURFACE']
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
@@ -248,7 +265,7 @@ import runpy
 import sys
 
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'none']
+sys.argv = [script]
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'particles'])
 namespace = runpy.run_path(script)
@@ -263,6 +280,9 @@ assert config.physics.solver_cfg.project_outside_colliders is False
 
 def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
+    for spec in SPECS:
+        source = spec.path.read_text()
+        assert "set_defaults(visualizer=" not in source and "args_cli.visualizer = [" not in source, spec.path
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
     assert not missing_step_limit, f"packaged programs need a --max_steps option: {missing_step_limit}"
     missing = [
@@ -288,14 +308,13 @@ def test_every_packaged_script_is_registered_for_cli_launch():
 @pytest.mark.parametrize(
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
-        ((), ["newton"], ["presets=platforms"]),
-        (("physics=isaacsim_physx",), ["kit"], ["presets=platforms", "physics=isaacsim_physx"]),
-        (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
+        ((), [], ["presets=platforms"]),
+        (("--viz", "newton"), ["newton"], ["presets=platforms", "visualizer=newton"]),
     ],
-    ids=("newton-default", "physx-default", "explicit-none"),
+    ids=("headless", "newton"),
 )
 def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expected_visualizers, expected_overrides):
-    """The G1 example must choose its backend default without overriding explicit visualizer intent."""
+    """The G1 example opens only the requested viewer."""
     script = script_cases.ROOT / "examples" / "g1_terrain.py"
     namespace = runpy.run_path(str(script))
     main = namespace["main"]
@@ -331,76 +350,40 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
 
 
 @pytest.mark.parametrize(
-    ("extra_args", "expected_visualizers", "expected_overrides", "expected_video_source"),
+    ("extra_args", "expected_viewers"),
     [
-        ((), [], ["presets=granular"], "viz:kit"),
-        (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None),
-        (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None),
-        (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz"),
-        (("physics=isaacsim_physx",), ["kit"], ["presets=granular", "physics=isaacsim_physx"], None),
-        (
-            ("--physics", "isaacsim_physx", "--video"),
-            ["kit"],
-            ["presets=granular", "physics=isaacsim_physx"],
-            "viz:kit",
-        ),
+        ((), []),
+        (("--viz", "newton"), [("newton", False)]),
+        (("--video",), [("newton", True)]),
+        (("--viz", "rerun", "--video"), [("rerun", False), ("newton", True)]),
+        (("visualizer=viser",), [("viser", False)]),
     ],
-    ids=(
-        "newton-default",
-        "explicit-gl",
-        "explicit-none",
-        "streaming-viz-video",
-        "physx-default",
-        "physx-default-video",
-    ),
 )
-def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizers(
-    monkeypatch, extra_args, expected_visualizers, expected_overrides, expected_video_source
-):
-    """Newton records with Kit by default; explicit viewers and PhysX keep recording opt-in."""
-    script = script_cases.ROOT / "examples" / "demos" / "sonic.py"
-    namespace = runpy.run_path(str(script))
-    main = namespace["main"]
-    resolve_config = main.__globals__["resolve_task_config"]
-    captured = {}
+def test_sonic_viewer_and_recording_selection(monkeypatch, extra_args, expected_viewers):
+    """SONIC selects windows and recording independently."""
+    from isaaclab.app import validate_launch
 
-    def resolve_task_config(_task, _agent, *, overrides):
-        captured["overrides"] = overrides
-        return resolve_config(_task, _agent, overrides=overrides)
+    main = runpy.run_path(str(script_cases.ROOT / "examples/demos/sonic.py"))["main"]
 
     class LaunchReached(Exception):
         pass
 
-    @contextmanager
-    def launch_simulation(_cfg, launcher_args):
-        captured["visualizers"] = [
-            backend.visualizer_type
-            for viewer in _cfg.sim.visualizer_cfgs
-            for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-        ]
-        captured["launch_physics"] = getattr(launcher_args, "physics", None)
-        captured["video_sources"] = [recorder.source for recorder in _cfg.video_recorders]
+    def launch_simulation(cfg, launcher_args):
+        configs = validate_launch(cfg, launcher_args)
+        sim = next(node for node in configs if isinstance(node, type(cfg.sim)))
+        assert [(v.backend.visualizer_type, v.headless) for v in sim.visualizer_cfgs] == expected_viewers
+        assert bool(cfg.video_recorders) == ("--video" in extra_args)
         raise LaunchReached
-        yield
 
     huggingface_hub = ModuleType("huggingface_hub")
     huggingface_hub.snapshot_download = lambda **_kwargs: "models"
     monkeypatch.setitem(sys.modules, "huggingface_hub", huggingface_hub)
-    monkeypatch.setitem(main.__globals__, "resolve_task_config", resolve_task_config)
     monkeypatch.setitem(main.__globals__, "launch_simulation", launch_simulation)
     monkeypatch.setattr(main.__globals__["torch"], "set_num_threads", lambda _count: None)
-    monkeypatch.setattr(sys, "argv", [str(script), *extra_args])
+    monkeypatch.setattr(sys, "argv", ["sonic", *extra_args])
 
     with pytest.raises(LaunchReached):
         main()
-
-    expected_video_sources = [] if expected_video_source is None else [expected_video_source]
-    assert captured == {
-        "overrides": expected_overrides,
-        "visualizers": expected_visualizers,
-        "launch_physics": None,
-        "video_sources": expected_video_sources,
-    }
 
 
 def test_demo_browser_documents_options_for_each_demo():
@@ -422,7 +405,9 @@ def test_demo_browser_documents_options_for_each_demo():
     assert demo_specs.keys() == documented_entries.keys()
     for demo_name, spec in demo_specs.items():
         entry = documented_entries[demo_name]
-        assert set(entry["physics"].split(",")) == {backend for _, backend in spec.physics_backends}, (
+        # a demo without a physics option runs the Isaac Sim default, which the browser does not offer
+        documented_physics = set(filter(None, entry["physics"].split(",")))
+        assert documented_physics == {backend for _, backend in spec.physics_backends} - {"isaacsim_physx"}, (
             f"{demo_name} documents incorrect physics options"
         )
         # the demo browser offers the visualizer types; omitting --viz is not a menu entry
@@ -450,8 +435,9 @@ def test_nist_demo_does_not_depend_on_training_packages():
     assert not any(isinstance(node, ast.Attribute) and node.attr == "_reset_idx" for node in nodes)
 
 
-def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
-    """Partial resets place separated parts across a square in their own environment."""
+@pytest.mark.parametrize("solver", ["mjwarp", "steel"])
+def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo, solver):
+    """Partial resets place loose parts and compensate robot gravity only for Steel."""
     demo = nist_demo
     torch = demo["torch"]
     assemblies = demo["ASSEMBLIES"][:10]
@@ -465,9 +451,14 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
     for name in names:
         scene[name].data.default_root_pose.torch = torch.tensor([0.0, 0, 0, 0, 0, 0, 1]).repeat(num_envs, 1)
     scene["robot"].data.default_joint_pos.torch = torch.zeros((num_envs, 9))
+    masses = torch.arange(1, num_envs * 10 + 1, dtype=torch.float32).reshape(num_envs, 10) / 10.0
+    scene["robot"].data.body_mass.torch = masses
     board_pose = torch.tensor([0.452824, 0.19145, 0.0206, 0, 1, 0, 0])
     scene["nistboard"].data.default_root_pose.torch = board_pose.repeat(num_envs, 1)
-    env = SimpleNamespace(scene=scene, num_envs=num_envs, device="cpu")
+    gravity = (0.5, -1.0, -9.81)
+    solver_cfg = demo["SteelSolverCfg"]() if solver == "steel" else demo["MJWarpSolverCfg"]()
+    cfg = SimpleNamespace(sim=SimpleNamespace(physics=SimpleNamespace(solver_cfg=solver_cfg), gravity=gravity))
+    env = SimpleNamespace(scene=scene, num_envs=num_envs, device="cpu", cfg=cfg)
     torch.manual_seed(1701)
     demo["reset_parts"](env, slice(1, None, 2), assemblies)
     writes = [scene[f"held_{slot:02d}"].write_root_link_pose_to_sim_index.call_args.kwargs for slot in range(10)]
@@ -479,20 +470,66 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo):
     distances = torch.cdist(positions[..., :2], positions[..., :2])
     distances[:, torch.arange(10), torch.arange(10)] = float("inf")
     assert distances.min() >= 0.1 - 1e-5
+    wrench = scene["robot"].permanent_wrench_composer.add_forces_and_torques_index
+    if solver == "steel":
+        wrench.assert_called_once()
+        force_args = wrench.call_args.kwargs
+        assert torch.equal(force_args["env_ids"], env_ids)
+        assert force_args["is_global"] is True
+        assert "positions" not in force_args  # Forces act at each link's center of mass.
+        balance = force_args["forces"] + masses[env_ids, :, None] * torch.tensor(gravity)
+        torch.testing.assert_close(balance, torch.zeros_like(balance))
+    else:
+        wrench.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hard_link", [False, True], ids=["direct", "hard-link"])
+def test_merge_hdf5_preserves_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hard_link: bool) -> None:
+    """Reject a default output that points to an input before truncating either dataset."""
+    import h5py
+
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "merged_dataset.hdf5"
+    inputs = [tmp_path / "first.hdf5", tmp_path / "second.hdf5" if hard_link else output]
+    for index, path in enumerate(inputs):
+        with h5py.File(path, "w") as file:
+            file.attrs["format_version"] = 1
+            file.create_group("data").attrs["env_args"] = "{}"
+            file["data/demo_0/actions"] = [[index]]
+    if hard_link:
+        output.hardlink_to(inputs[1])
+
+    contents = [path.read_bytes() for path in inputs]
+    script = script_cases.ROOT / "scripts/tools/merge_hdf5_datasets.py"
+    monkeypatch.setattr(sys, "argv", [str(script), "--input_files", *map(str, inputs)])
+    with pytest.raises(ValueError, match="is the same file as input"):
+        runpy.run_path(str(script), run_name="__main__")
+    assert [path.read_bytes() for path in inputs] == contents
 
 
 # Launch matrix selection.
 
 
-def test_runtime_groups_partition_matrix_without_overlap():
-    """Kit and non-Kit groups must cover every launch case exactly once."""
-    cases = build_cases(SPECS)
-    grouped_ids = [
-        case.id for runtime_group in ("kit", "non-kit") for case in select_runtime_group(cases, runtime_group)
-    ]
-    assert sorted(grouped_ids) == sorted(case.id for case in cases)
-    with pytest.raises(ValueError, match="runtime group"):
-        select_runtime_group(cases, "invalid")
+def test_build_cases_excludes_kit_and_keeps_standalone_converters():
+    """The launch matrix must contain no Kit PhysX cases yet keep a headless standalone launch of each asset converter.
+
+    The converters declare no ``--physics`` choices, so without a standalone backend they would be labeled
+    Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
+    """
+    cases = build_cases(select_script_scope(SPECS, "all"))
+    assert not [case.id for case in cases if case.physics_backend == "isaacsim_physx"]
+    headless_converters = {
+        case.spec.path: case.physics_backend
+        for case in cases
+        if case.spec.path in script_cases.EXTRA_SCRIPTS and case.visualizer is None
+    }
+    tools = script_cases.ROOT / "scripts" / "tools"
+    assert headless_converters == {
+        tools / "convert_urdf.py": "newton_mjwarp",
+        tools / "convert_mjcf.py": "newton_mjwarp",
+        tools / "convert_mesh.py": "ovphysx",
+    }
 
 
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
@@ -513,14 +550,14 @@ def test_ast_discovery_recognizes_main_guards_and_literal_choices():
 import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument('--physics', choices=['physx', 'newton_mjwarp'])
-parser.add_argument('--viz', choices=('kit',))
+parser.add_argument('--viz', choices=('newton',))
 parser.add_argument('positional')
 if __name__ == '__main__':
     pass
 """
     )
     assert script_cases._has_main_guard(tree)
-    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("kit",)}
+    assert script_cases._literal_cli_options(tree) == {"--physics": ("physx", "newton_mjwarp"), "--viz": ("newton",)}
     assert not script_cases._has_main_guard(ast.parse("print('library module')"))
 
 
@@ -635,7 +672,7 @@ def _skip_unsupported(case) -> None:
     missing_modules = [module for module in case.spec.required_modules if not script_cases.module_is_available(module)]
     if missing_modules:
         pytest.skip(f"required runtime module(s) not installed: {', '.join(missing_modules)}")
-    if case.visualizer in {"kit", "newton"} and not gui_is_available():
+    if case.visualizer == "newton" and not gui_is_available():
         pytest.skip("GUI smoke test requires DISPLAY or WAYLAND_DISPLAY")
     if not backend_is_available(case.physics_backend):
         pytest.skip(f"physics backend package for {case.physics_backend!r} is not installed")
@@ -661,7 +698,37 @@ def _launch(case, *extra_args: str, screenshot_path: Path | None = None) -> None
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.parametrize(
+    "case", [case for case in PPISP_CASES if case.renderer_backend == "newton_warp"], ids=lambda case: case.id
+)
+def test_ppisp_camera_saves_processed_images(case, tmp_path):
+    """A successful launch must produce distinct, nonuniform baseline and processed frames."""
+    import numpy as np
+    from PIL import Image
+
+    _skip_unsupported(case)
+    _launch(case, "--save_interval", "1", "--output_dir", str(tmp_path))
+    command = case.command()
+    num_envs = int(command[command.index("--num_envs") + 1])
+    tile_height = int(command[command.index("--image_height") + 1])
+    frames = []
+    for name in ("baseline", "ppisp"):
+        with Image.open(tmp_path / f"ppisp_camera_0001_{name}_tiled.png") as image:
+            frame = np.array(image.convert("RGB"))
+        assert frame.shape[0] == num_envs * tile_height
+        tiles = np.split(frame, num_envs)
+        for env_id, tile in enumerate(tiles):
+            assert np.any(tile != tile[0, 0]), f"Uniform {name} tile for env {env_id}"
+        frames.append(tiles)
+    for env_id, (baseline, processed) in enumerate(zip(*frames, strict=True)):
+        assert baseline.shape == processed.shape
+        assert not np.array_equal(baseline, processed), f"Unchanged PPISP tile for env {env_id}"
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.smoke
+@pytest.mark.parametrize("case", [case for case in CASES if case not in PPISP_CASES], ids=lambda case: case.id)
 def test_standalone_script_runs_cleanly(case):
     """Each supported script launch must initialize, step, and stop without a fatal error."""
     _skip_unsupported(case)

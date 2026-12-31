@@ -6,6 +6,7 @@
 """Sim-free tests for the GR1T2 bounded Pink action boundary."""
 
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,7 +17,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
-from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
 
 from isaaclab_tasks.contrib.pick_place import pickplace_gr1t2_env_cfg as gr1t2_env_cfg
@@ -77,6 +77,8 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
         else "IsaacContrib-PickPlace-GR1T2-Abs"
     )
     newton_cfg = parse_env_cfg(task, device="cpu", num_envs=1, overrides=["physics=newton_mjwarp"])
+    action = newton_cfg.actions.upper_body_ik
+    action.max_ik_joint_delta_rad = 0.17
     prepare_gr1t2_for_newton_mjwarp(newton_cfg)
 
     expected = {
@@ -106,8 +108,9 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     assert isinstance(physics.default_shape_cfg, NewtonShapeCfg)
     assert (newton_cfg.scene.robot.joint_ordering, newton_cfg.scene.robot.body_ordering) == ("physx", "physx")
     assert newton_cfg.isaac_teleop.require_initial_bimanual_hand_tracking is True
-    assert isinstance(newton_cfg.actions.upper_body_ik, GR1T2BoundedPinkIKActionCfg)
-    assert type(default_cfg.actions.upper_body_ik) is PinkInverseKinematicsActionCfg
+    assert isinstance(default_cfg.actions.upper_body_ik, GR1T2BoundedPinkIKActionCfg)
+    assert newton_cfg.actions.upper_body_ik is action
+    assert action.max_ik_joint_delta_rad == 0.17
     assert isinstance(newton_cfg.scene.robot.spawn, gr1t2_env_cfg.GR1T2ConditionedUsdFileCfg)
     assert not isinstance(default_cfg.scene.robot.spawn, gr1t2_env_cfg.GR1T2ConditionedUsdFileCfg)
     assert default_cfg.isaac_teleop.require_initial_bimanual_hand_tracking is False
@@ -123,8 +126,8 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
 
 
 def test_newton_teleop_self_collision_matches_ovphysx_without_changing_asset_default():
-    from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg
     from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+    from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
     default_cfg = PickPlaceGR1T2EnvCfg()
     for backend, fragment_type, attribute in (
@@ -177,7 +180,7 @@ def test_hand_physical_limits_are_widened_only_for_ovphysx(monkeypatch, backend,
     cfg.scene.robot.spawn.semantic_tags = [("class", "gr1t2")]
     # AssetBase delegates to this exact constructor, which copies the asset config before spawning.
     with use_stage(stage):
-        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn))
+        asset = Asset(AssetBaseCfg(prim_path="/World/Robot", spawn=cfg.scene.robot.spawn), SimpleNamespace(stage=stage))
     assert asset.cfg.spawn is not cfg.scene.robot.spawn
     # The spawner records hand metadata on the asset's copy, not on the environment configuration.
     assert asset.cfg.spawn.hand_joint_limits
@@ -259,7 +262,8 @@ def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
     from isaaclab.controllers.pink_ik.pink_kinematics_configuration import PinkKinematicsConfiguration
 
     cfg = config_type()
-    assert cfg.actions.upper_body_ik.controller.urdf_path is None
+    urdf_path = cfg.actions.upper_body_ik.controller.urdf_path
+    assert urdf_path is not None and Path(urdf_path).is_file()
     controlled_joints = list(cfg.actions.upper_body_ik.pink_controlled_joint_names)
     spawn_usd = cfg.scene.robot.spawn.usd_path
     cfg.sim.physics = OvPhysxCfg() if backend == "ovphysx" else NewtonCfg()
@@ -267,9 +271,7 @@ def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
     action = cfg.actions.upper_body_ik
     assert action.pink_controlled_joint_names == controlled_joints
     assert cfg.scene.robot.spawn.usd_path == spawn_usd
-    assert action.controller.urdf_path is not None, (
-        "Standalone-backend IK must not invoke Isaac Sim's USD-to-URDF exporter"
-    )
+    assert action.controller.urdf_path == urdf_path
     kinematics = PinkKinematicsConfiguration(
         controlled_joint_names=action.pink_controlled_joint_names,
         urdf_path=action.controller.urdf_path,
@@ -357,7 +359,7 @@ def test_robot_conditioning_authors_collision_offsets_and_deinstances_scopes():
         UsdPhysics.CollisionAPI.Apply(collision)
         return robot
 
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     spawn = SimpleNamespace(
         func=spawn_robot,

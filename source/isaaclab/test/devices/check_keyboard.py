@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Check Capture keyboard commands and visualizer hotkeys with --viz kit or --viz newton_gl."""
+"""Check Capture keyboard commands and visualizer hotkeys with --viz newton_gl."""
 
 import argparse
 from contextlib import ExitStack
@@ -30,7 +30,6 @@ def main():
             create_isaac_teleop_device(
                 teleop_cfg,
                 visualizers=sim.visualizers,
-                use_kit_xr_bridge=False,
                 cloudxr_env_file=CLOUDXR_STANDALONE_ENV,
             )
         )

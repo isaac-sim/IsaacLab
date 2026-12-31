@@ -14,4 +14,14 @@
   year={2026},
   url={https://arxiv.org/abs/2610.13354},
 }
+
+The success-guided reset sampling (SGS) is adapted from:
+
+@inproceedings{zhang2026balanced,
+  title={A Balanced Data Diet: Addressing the Exploration Bottleneck in Mega-Scale RL for Robot Control},
+  author={Zhang, Octi and Guaman Castro, Mateo and Yin, Patrick and Dagnino, Ignacio and Gupta, Abhishek
+    and Scalise, Rosario and Boots, Byron},
+  booktitle={Conference on Robot Learning (CoRL)},
+  year={2026},
+}
 """

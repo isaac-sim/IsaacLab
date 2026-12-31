@@ -34,6 +34,7 @@ class WrenchComposer:
         *,
         supports_world_at_com: bool = False,
         on_first_use: Callable[[], None] | None = None,
+        on_first_local_use: Callable[[], None] | None = None,
     ) -> None:
         """Wrench composer with dual-buffer architecture.
 
@@ -58,21 +59,24 @@ class WrenchComposer:
         - ``out_torque_b``: Composed torque [N·m] in body frame.
 
         Args:
-            asset: Asset to use.
+            asset: Asset whose counts, device and body poses the composer uses. The composer keeps only the
+                asset's data, so an asset that owns its composers is freed with its last reference.
             supports_world_at_com: Whether the consumer can apply a world-frame wrench at the body's
                 center of mass. When False, :meth:`get_forces_and_torques` always returns a body-frame
                 wrench. Defaults to False.
             on_first_use: Called at the first write of forces or torques, e.g. to capture the step again with the
                 wrench work. Defaults to None.
+            on_first_local_use: Called when body-frame inputs first require per-substep rotation.
         """
         self.num_envs = asset.num_instances
         self.num_bodies = asset.num_bodies
         self.device = asset.device
-        self._asset = asset
+        self._data = asset.data
         self._active = False
         self._dirty = False
         self._used = False
         self._on_first_use = on_first_use
+        self._on_first_local_use = on_first_local_use
         self._supports_world_at_com = supports_world_at_com
         # Conservative until a full reset; partial resets do not scan the remaining buffers.
         self._has_local_wrench = False
@@ -132,7 +136,17 @@ class WrenchComposer:
     @property
     def _recording(self) -> bool:
         """Whether a CUDA graph is recording this composer's work after its first write."""
-        return self._used and wp.get_device(self.device).is_capturing
+        return self._used and bool(wp.get_device(self.device).is_capturing)
+
+    @property
+    def has_local_wrench(self) -> bool:
+        """Whether body-frame inputs can contribute, including on graph replay."""
+        return self._recording or self._has_local_wrench
+
+    @property
+    def has_global_positions(self) -> bool:
+        """Whether the moment about the COM requires a positional correction, including on graph replay."""
+        return self._recording or self._has_global_positions
 
     @property
     def global_force_w(self) -> wp.array:
@@ -484,8 +498,7 @@ class WrenchComposer:
                     f"into composer with shape ({self.num_envs}, {self.num_bodies})."
                 )
 
-        self._mark_active()
-        self._has_local_wrench = self._has_local_wrench or other._has_local_wrench
+        self._mark_active(other._has_local_wrench)
         self._has_global_wrench = self._has_global_wrench or other._has_global_wrench
         self._has_global_positions = self._has_global_positions or other._has_global_positions
 
@@ -525,8 +538,8 @@ class WrenchComposer:
                 self._global_force_at_com_w,
                 self._local_force_b,
                 self._local_torque_b,
-                self._asset.data.body_com_pos_w,
-                self._asset.data.body_link_quat_w,
+                self._data.body_com_pos_w,
+                self._data.body_link_quat_w,
                 self._out_force_b,
                 self._out_torque_b,
             ],
@@ -673,19 +686,23 @@ class WrenchComposer:
         Frame and argument presence are launch-time choices, fixed during graph capture.
         Selection contents and force/torque values remain device inputs on every replay.
         """
-        self._mark_active()
+        self._mark_active(not is_global)
         if is_global:
             self._has_global_wrench = True
             self._has_global_positions = self._has_global_positions or (forces is not None and positions is not None)
             force = self._global_force_w if positions is not None else self._global_force_at_com_w
             return force, self._global_torque_w
-        self._has_local_wrench = True
         return self._local_force_b, self._local_torque_b
 
-    def _mark_active(self) -> None:
+    def _mark_active(self, local: bool) -> None:
         """Mark pending contributions, calling :attr:`_on_first_use` at the first one."""
         self._active = True
         self._dirty = True
+        if local:
+            self._has_local_wrench = True
+            if self._on_first_local_use is not None:
+                self._on_first_local_use()
+                self._on_first_local_use = None
         if not self._used:
             self._used = True
             if self._on_first_use is not None:

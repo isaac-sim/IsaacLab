@@ -12,6 +12,7 @@ import subprocess
 import sys
 import textwrap
 from contextlib import nullcontext
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -35,11 +36,12 @@ from isaaclab_visualizers.newton_adapter import (
 )
 from newton import ModelFlags
 
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
-from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg, WindowCfg
+from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, TrackingCameraCfg, VisualizerCfg, WindowCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 
@@ -141,53 +143,21 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert viewer.logged_mesh[2].shape[0] == 0
 
 
-class _MarkerRegistry:
-    def __init__(self) -> None:
-        self.groups: dict[str, object] = {}
+def test_newton_marker_registry_lifecycle():
+    """Closing a shared marker group retires it exactly once."""
+    marker_registry = VisMarkerRegistry()
 
-    def set_group(self, group_id: str, marker) -> None:
-        self.groups[group_id] = marker
-
-    def remove_group(self, group_id: str) -> None:
-        self.groups.pop(group_id)
-
-    def get_groups(self) -> dict[str, object]:
-        return self.groups
-
-
-class _FakeSimulationContext:
-    current: object | None = None
-
-    @classmethod
-    def instance(cls):
-        return cls.current
-
-
-@pytest.fixture
-def marker_registry(monkeypatch: pytest.MonkeyPatch):
-    """Marker registry that ``NewtonVisualizationMarkers`` finds through a fake simulation context."""
-    registry = _MarkerRegistry()
-    monkeypatch.setattr(newton_markers.sim_utils, "SimulationContext", _FakeSimulationContext)
-    _FakeSimulationContext.current = SimpleNamespace(vis_marker_registry=registry)
-    yield registry
-    _FakeSimulationContext.current = None
-
-
-def test_newton_marker_registry_lifecycle(marker_registry: _MarkerRegistry):
-    """Construction caches the registry; close survives context teardown and is idempotent."""
     marker = newton_markers.NewtonVisualizationMarkers(
-        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}), visible=False
+        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}),
+        visible=False,
+        registry=marker_registry,
     )
-    assert marker_registry.groups == {marker.group_id: marker}
-
-    # the context is torn down before markers close during interpreter shutdown
-    _FakeSimulationContext.current = None
+    assert marker_registry.get_groups() == {marker.group_id: marker}
 
     marker.close()
     marker.close()
 
-    assert marker._registry is None
-    assert marker_registry.groups == {}
+    assert marker_registry.get_groups() == {}
 
 
 def test_importing_newton_visualizer_lets_pyglet_resolve_a_screen_without_monitors():
@@ -231,6 +201,7 @@ def test_newton_visualizer_set_camera_view_before_and_after_viewer_creation():
 
     viewer = object.__new__(NewtonViewerGL)
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
+    viewer._camera_revision = 0
     visualizer._viewer = viewer
     visualizer.set_camera_view((2, 3, 4), (1, 1, 2))
     assert (viewer.camera.pos.x, viewer.camera.pos.y, viewer.camera.pos.z) == (2.0, 3.0, 4.0)
@@ -242,7 +213,7 @@ def test_newton_visualizer_set_camera_view_before_and_after_viewer_creation():
 
 def test_visualizers_borrow_scene_camera_outputs(monkeypatch):
     """Resolved sources preserve selection and sensor ownership without visualizer scene discovery."""
-    monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("No global scene lookup")))
+    monkeypatch.setattr(SimulationContext, "from_stage", Mock(side_effect=AssertionError("No global scene lookup")))
     pixels = torch.arange(4, dtype=torch.uint8).reshape(4, 1, 1, 1).expand(4, 2, 3, 3).clone()
     camera = SimpleNamespace(
         _view=None,
@@ -294,7 +265,7 @@ def test_visualizers_borrow_scene_camera_outputs(monkeypatch):
     np.testing.assert_array_equal(np.unique(image), [1, 3])  # The earlier CPU frame is independently owned.
     camera.update.assert_not_called()
     camera.close.assert_not_called()
-    SimulationContext.instance.assert_not_called()
+    SimulationContext.from_stage.assert_not_called()
 
 
 @pytest.mark.parametrize("components", [3, 4], ids=["gl-rgb", "rtx-rgba"])
@@ -346,8 +317,9 @@ def test_newton_viewer_camera_speed_setter_validates(monkeypatch):
 
 
 def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
+    """Mouse capture permits camera movement; text entry blocks it."""
     from newton._src.viewer.camera import Camera
-    from newton._src.viewer.viewer_gui import ViewerGui
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
     from newton.viewer import ViewerGL
     from pyglet.window import key
 
@@ -357,19 +329,28 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer.camera = Camera(width=64, height=64, up_axis="Z")
     viewer._camera_speed = 1.0
     viewer._paused = False
+    viewer._rendering_paused = False
     viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
 
     gui = ViewerGui.__new__(ViewerGui)
     gui.ui = SimpleNamespace(
         is_available=True,
         is_capturing=lambda: True,
-        imgui=SimpleNamespace(get_current_context=lambda: object()),
-        io=SimpleNamespace(want_capture_mouse=True, want_capture_keyboard=False),
+        imgui=SimpleNamespace(
+            get_current_context=lambda: object(),
+            is_popup_open=lambda *_: False,
+            PopupFlags_=SimpleNamespace(any_popup=1),
+            internal=SimpleNamespace(get_active_id=lambda: 0),
+        ),
+        io=SimpleNamespace(
+            want_capture_mouse=True, want_capture_keyboard=False, want_text_input=False, key_ctrl=False, key_super=False
+        ),
     )
     gui._viewer = viewer
     gui._ui_callbacks = {"side": []}
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
+    gui._loading_splash_active = False
     fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
     monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
     viewer.gui = gui
@@ -382,6 +363,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     assert not np.array_equal(moved, start)
 
     gui.ui.io.want_capture_keyboard = True
+    gui.ui.io.want_text_input = True
     viewer._update_camera(1.0)
     np.testing.assert_array_equal(viewer.camera.pos, moved)
 
@@ -566,6 +548,7 @@ class _Viewer:
     def __init__(self):
         self.device = "cpu"
         self.show_contacts = False
+        self.show_lidar_hits = False
         self.paused = False
         self.logged_state = None
         self.logged_contacts = None
@@ -674,13 +657,14 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        is_rendering=True,
+        needs_visualization_step=True,
+        render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
     from isaaclab.visualizers import ImageView, ImageViewCfg
 
     view = ImageView(ImageViewCfg(source=PerspectiveCameraCfg()))
-    view.render = visualizer._capture_frame
+    view.render = partial(visualizer._capture_view, view)
     visualizer.current_image_view, visualizer._image_views = view, [view]
     if viewer is not None and isinstance(visualizer, NewtonGLVisualizer):
         visualizer._viewer_picking_binding.bind(viewer)
@@ -725,7 +709,7 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     new_state = object()
     backend = SimpleNamespace(model=new_model, state_0=new_state, geometry_change_version=3)
     sim = SimpleNamespace(get_or_create_backend=Mock(return_value=backend), backend_manager=Mock())
-    monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("No global resource lookup")))
+    monkeypatch.setattr(SimulationContext, "from_stage", Mock(side_effect=AssertionError("No global resource lookup")))
 
     viewer = _Viewer()
     viewer.picking_enabled = False
@@ -798,16 +782,9 @@ def test_newton_visualizer_logs_native_contacts_when_available(monkeypatch):
 
 
 def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
-    from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeGLVisualizer
-
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
-    visualizer = _make_newton_visualizer(
-        viewer,
-        state=state,
-        cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg(class_type=CoffeeGLVisualizer)),
-    )
-    visualizer.rendering = SimpleNamespace(draw=lambda viewer: viewer.events.append("coffee"))
+    visualizer = _make_newton_visualizer(viewer, state=state)
     points = wp.zeros(3, dtype=wp.vec3)
     indices = wp.zeros(3, dtype=wp.int32)
 
@@ -828,7 +805,7 @@ def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
     assert viewer.events == []
     visualizer.step(0.1)
 
-    assert viewer.events == ["begin_frame", "coffee", "log_state", "log_mesh", "end_frame"]
+    assert viewer.events == ["begin_frame", "log_state", "log_mesh", "end_frame"]
     assert viewer.logged_mesh == (
         "/surface",
         points,
@@ -878,6 +855,52 @@ def test_newton_gl_visualizer_logs_staged_mesh_while_paused(monkeypatch):
     assert viewer.logged_state is None
 
 
+def test_newton_scene_camera_view_refreshes_when_rendering_without_physics_step():
+    """A render-only loop, which never advances the physics step, still shows the scene camera's new pixels."""
+    viewer = _Viewer()
+    cameras = [SceneCameraCfg(prim_path="/Camera"), PerspectiveCameraCfg()]
+    visualizer = _make_newton_visualizer(
+        viewer, cfg=VisualizerCfg(cameras=cameras, enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    pixels = wp.zeros((1, 4, 6, 3), dtype=wp.uint8, device="cpu")
+    view = visualizer.current_image_view
+    view.cfg.source = "/Camera"
+    view.camera = Mock(
+        cfg=SimpleNamespace(height=4, data_types=["rgb"]),
+        _data=SimpleNamespace(intrinsic_matrices=SimpleNamespace(torch=torch.eye(3)[None])),
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    visualizer._select_camera(0)
+
+    visualizer._render_frame()
+    pixels.fill_(200)  # the camera rendered again; the physics step count did not move
+    visualizer._sim.render_generation += 1
+    visualizer._render_frame()
+    assert viewer.logged_image[1].numpy()[0, 0, 0] == 200
+
+
+def test_newton_rtx_viewer_camera_renders_unless_the_scene_captured_it(monkeypatch):
+    """The window renders its own viewer camera each frame, except after a scene capture or while paused."""
+    visualizer = _make_newton_visualizer(_Viewer())
+    monkeypatch.setattr(type(visualizer), "rtx_rendering", property(lambda self: True))
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: False)
+    camera = visualizer.current_image_view.camera = Mock(_capture_count=3)
+    visualizer._presented_capture_count = 3
+
+    visualizer._refresh_live_rtx_view()  # nothing captured it since the last presented frame
+    camera._invalidate_buffers.assert_called_once()
+
+    camera._invalidate_buffers.reset_mock()
+    camera._capture_count = 4  # an eager scene update already rendered it
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: True)
+    visualizer._presented_capture_count = 4
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+
 def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
     """Image mode bypasses scene uploads, preserves pause, and can return to perspective."""
     viewer = _Viewer()
@@ -921,7 +944,6 @@ def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
 
 
 @pytest.mark.rendering
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
 def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypatch, device):
     """Only compatible cameras are offered; selection is lazy and navigation follows live parent poses."""
@@ -1005,7 +1027,7 @@ def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypat
             joint_positions[:, robot.find_joints("slider_to_cart")[0]] += 1.0
             robot.write_joint_state_to_sim_index(position=joint_positions, velocity=torch.zeros_like(joint_positions))
             env.unwrapped.sim.forward()
-            env.unwrapped.sim.step(render=False)
+            env.unwrapped.sim.step(visualize=False)
             live = color._view.get_world_poses()[0].torch.clone()
             assert torch.all(torch.linalg.vector_norm(live - cached, dim=-1) > 0.5)
             torch.testing.assert_close(color.data.pos_w.torch, cached)
@@ -1062,7 +1084,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     fresh_poses = wp.full(1, wp.transform((1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0)), device="cpu")
-    visualizer._sim.is_rendering = False
+    visualizer._sim.needs_visualization_step = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
     provider.get_transforms = Mock(wraps=provider.get_transforms)
@@ -1143,10 +1165,8 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     visualizer = NewtonGLVisualizer(cfg)
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
-    sim._has_gui = sim._xr_enabled = False
-    sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
-    sim.backend_manager = Mock()
+    sim.backend_manager = Mock(step=Mock(return_value=1))
     sim._scene_data_provider = SimpleNamespace(num_envs=2)
     sim._visualizers = [visualizer]
     BaseVisualizer.initialize(visualizer, sim, cameras=[camera])
@@ -1155,10 +1175,10 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
         SimpleNamespace(sim=sim),
     )
 
-    assert not sim.is_rendering
+    assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
-        sim.step(render=False)
+        sim.step(visualize=False)
         frame = recorder._capture()
         recorder.step()
         assert recorder._capture() is frame
@@ -1202,7 +1222,7 @@ def test_newton_live_plots_read_updated_scalar_and_array_history():
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("origins", ["tracked", "filtered", "physx"])
+@pytest.mark.parametrize("origins", ["tracked", "filtered"])
 def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypatch, device, origins):
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
@@ -1219,12 +1239,6 @@ def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypat
         sensor.data.contact_pos_w = _Proxy(positions.unsqueeze(2))
         sensor.data.normal_force_matrix_w = _Proxy(sensor.data.net_normal_forces_w.torch.unsqueeze(2))
         sensor.data.pos_w = None
-    elif origins == "physx":
-        poses = torch.zeros((2, 2, 7), device=device)
-        poses[..., :3] = positions.transpose(0, 1)  # PhysX orders body poses before environments.
-        sensor.body_physx_view = SimpleNamespace(get_transforms=lambda: wp.from_torch(poses.reshape(-1, 7)))
-        sensor.data.pos_w = None
-        monkeypatch.setattr(BaseVisualizer, "physics_backend", property(lambda self: "physx"))
     scene_data_provider = _SceneDataProvider({"contact_forces": sensor})
     visualizer = _make_newton_visualizer(viewer, scene_data_provider, state=state)
     visualizer.backend.model.num_envs = 2
@@ -1298,9 +1312,8 @@ def test_infer_newton_marker_cfg_frame_prim_usd_still_maps_to_frame_renderer():
     assert spec.renderer == "frame"
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("device", test_devices())
-def test_marker_batches_preserve_selected_instances(device, marker_registry, monkeypatch) -> None:
+def test_marker_batches_preserve_selected_instances(device, monkeypatch) -> None:
     """Shared geometry keeps each prototype's color/scale, filtering, and live tensor updates."""
     from isaaclab.sim import CuboidCfg, GroundPlaneCfg, PreviewSurfaceCfg, UsdFileCfg
 
@@ -1328,7 +1341,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         },
     )
     marker = newton_markers.NewtonVisualizationMarkers(cfg)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     stream = torch.cuda.Stream(device=device) if torch.device(device).type == "cuda" else None
     with torch.cuda.stream(stream) if stream is not None else nullcontext():
         positions = torch.tensor([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], dtype=torch.float32, device=device)
@@ -1347,7 +1360,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         )
     assert viewer.log_mesh.call_count == 2
     assert all(call.kwargs["normals"] is None and call.kwargs["uvs"] is None for call in viewer.log_mesh.call_args_list)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     marker.render(viewer, None, 2)
     assert viewer.log_mesh.call_count == 2
     marker.set_visibility(False)
@@ -1362,7 +1375,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
 
     # Exercise Rerun's batch-wide appearance contract with shared geometry and an inactive first slot.
     rerun = Mock(spec=newton_markers.ViewerRerun)
-    rerun.device, rerun.world_offsets = device, None
+    rerun.device, rerun.model, rerun.world_offsets = device, Mock(), None
     marker.visualize(positions, None, None, torch.tensor([1, 0, 3, 0], device=device))
     marker.render(rerun, None, 2)
     assert rerun.log_mesh.call_count == 2
@@ -1429,6 +1442,46 @@ def test_term_summary_reads_the_first_docstring_line_of_a_term_function():
     assert term_summary(object(), "anything") == ""  # Managers without a term accessor.
 
 
+def test_the_rtx_view_keeps_following_the_tracking_camera_and_returns_to_it():
+    from isaaclab.visualizers import PerspectiveCameraCfg
+
+    def view(source, camera=None):
+        return SimpleNamespace(camera=camera, cfg=SimpleNamespace(source=source), invalidate=Mock())
+
+    rtx_camera = SimpleNamespace(cfg=SimpleNamespace(prim_path="/World/viewer_camera_0"))
+    free, rtx, tracking = (
+        view(PerspectiveCameraCfg()),
+        view(PerspectiveCameraCfg(), rtx_camera),
+        view(TrackingCameraCfg(env_index=0)),
+    )
+    visualizer = object.__new__(NewtonGLVisualizer)
+    visualizer._image_views = [free, rtx, tracking]
+    visualizer.cfg = SimpleNamespace(backend=SimpleNamespace(rtx_camera_path="/World/viewer_camera_0"))
+    visualizer.current_image_view = tracking
+    visualizer._rtx_pose_view = None
+
+    pose_view_when_selecting = []
+
+    def select(index, keep_pose=False):
+        pose_view_when_selecting.append(visualizer._rtx_pose_view)
+        visualizer.current_image_view = visualizer._image_views[index]
+        if index != visualizer.rtx_view_index:
+            visualizer._rtx_pose_view = None
+
+    visualizer._select_camera = select
+    visualizer._apply_rtx_visible_envs = lambda: None
+
+    visualizer.set_rtx_rendering(True)
+
+    assert visualizer.rtx_rendering and visualizer._pose_source_view() is tracking
+
+    visualizer.set_rtx_rendering(False)
+
+    assert visualizer.current_image_view is tracking and visualizer._rtx_pose_view is None
+    # Selecting away saves the outgoing pose first, which must still see the Tracking Camera driving the viewer.
+    assert pose_view_when_selecting[-1] is tracking
+
+
 def test_sensor_labels_name_the_outputs_of_the_sensor():
     label = NewtonGLVisualizer._sensor_label
     assert label("/World/envs/env_[^/]+/Camera", ["rgb", "depth"]) == "Camera (RGB + depth sensor)"
@@ -1462,6 +1515,7 @@ def test_a_mesh_logged_to_the_rtx_view_refreshes_its_cached_image():
     view = Mock(camera=camera)
     renderer = Mock()
     visualizer._is_initialized, visualizer._viewer = True, object()
+    visualizer.cfg = SimpleNamespace(backend=SimpleNamespace(rtx_camera=None))
     visualizer._pending_mesh_submissions = {}
     visualizer._image_views, visualizer._sim = [view], SimpleNamespace(get_or_create_backend=lambda cfg: renderer)
     visualizer.current_image_view = object()
@@ -1521,3 +1575,39 @@ def test_each_window_binds_the_viewer_camera_launch_declared_for_it():
 
     assert [cfg.source for cfg in created] == ["/World/viewer_camera_1_rtx"]
     assert visualizer.rtx_view_index == 1
+
+
+def test_switching_camera_source_refreshes_the_visible_environment():
+    visualizer = _make_newton_visualizer(_Viewer())
+    visualizer._image_views = [SimpleNamespace(camera=None)]
+    visualizer._select_camera = Mock()
+    visualizer._sync_tracked_env = Mock()
+
+    visualizer._choose_camera_source(0)
+
+    visualizer._select_camera.assert_called_once_with(0)
+    visualizer._sync_tracked_env.assert_called_once_with()
+
+
+def test_newton_visualizer_shows_only_the_tracking_camera_env():
+    viewer = _Viewer()
+    viewer.set_visible_worlds = Mock()
+    viewer.set_world_offsets = Mock()
+    visualizer = _make_newton_visualizer(viewer)
+    visualizer._cfg_visible_env_ids, visualizer._visible_env_count, visualizer._num_envs = None, None, 8
+    view = object()
+    follower = SimpleNamespace(env=5)
+    visualizer._followers = {view: follower}
+    visualizer._pose_source_view = lambda: view
+    visualizer._track_env_only = True
+
+    visualizer._sync_tracked_env()
+    assert visualizer.tracking_env_only and visualizer.visible_env_count == 1
+    viewer.set_visible_worlds.assert_called_with([5])
+
+    follower.env = 2
+    visualizer._sync_tracked_env()
+    viewer.set_visible_worlds.assert_called_with([2])
+
+    visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
+    assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8

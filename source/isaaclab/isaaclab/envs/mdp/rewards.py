@@ -192,10 +192,10 @@ def pelvis_height_deficit_l2(
 
 
 def body_ang_vel_xy_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """Squared world-frame roll/pitch angular velocity of a named body."""
+    """Penalize the squared world-frame x/y angular velocity [rad/s] of the selected bodies, summed over them."""
     asset = env.scene[asset_cfg.name]
-    omega = asset.data.body_ang_vel_w.torch[:, asset_cfg.body_ids, :].squeeze(1)
-    return torch.sum(torch.square(omega[:, :2]), dim=1)
+    omega_xy = asset.data.body_ang_vel_w.torch[:, asset_cfg.body_ids, :2]
+    return torch.sum(torch.square(omega_xy), dim=(1, 2))
 
 
 def body_lin_acc_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
@@ -277,13 +277,14 @@ def joint_pos_target_l1(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneE
 
 
 def joint_pos_target_l2(env: ManagerBasedRLEnv, target: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Penalize joint positions that deviate from a target value using an L2 squared kernel.
+    """Penalize joint positions that deviate from ``target`` [rad] using an L2 squared kernel.
 
-    The joint positions are wrapped to ``[-pi, pi]`` before the deviation is computed.
+    Each deviation from ``target`` is wrapped to ``[-pi, pi]``, so that a joint that turned a full revolution, or
+    crossed pi next to a target near pi, is penalized by its angular distance to the target.
     """
     asset: Articulation = env.scene[asset_cfg.name]
-    joint_pos = wrap_to_pi(asset.data.joint_pos.torch[:, asset_cfg.joint_ids])
-    return torch.sum(torch.square(joint_pos - target), dim=1)
+    deviation = wrap_to_pi(asset.data.joint_pos.torch[:, asset_cfg.joint_ids] - target)
+    return torch.sum(torch.square(deviation), dim=1)
 
 
 def joint_pos_limits(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:

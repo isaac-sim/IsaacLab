@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import builtins
 import contextlib
 import importlib
 import logging
@@ -15,6 +14,7 @@ import math
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -442,7 +442,6 @@ def test_host_smooths_committed_anchor_on_xr_clock_and_reseeds_reset(xr_module, 
 
     from isaaclab.sim.utils.stage import use_stage
 
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     cfg = XrCfg(
         anchor_prim_path="/World/Robot",
         anchor_rotation_mode=XrAnchorRotationMode.FOLLOW_PRIM_SMOOTHED,
@@ -790,6 +789,7 @@ def test_session_delegates_lifecycle_to_isaacteleop_owner(xr_module, monkeypatch
     class FakeOwner:
         shutdown_requested = False
         retirement_complete = False
+        render_worker_bootstrap_ready = True
 
         def __init__(self, host, config, **kwargs):
             calls.append(("init", host, config, kwargs))
@@ -928,15 +928,14 @@ def bootstrap_context(xr_module, monkeypatch):
             type(self).current = self
 
         @classmethod
-        def instance(cls):
-            return cls.current
+        def open_simulations(cls):
+            return () if cls.current is None else (cls.current,)
 
-        @classmethod
-        def clear_instance(cls):
+        def close(self):
             events.append("context-close")
-            cls.current = None
-            if cls.cleanup_failure is not None:
-                raise cls.cleanup_failure
+            type(self).current = None
+            if self.cleanup_failure is not None:
+                raise self.cleanup_failure
 
         def get_or_create_backend(self, _cfg):
             if self.failure is not None:
@@ -945,7 +944,6 @@ def bootstrap_context(xr_module, monkeypatch):
             return SimpleNamespace(acquire_render_lease=lambda: lease)
 
     monkeypatch.setattr(module, "SimulationContext", Context)
-    monkeypatch.delattr(builtins, module._TERMINAL_MODE_SENTINEL, raising=False)
     return module, Context, events
 
 
@@ -964,7 +962,6 @@ def test_failed_start_releases_lease_and_retains_environment_context(xr_module, 
         host.abort()
     assert context.current is not None
     assert events == ["lease-release"]
-    assert not hasattr(builtins, module._TERMINAL_MODE_SENTINEL)
 
 
 @pytest.mark.parametrize("retirement_fails", [False, True])
@@ -975,7 +972,6 @@ def test_capture_worker_retires_post_claim_attachment_failure(
     from isaaccapture.ovxr_session_manager import frame_pump
 
     module, context, events = bootstrap_context
-    monkeypatch.setattr(builtins, module._TERMINAL_MODE_SENTINEL, True, raising=False)
     controller_type = real_lease_type._create_unbound.__globals__["_OvxrLeaseController"]
     renderer = SimpleNamespace(
         _sim=SimpleNamespace(vis_marker_registry=VisMarkerRegistry()),
@@ -1096,7 +1092,7 @@ def test_visual_exclusions_use_the_actual_clone_root_while_binding(xr_module, mo
 
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
 @pytest.mark.parametrize("cleanup_fails", [False, True])
-def test_bootstrap_construction_failure_restores_terminal_mode(bootstrap_context, error_type, cleanup_fails):
+def test_bootstrap_construction_failure_releases_context(bootstrap_context, error_type, cleanup_fails):
     """Failed or interrupted construction restores process state and preserves its cause."""
     module, context, events = bootstrap_context
     error = context.failure = error_type("renderer construction failed")
@@ -1107,7 +1103,6 @@ def test_bootstrap_construction_failure_restores_terminal_mode(bootstrap_context
     assert caught.value is error
     assert events == ["context-close"]
     assert context.current is None
-    assert not hasattr(builtins, module._TERMINAL_MODE_SENTINEL)
     if cleanup_fails:
         assert any("context cleanup failed" in note for note in error.__notes__)
 
@@ -1209,7 +1204,7 @@ def test_failed_native_pair_creation_aborts_the_bootstrap(xr_module, monkeypatch
 def test_prepare_rejects_existing_context_before_global_settings(xr_module, monkeypatch):
     from isaaclab.sim import SimulationContext
 
-    monkeypatch.setattr(SimulationContext, "instance", lambda: object())
+    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: (object(),))
     monkeypatch.setitem(
         sys.modules,
         "ovxr",
@@ -1217,17 +1212,6 @@ def test_prepare_rejects_existing_context_before_global_settings(xr_module, monk
     )
     monkeypatch.setattr(xr_module, "OvxrSessionBootstrap", lambda *_: pytest.fail("allocated second bootstrap"))
     with pytest.raises(RuntimeError, match="must create the SimulationContext"):
-        xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg())
-
-
-@pytest.mark.parametrize("terminal_mode", [False, None, 1])
-def test_prepare_rejects_extension_mode_before_global_settings(xr_module, monkeypatch, terminal_mode):
-    monkeypatch.setattr(builtins, "ISAAC_LAUNCHED_FROM_TERMINAL", terminal_mode, raising=False)
-    monkeypatch.setitem(
-        sys.modules, "ovxr", SimpleNamespace(apply_renderer_settings=lambda _: pytest.fail("changed renderer settings"))
-    )
-    monkeypatch.setattr(xr_module, "OvxrSessionBootstrap", lambda *_: pytest.fail("allocated bootstrap"))
-    with pytest.raises(RuntimeError, match="extension mode"):
         xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg())
 
 
@@ -1591,9 +1575,12 @@ def test_close_waits_for_a_render_worker_that_is_still_attaching(xr_module, monk
     # Run Capture's real session owner and worker; only its native frame pump is replaced.
     monkeypatch.setattr(external, "OvxrFramePump", lambda *_args, **_kwargs: Pump())
     monkeypatch.setattr(external, "_WORKER_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(xr_module, "_STARTUP_STATUS_INTERVAL_S", 0.002)
+    monkeypatch.setattr(xr_module, "_STARTUP_STATUS_POLL_S", 0.001)
     session = xr_module.OvLibrariesXrSession(_FakeBootstrap(), xr_module.OvLibrariesXrCfg(create_render_products=False))
-    with pytest.raises(TimeoutError, match="did not become ready"):
-        session.start_render_worker(SimpleNamespace(), timeout_s=0.05)
+    with caplog.at_level(logging.INFO, logger=xr_module.logger.name):
+        with pytest.raises(TimeoutError, match="did not become ready"):
+            session.start_render_worker(SimpleNamespace(), timeout_s=0.05)
     # The attachment ends only after several of Capture's joins have expired.
     release = threading.Timer(0.3, attach_may_finish.set)
     release.start()
@@ -1610,6 +1597,96 @@ def test_close_waits_for_a_render_worker_that_is_still_attaching(xr_module, monk
         "The OVXR render worker is still attaching the scene, which cannot be interrupted;"
         " waiting for it to finish before the simulation closes."
     ) == 1
+    # The wait logged progress, never readiness, and left no reporter thread behind.
+    progress = _startup_status_lines(caplog)
+    assert progress
+    assert all(line.startswith("Still preparing the OVXR renderer") for line in progress)
+    assert not _startup_status_thread_alive()
+
+
+def _wait_until(condition, timeout_s: float = 5.0) -> None:
+    deadline_s = time.monotonic() + timeout_s
+    while not condition():
+        assert time.monotonic() < deadline_s, "condition not met in time"
+        time.sleep(0.005)
+
+
+def _startup_status_lines(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
+
+
+def _startup_status_thread_alive() -> bool:
+    return any(thread.name == "ovxr-startup-status" for thread in threading.enumerate())
+
+
+def _start_with_owner(xr_module, monkeypatch, start, *, poll_s: float = 0.001):
+    """Run ``start_render_worker`` against an Isaac Capture owner whose ``start`` is ``start(owner)``."""
+    external = importlib.import_module("isaaccapture.ovxr_session_manager.ovxr_session")
+    owner = SimpleNamespace(render_worker_bootstrap_ready=False)
+    owner.start = lambda timeout_s: start(owner)
+    monkeypatch.setattr(external, "OvxrSession", lambda *_args, **_kwargs: owner)
+    monkeypatch.setattr(xr_module, "_STARTUP_STATUS_INTERVAL_S", 0.005)
+    monkeypatch.setattr(xr_module, "_STARTUP_STATUS_POLL_S", poll_s)
+    session = xr_module.OvLibrariesXrSession(_FakeBootstrap(), xr_module.OvLibrariesXrCfg(create_render_products=False))
+    return session.start_render_worker(SimpleNamespace(), timeout_s=1.0)
+
+
+def test_start_render_worker_logs_progress_then_one_ready_line(xr_module, monkeypatch, caplog) -> None:
+    """Progress repeats while the worker attaches; once it is ready, one ready line follows and nothing else."""
+
+    def start(owner) -> bool:
+        _wait_until(lambda: len(_startup_status_lines(caplog)) >= 2)
+        owner.render_worker_bootstrap_ready = True
+        # Capture keeps the caller waiting after attachment, for example while CloudXR starts.
+        _wait_until(lambda: any(line.startswith("OVXR renderer ready") for line in _startup_status_lines(caplog)))
+        lines_at_ready = len(_startup_status_lines(caplog))
+        time.sleep(0.05)
+        assert len(_startup_status_lines(caplog)) == lines_at_ready
+        return True
+
+    with caplog.at_level(logging.INFO, logger=xr_module.logger.name):
+        assert _start_with_owner(xr_module, monkeypatch, start)
+    lines = _startup_status_lines(caplog)
+    assert len(lines) >= 3
+    assert all(line.startswith("Still preparing the OVXR renderer") for line in lines[:-1])
+    assert lines[-1].startswith("OVXR renderer ready after ")
+    assert not _startup_status_thread_alive()
+
+
+def test_start_render_worker_logs_readiness_when_start_returns_between_polls(xr_module, monkeypatch, caplog) -> None:
+    """A start that completes before the next poll still reports readiness, once."""
+
+    def start(owner) -> bool:
+        owner.render_worker_bootstrap_ready = True
+        return True
+
+    with caplog.at_level(logging.INFO, logger=xr_module.logger.name):
+        assert _start_with_owner(xr_module, monkeypatch, start, poll_s=60.0)
+    lines = _startup_status_lines(caplog)
+    assert len(lines) == 1
+    assert lines[0].startswith("OVXR renderer ready after ")
+    assert not _startup_status_thread_alive()
+
+
+@pytest.mark.parametrize("outcome", ["fails", "shuts_down"])
+def test_start_render_worker_reports_no_readiness_when_the_wait_ends_unready(
+    xr_module, monkeypatch, caplog, outcome
+) -> None:
+    """A failed start or a shutdown during start-up reports no readiness and leaves no reporter thread."""
+
+    def start(_owner) -> bool:
+        if outcome == "fails":
+            raise RuntimeError("worker failed")
+        return False
+
+    with caplog.at_level(logging.INFO, logger=xr_module.logger.name):
+        if outcome == "fails":
+            with pytest.raises(RuntimeError, match="worker failed"):
+                _start_with_owner(xr_module, monkeypatch, start)
+        else:
+            assert _start_with_owner(xr_module, monkeypatch, start) is False
+    assert not any(line.startswith("OVXR renderer ready") for line in _startup_status_lines(caplog))
+    assert not _startup_status_thread_alive()
 
 
 @pytest.mark.parametrize("bootstrap_ready", [True, False])

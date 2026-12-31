@@ -9,13 +9,13 @@ from types import SimpleNamespace
 import pytest
 import torch
 from gymnasium.envs.registration import registry
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.controllers.ik.newton_ik_objectives_cfg import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.envs.mdp as mdp
 from isaaclab.actuators import IdealPDActuatorCfg
-from isaaclab.utils import to_dict, validate
+from isaaclab.utils import replace, to_dict, validate
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
@@ -51,7 +51,7 @@ def _without_controller_dependent_cfg(cfg):
 @pytest.mark.parametrize(
     ("task", "presets"),
     [
-        (_TASK, ("isaacsim_physx", "diffik")),
+        (_TASK, ("ovphysx", "diffik")),
         (_OSC_TASK, ("newton_mjwarp",)),
         ("Isaac-Lift-Franka", ("ovphysx",)),
     ],
@@ -69,29 +69,26 @@ def test_minimal_preset_changes_only_collision_scope(task, presets):
 def test_reach_diffik_abs_legacy_task_is_a_deprecated_alias():
     spec = registry[_CONTRIB_DIFFIK_ABS_TASK]
 
-    assert spec.kwargs["deprecated"] == {"alias": "--task Isaac-Reach-Franka physics=isaacsim_physx presets=diffik_abs"}
+    assert spec.kwargs["deprecated"] == {"alias": "--task Isaac-Reach-Franka physics=ovphysx presets=diffik_abs"}
     legacy_cfg = load_cfg_from_registry(_CONTRIB_DIFFIK_ABS_TASK, "env_cfg_entry_point")
 
-    canonical_cfg = _load_env_cfg("diffik_abs", "isaacsim_physx")
+    canonical_cfg = _load_env_cfg("diffik_abs", "ovphysx")
     legacy_cfg = resolve_presets(legacy_cfg)
     assert to_dict(legacy_cfg) == to_dict(canonical_cfg)
 
 
 _REACH_PRESET_CASES = [
     (_TASK, (), "JointPositionActionCfg", "NewtonCfg"),
-    (_TASK, ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
     (_TASK, ("ovphysx",), "JointPositionActionCfg", "OvPhysxCfg"),
     (_TASK, ("diffik",), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
-    (_TASK, ("diffik", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
-    (_TASK, ("diffik_abs", "isaacsim_physx"), "DifferentialInverseKinematicsActionCfg", "PhysxCfg"),
+    (_TASK, ("diffik", "ovphysx"), "DifferentialInverseKinematicsActionCfg", "OvPhysxCfg"),
     (_TASK, ("diffik_abs", "newton_mjwarp"), "DifferentialInverseKinematicsActionCfg", "NewtonCfg"),
     (_TASK, ("diffik_abs", "ovphysx"), "DifferentialInverseKinematicsActionCfg", "OvPhysxCfg"),
     (_TASK, ("newton_ik", "newton_mjwarp"), "NewtonInverseKinematicsActionCfg", "NewtonCfg"),
     (_OSC_TASK, (), "OperationalSpaceControllerActionCfg", "NewtonCfg"),
-    (_OSC_TASK, ("isaacsim_physx",), "OperationalSpaceControllerActionCfg", "PhysxCfg"),
     (_OSC_TASK, ("ovphysx",), "OperationalSpaceControllerActionCfg", "OvPhysxCfg"),
     ("Isaac-Reach-UR10", (), "JointPositionActionCfg", "NewtonCfg"),
-    ("Isaac-Reach-UR10", ("isaacsim_physx",), "JointPositionActionCfg", "PhysxCfg"),
+    ("Isaac-Reach-UR10", ("ovphysx",), "JointPositionActionCfg", "OvPhysxCfg"),
 ]
 
 
@@ -113,7 +110,7 @@ def test_reach_presets_resolve_supported_combinations(task, presets, action_type
 
 def test_reach_ur10_physics_presets_change_only_physics():
     """UR10 backend selections must preserve the task configuration."""
-    physx = _load_reach_env_cfg("Isaac-Reach-UR10", "isaacsim_physx")
+    physx = _load_reach_env_cfg("Isaac-Reach-UR10", "ovphysx")
     newton = _load_reach_env_cfg("Isaac-Reach-UR10", "newton_mjwarp")
 
     physx_cfg = to_dict(physx)
@@ -162,8 +159,8 @@ def test_reach_hold_pose_error_uses_robot_base_frame_and_commanded_body():
 
 
 def test_reach_action_presets_preserve_controller_independent_configuration():
-    joint_pos_physx = _load_env_cfg("joint_pos", "isaacsim_physx")
-    diffik_physx = _load_env_cfg("diffik", "isaacsim_physx")
+    joint_pos_physx = _load_env_cfg("joint_pos", "ovphysx")
+    diffik_physx = _load_env_cfg("diffik", "ovphysx")
     joint_pos_newton = _load_env_cfg("joint_pos", "newton_mjwarp")
     diffik_newton = _load_env_cfg("diffik", "newton_mjwarp")
     newton_ik = _load_env_cfg("newton_ik", "newton_mjwarp")
@@ -176,7 +173,7 @@ def test_reach_action_presets_preserve_controller_independent_configuration():
 
 @pytest.mark.parametrize(
     ("action_preset", "physics_preset"),
-    [("diffik", "isaacsim_physx"), ("newton_ik", "newton_mjwarp")],
+    [("diffik", "ovphysx"), ("newton_ik", "newton_mjwarp")],
 )
 def test_reach_relative_ik_presets_configure_six_dof_native_teleop_devices(action_preset, physics_preset):
     cfg = _load_env_cfg(action_preset, physics_preset)
@@ -194,7 +191,7 @@ def test_reach_relative_ik_presets_configure_six_dof_native_teleop_devices(actio
 
 
 def test_reach_diffik_physx_configures_teleop_physics():
-    cfg = _load_env_cfg("diffik", "isaacsim_physx")
+    cfg = _load_env_cfg("diffik", "ovphysx")
     rigid_props = cfg.scene.robot.spawn.rigid_props
 
     physx_props = next(props for props in rigid_props if isinstance(props, PhysxRigidBodyCfg))
@@ -207,7 +204,7 @@ def test_reach_diffik_physx_configures_teleop_physics():
 
 
 def test_reach_diffik_abs_normalizes_position_actions_to_command_workspace():
-    cfg = _load_env_cfg("diffik_abs", "isaacsim_physx")
+    cfg = _load_env_cfg("diffik_abs", "ovphysx")
     action = cfg.actions.arm_action
     ranges = cfg.commands.ee_pose.ranges
 
@@ -291,7 +288,40 @@ def test_reach_osc_diffik_abs_is_a_deprecated_no_op_alias():
 
 
 def test_reach_newton_ik_rejects_physx():
-    cfg = _load_env_cfg("newton_ik", "isaacsim_physx")
+    cfg = _load_env_cfg("newton_ik", "ovphysx")
 
     with pytest.raises(ValueError, match="requires a Newton physics preset"):
+        validate(cfg)
+
+
+def test_reach_constructor_preserves_declared_simulation():
+    """Inherited initialization must preserve the caller's declared physics and timing."""
+    from isaaclab_tasks.core.reach.config.franka.franka_reach_env_cfg import FrankaReachEnvCfg
+    from isaaclab_tasks.core.reach.reach_env_cfg import REACH_SIM_CFG, ReachPhysicsCfg
+
+    sim = replace(REACH_SIM_CFG, dt=0.01, render_interval=2, physics=ReachPhysicsCfg())
+    cfg = FrankaReachEnvCfg(sim=sim, decimation=2)
+    assert cfg.sim.dt == 0.01
+    assert cfg.sim.render_interval == cfg.decimation == 2
+    assert isinstance(cfg.sim.physics, ReachPhysicsCfg)
+
+
+@pytest.mark.parametrize(
+    ("task", "selection", "reason"),
+    [
+        ("Isaac-Reach-Franka", "presets=hold", "does not support the 'hold' preset"),
+        ("Isaac-Reach-Franka", "presets=diffik", "requires the Franka joint-position action"),
+        ("Isaac-Reach-Franka", "presets=newton_ik", "requires the Franka joint-position action"),
+        ("Isaac-Reach-Franka-OSC", None, "requires the Franka joint-position action"),
+    ],
+)
+def test_reach_neural_physics_rejects_what_the_model_was_not_recorded_with(task, selection, reason, tmp_path):
+    """The neural arm model stands for the joint-position-controlled arm with its nominal gains."""
+    checkpoint = tmp_path / "model.pt"
+    checkpoint.touch()
+    overrides = ["physics=newton_nerd", f"env.sim.physics.solver_cfg.checkpoint={checkpoint}"]
+    # The joint-position task on the model is accepted, so a rejection below is due to the selection.
+    validate(resolve_task_config("Isaac-Reach-Franka", None, overrides=overrides)[0])
+    cfg, _ = resolve_task_config(task, None, overrides=[*overrides, *([selection] if selection else [])])
+    with pytest.raises(ValueError, match=reason):
         validate(cfg)

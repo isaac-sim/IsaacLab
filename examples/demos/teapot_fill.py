@@ -10,12 +10,12 @@ The teapot is a hollow, double-walled shell, so the fluid is seeded in its enclo
 
 .. code-block:: bash
 
-    # Fast Newton visualizer (the default):
+    # Fast Newton visualizer:
     uvx isaaclab demo teapot-fill --device cuda:0 --visualizer newton_gl
     # Display both the raw particles and reconstructed surface:
     uvx isaaclab demo teapot-fill --visualizer newton_gl --fluid_render_mode both
     # Fuller / coarser (faster) fill:
-    uvx isaaclab demo teapot-fill --fill_level 1.0 --fill_spacing 0.003
+    uvx isaaclab demo teapot-fill --viz newton --fill_level 1.0 --fill_spacing 0.003
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import warnings
 from collections.abc import Callable
 from dataclasses import MISSING
 from pathlib import Path
@@ -45,9 +46,13 @@ DEFAULT_PARTICLES_PER_VOXEL_AXIS = 2.0
 DEFAULT_FILL_LEVEL = 0.70
 DEFAULT_MIN_RAY_HITS = 5
 DEFAULT_ISLAND_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Counters/Island_A01/sm_fixture_island_a01_01.usd"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/"
+    "Counters/Fixture_Island_A01/2026.10.09/sm_fixture_island_a01_01.usd"
 )
-DEFAULT_BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+DEFAULT_BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 
 
 def _positive_finite_float(value: str) -> float:
@@ -66,7 +71,7 @@ def _unit_interval_float(value: str) -> float:
     return resolved
 
 
-parser = argparse.ArgumentParser(description="Newton implicit MPM teapot-fill demo.", conflict_handler="resolve")
+parser = argparse.ArgumentParser(description="Newton implicit MPM teapot-fill demo.")
 parser.add_argument("--robot", choices=["none", "rizon_sharpa"], default="none", help="Use the fixed physical grasp.")
 parser.add_argument(
     "--max_steps",
@@ -141,10 +146,7 @@ parser.add_argument(
     default=DEFAULT_BOWL_USD,
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
-add_launcher_args(parser)
-parser.add_argument(
-    "--visualizer", "--viz", choices=["newton", "newton_gl"], default="newton", help="Visualizer backend."
-)
+add_launcher_args(parser, visualizers=("newton", "newton_gl"))
 args_cli = parser.parse_args()
 ROBOT_ENABLED = args_cli.robot == "rizon_sharpa"
 
@@ -159,7 +161,7 @@ FILL_SPACING = (
 FILL_LEVEL = args_cli.fill_level
 MIN_RAY_HITS = args_cli.min_ray_hits
 SHOW_FLUID_PARTICLES = args_cli.fluid_render_mode in ("particles", "both")
-SHOW_FLUID_SURFACE = args_cli.fluid_render_mode in ("surface", "both")
+SHOW_FLUID_SURFACE = bool(args_cli.visualizer) and args_cli.fluid_render_mode in ("surface", "both")
 
 # Sparse grids reserve capture-stable storage; fixed grids need padding for the full pour trajectory.
 GRID_TYPE = args_cli.grid_type
@@ -498,7 +500,6 @@ def create_sim_cfg():
 
     cfg = sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -550,10 +551,10 @@ def create_sim_cfg():
 
 def create_scene_cfg(container_usd: str, island_usd: str, bowl_usd: str):
     """Create the teapot-fill scene using declarative Isaac Lab assets."""
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
     from isaaclab_newton.assets import MPMObjectCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
     from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, MPMPointsCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -727,20 +728,19 @@ def create_scene_cfg(container_usd: str, island_usd: str, bowl_usd: str):
             ),
             init_state=AssetBaseCfg.InitialStateCfg(pos=(*ROBOT_BASE_POS[:2], 0.5 * ROBOT_BASE_POS[2])),
         )
-        if {"kit", "newton", "newton_gl"}.intersection(args_cli.visualizer or []):
-            cfg.room = AssetBaseCfg(
-                prim_path="/World/Room",
-                spawn=sim_utils.UsdFileCfg(
-                    usd_path=(
-                        f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
-                    ),
-                    make_uninstanceable=True,
-                    rigid_props=disable_asset_rigid_bodies,
-                    collision_props=disable_asset_colliders,
+        cfg.room = AssetBaseCfg(
+            prim_path="/World/Room",
+            spawn=sim_utils.UsdFileCfg(
+                usd_path=(
+                    f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
                 ),
-                init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
-            )
-            cfg.ground.spawn.visible = False
+                make_uninstanceable=True,
+                rigid_props=disable_asset_rigid_bodies,
+                collision_props=disable_asset_colliders,
+            ),
+            init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
+        )
+        cfg.ground.spawn.visible = False
     return cfg
 
 
@@ -777,17 +777,23 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None, 
         else:
             robot_motion.update(count / SIMULATION_HZ)
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering and count % RENDER_INTERVAL == 0:
+        if sim.needs_visualization_step and count % RENDER_INTERVAL == 0:
             if surface_renderer is not None:
                 surface_renderer.update()
-            sim.render()
+            sim.step_visualization()
         count += 1
 
 
 def main() -> None:
     """Set up and run the Isaac Lab Newton MPM teapot-fill demo."""
+    if ROBOT_ENABLED:
+        warnings.warn(
+            "The bundled Sharpa water-pouring variant is deprecated. Use an Isaac Lab revision that still includes it.",
+            FutureWarning,
+            stacklevel=2,
+        )
     sim_cfg = create_sim_cfg()
     with launch_simulation(sim_cfg, args_cli):
         if ROBOT_ENABLED:
@@ -802,7 +808,7 @@ def main() -> None:
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd))
+        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd), sim)
         sim.reset()
         robot_motion = None
         if ROBOT_ENABLED:

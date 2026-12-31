@@ -18,6 +18,7 @@ import warp as wp
 from isaaclab.utils.warp import ProxyArray
 
 from .compiled import MDP, MDPState, Transition
+from .config import FieldSelector
 from .plan import Call
 
 
@@ -49,7 +50,7 @@ class CapturedMDP:
         transition: Transition,
         actions: ProxyArray,
         mask: ProxyArray,
-        commit: Callable[[], None] | None = None,
+        commit: Callable[[frozenset[FieldSelector]], None] | None = None,
     ) -> None:
         self.mdp = mdp
         self.num_graphs = 0  # CUDA graphs replayed by one call of each runtime function, summed over the functions
@@ -57,6 +58,7 @@ class CapturedMDP:
         self._pool = torch.cuda.MemPool() if self._on_cuda else None
 
         launches = mdp.launches
+        self._process_actions = self._capture(launches.process_actions, Call(state, actions=actions))
         self._apply_actions = self._capture(launches.apply_actions, Call(state, actions=actions))
         self._evaluate = self._capture(
             launches.evaluate, Call(state, transition=transition, observations=transition.observations)
@@ -64,13 +66,18 @@ class CapturedMDP:
         self._reset = self._capture(launches.reset, Call(state, mask=mask, commit=commit))
         self._observe = self._capture(launches.observe, Call(state, mask=mask, observations=transition.observations))
 
+    def process_actions(self) -> None:
+        """Store the bound actions and apply those that apply once per control step."""
+        for run in self._process_actions:
+            run()
+
     def apply_actions(self) -> None:
-        """Store the bound actions and write them to their target fields."""
+        """Write the bound actions that apply before every physics step to their target fields."""
         for run in self._apply_actions:
             run()
 
     def evaluate(self) -> None:
-        """Compute terminations, rewards, and successor observations into the bound transition."""
+        """Compute terminations and rewards into the bound transition."""
         for run in self._evaluate:
             run()
 
@@ -80,7 +87,8 @@ class CapturedMDP:
             run()
 
     def observe(self) -> None:
-        """Compute the observations of the worlds selected by the bound mask into the bound transition."""
+        """Compute the observations of every world into the bound transition; the bound mask selects the new
+        episodes."""
         for run in self._observe:
             run()
 

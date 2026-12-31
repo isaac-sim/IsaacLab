@@ -19,11 +19,6 @@ def _noop(*_args, **_kwargs) -> None:
     pass
 
 
-def _initialize_mock_asset(asset) -> None:
-    for name in ("_initialize_handle", "_invalidate_initialize_handle", "_prim_deletion_handle", "_debug_vis_handle"):
-        object.__setattr__(asset, name, None)
-
-
 def _configure_articulation_model(model, num_instances: int, num_bodies: int, num_joints: int) -> None:
     """Configure mock model dimensions required by Newton articulation data buffers."""
     model.articulation_count = num_instances
@@ -67,7 +62,6 @@ def create_test_articulation(
     body_names = [f"body_{i}" for i in range(num_bodies)]
 
     articulation = object.__new__(Articulation)
-    _initialize_mock_asset(articulation)
 
     articulation.cfg = ArticulationCfg(
         prim_path="/World/Robot",
@@ -98,8 +92,8 @@ def create_test_articulation(
     data = data_module.ArticulationData(mock_view, device, backend_manager=backend_manager)
     object.__setattr__(articulation, "_data", data)
 
-    mock_inst_wrench = WrenchComposer(articulation)
-    mock_perm_wrench = WrenchComposer(articulation)
+    mock_inst_wrench = WrenchComposer(articulation, supports_world_at_com=True)
+    mock_perm_wrench = WrenchComposer(articulation, supports_world_at_com=True)
     object.__setattr__(articulation, "_instantaneous_wrench_composer", mock_inst_wrench)
     object.__setattr__(articulation, "_permanent_wrench_composer", mock_perm_wrench)
 
@@ -147,7 +141,6 @@ def create_test_rigid_object(
     body_names = [f"body_{i}" for i in range(num_bodies)]
 
     rigid_object = object.__new__(RigidObject)
-    _initialize_mock_asset(rigid_object)
 
     rigid_object.cfg = RigidObjectCfg(
         prim_path="/World/Object",
@@ -174,8 +167,8 @@ def create_test_rigid_object(
     data = RigidObjectData(mock_view, device, backend_manager=backend_manager)
     object.__setattr__(rigid_object, "_data", data)
 
-    mock_inst_wrench = WrenchComposer(rigid_object)
-    mock_perm_wrench = WrenchComposer(rigid_object)
+    mock_inst_wrench = WrenchComposer(rigid_object, supports_world_at_com=True)
+    mock_perm_wrench = WrenchComposer(rigid_object, supports_world_at_com=True)
     object.__setattr__(rigid_object, "_instantaneous_wrench_composer", mock_inst_wrench)
     object.__setattr__(rigid_object, "_permanent_wrench_composer", mock_perm_wrench)
 
@@ -208,7 +201,6 @@ def create_test_collection(
     object_names = [f"object_{i}" for i in range(num_bodies)]
 
     collection = object.__new__(RigidObjectCollection)
-    _initialize_mock_asset(collection)
 
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
 
@@ -235,8 +227,8 @@ def create_test_collection(
     data = RigidObjectCollectionData(mock_view, num_bodies, device, backend_manager=backend_manager)
     object.__setattr__(collection, "_data", data)
 
-    mock_inst_wrench = WrenchComposer(collection)
-    mock_perm_wrench = WrenchComposer(collection)
+    mock_inst_wrench = WrenchComposer(collection, supports_world_at_com=True)
+    mock_perm_wrench = WrenchComposer(collection, supports_world_at_com=True)
     object.__setattr__(collection, "_instantaneous_wrench_composer", mock_inst_wrench)
     object.__setattr__(collection, "_permanent_wrench_composer", mock_perm_wrench)
 
@@ -246,13 +238,6 @@ def create_test_collection(
     object.__setattr__(collection, "_ALL_BODY_INDICES", wp.array(np.arange(num_bodies, dtype=np.int32), device=device))
     object.__setattr__(collection, "_ALL_ENV_MASK", wp.ones((num_instances,), dtype=wp.bool, device=device))
     object.__setattr__(collection, "_ALL_BODY_MASK", wp.ones((num_bodies,), dtype=wp.bool, device=device))
-
-    # Temporary 2D wrench buffer for write_data_to_sim
-    object.__setattr__(
-        collection,
-        "_wrench_buffer",
-        wp.zeros((num_instances, num_bodies), dtype=wp.spatial_vectorf, device=device),
-    )
 
     return collection, mock_view
 
@@ -313,8 +298,7 @@ def _refresh_rigid_object_data(mock_view, data, config) -> None:
             device=device,
         )
     )
-    data._sim_timestamp += 1.0
-    data._backend_manager.backend.timestamp += 1
+    data.update(1.0)
 
 
 def _refresh_collection_data(mock_view, data, config) -> None:
@@ -350,8 +334,7 @@ def _refresh_collection_data(mock_view, data, config) -> None:
             device=device,
         )
     )
-    data._sim_timestamp += 1.0
-    data._backend_manager.backend.timestamp += 1
+    data.update(1.0)
 
 
 def _create_articulation_data_target(config, backend_manager):

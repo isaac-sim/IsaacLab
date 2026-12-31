@@ -14,6 +14,7 @@ import torch
 import isaaclab.utils.math as math_utils
 import isaaclab.utils.string as string_utils
 from isaaclab.assets.articulation import Articulation
+from isaaclab.envs.mdp.actions.task_space_actions import ee_velocity, measured_ee_force
 from isaaclab.managers.action_manager import ActionTerm
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from isaaclab.utils import index_fill_, replace
@@ -131,11 +132,11 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
         self._controller = NewtonDifferentialIKController(controller_cfg, self.num_envs, self._num_joints, self.device)
 
         if self.cfg.command_type == "position":
-            self._coordinate_names = ["x", "y", "z"]
+            self._action_names = ["x", "y", "z"]
         elif self.cfg.use_relative_mode:
-            self._coordinate_names = ["x", "y", "z", "rx", "ry", "rz"]
+            self._action_names = ["x", "y", "z", "rx", "ry", "rz"]
         else:
-            self._coordinate_names = ["x", "y", "z", "qx", "qy", "qz", "qw"]
+            self._action_names = ["x", "y", "z", "qx", "qy", "qz", "qw"]
         self._raw_actions = torch.zeros(self.num_envs, self.action_dim, device=self.device)
         self._processed_actions = torch.zeros_like(self._raw_actions)
         self._scale = torch.zeros(self.num_envs, self.action_dim, device=self.device)
@@ -145,9 +146,7 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
             self._clip = torch.tensor([[-float("inf"), float("inf")]], device=self.device).repeat(
                 self.num_envs, self.action_dim, 1
             )
-            index_list, _, value_list = string_utils.resolve_matching_names_values(
-                self.cfg.clip, self._coordinate_names
-            )
+            index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.clip, self.action_names)
             self._clip[:, index_list] = torch.tensor(value_list, device=self.device)
 
         self._ee_pose_des = torch.zeros(self.num_envs, 7, device=self.device)
@@ -159,7 +158,16 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
 
     @property
     def action_dim(self) -> int:
-        return len(self._coordinate_names)
+        return len(self._action_names)
+
+    @property
+    def action_names(self) -> list[str]:
+        """Names of the action components, in the order of the action vector.
+
+        ``x``, ``y``, ``z`` for the position, followed by ``rx``, ``ry``, ``rz`` (axis-angle) in relative
+        mode or ``qx``, ``qy``, ``qz``, ``qw`` for absolute poses. :attr:`cfg.clip` is matched against these names.
+        """
+        return self._action_names
 
     @property
     def raw_actions(self) -> torch.Tensor:
@@ -259,7 +267,6 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         frame = torch.tensor(controller_cfg.operational_frame_pose, device=self.device).repeat(self.num_envs, 1)
         self._frame_pos, self._frame_quat = frame[:, :3], frame[:, 3:]
         self._ee_pose_des = torch.zeros(self.num_envs, 7, device=self.device)
-        self._ee_vel_b = torch.zeros(self.num_envs, 6, device=self.device)
         self._ee_wrench_b = torch.zeros(self.num_envs, 6, device=self.device)
         self._null_space_target = None
         if controller_cfg.use_null_space_control:
@@ -269,7 +276,7 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         self._contact_sensor = None
         if controller_cfg.use_wrench_feedback:
             self._contact_sensor = ContactSensor(
-                ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._body_name)
+                ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._body_name), self._env.sim
             )
             if not self._contact_sensor.is_initialized:
                 self._contact_sensor._initialize_impl()
@@ -310,16 +317,14 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         ee_wrench_des = self._processed_actions[:, self._slices["wrench"]] if self._use_wrench else None
         ee_wrench = None
         if self._contact_sensor is not None:
-            self._contact_sensor.update(self._physics_dt)
-            force_w = self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]
-            self._ee_wrench_b[:, :3] = math_utils.quat_apply_inverse(data.root_quat_w.torch, force_w)
+            self._ee_wrench_b[:, :3] = measured_ee_force(self._contact_sensor, self._physics_dt, data.root_quat_w.torch)
             self._ee_wrench_b[:, 3:] = ee_wrench_des[:, 3:]
             ee_wrench = self._ee_wrench_b
         joint_ids = self._jacobi_joint_ids
         efforts = self._controller.compute(
             self._compute_ee_jacobian(),
             ee_pose,
-            self._compute_ee_velocity(),
+            ee_velocity(self._asset, self._body_idx, self._offset_pos),
             self._ee_pose_des,
             mass_matrix=data.mass_matrix.torch[:, joint_ids][:, :, joint_ids] if cfg.use_inertia_decoupling else None,
             gravity=data.gravity_compensation_forces.torch[:, joint_ids] if cfg.use_gravity_compensation else None,
@@ -340,18 +345,3 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
 
     def _action_slice(self, name: str) -> torch.Tensor | None:
         return self._processed_actions[:, self._slices[name]] if name in self._slices else None
-
-    def _compute_ee_velocity(self) -> torch.Tensor:
-        """Compute the target-frame twist relative to the root, in the root frame, shape (num_envs, 6)."""
-        data = self._asset.data
-        root_quat_w = data.root_quat_w.torch
-        relative_vel_w = data.body_link_vel_w.torch[:, self._body_idx] - data.root_link_vel_w.torch
-        self._ee_vel_b[:, :3] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, :3])
-        self._ee_vel_b[:, 3:] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, 3:])
-        if self._offset_pos is not None:
-            body_quat_b = math_utils.quat_mul(
-                math_utils.quat_inv(root_quat_w), data.body_quat_w.torch[:, self._body_idx]
-            )
-            offset_b = math_utils.quat_apply(body_quat_b, self._offset_pos)
-            self._ee_vel_b[:, :3] += torch.cross(self._ee_vel_b[:, 3:], offset_b, dim=-1)
-        return self._ee_vel_b

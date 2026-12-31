@@ -32,7 +32,7 @@ The tutorial corresponds to the ``add_sensors_on_robot.py`` script in the
 
    .. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
       :language: python
-      :emphasize-lines: 74-96, 147-160, 177-178
+      :emphasize-lines: 77-100, 151-164, 184-185
       :linenos:
 
 
@@ -83,15 +83,8 @@ and ``"front_cam"`` is the name of the prim associated with the camera sensor.
    :start-at: camera = CameraCfg(
    :end-before: height_scanner = RayCasterCfg(
 
-Camera sensors need the simulator's rendering extensions, also when running without a visualizer.
-:func:`~app.launch_simulation` enables them automatically when the configuration it is given contains a
-camera. Since this script passes only the simulation configuration and the camera lives in the scene
-configuration, the script requests camera rendering explicitly after parsing its arguments:
-
-.. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
-   :language: python
-   :start-at: args_cli = parser.parse_args()
-   :end-at: args_cli.enable_cameras = True
+The camera uses ``OVRTXRendererCfg`` to render images even when no visualizer is open.
+The script passes both the simulation and scene configurations to :func:`~app.launch_simulation`.
 
 Height scanner
 --------------
@@ -183,7 +176,7 @@ Now that we have gone through the code, let's run the script and see the result:
 
       .. code-block:: bash
 
-         uv run python scripts/tutorials/04_sensors/add_sensors_on_robot.py --num_envs 2 --viz kit
+         uv run --extra ov python scripts/tutorials/04_sensors/add_sensors_on_robot.py --num_envs 2 --viz newton_rtx
 
 
 This command should open a stage with a ground plane, lights, and two quadrupedal robots.
@@ -211,13 +204,13 @@ following commands:
       .. code-block:: bash
 
          # Frame Transformer
-         uv run python scripts/tutorials/04_sensors/run_frame_transformer.py --viz kit
+         uv run --extra ov python scripts/tutorials/04_sensors/run_frame_transformer.py --viz newton_rtx
 
          # Ray Caster
-         uv run python scripts/tutorials/04_sensors/run_ray_caster.py --viz kit
+         uv run --extra ov python scripts/tutorials/04_sensors/run_ray_caster.py --viz newton_rtx
 
          # Ray Caster Camera
-         uv run python scripts/tutorials/04_sensors/run_ray_caster_camera.py --viz kit
+         uv run --extra ov python scripts/tutorials/04_sensors/run_ray_caster_camera.py --viz newton_rtx
 
          # USD Camera
-         uv run python scripts/tutorials/04_sensors/run_usd_camera.py --viz kit
+         uv run --extra ov python scripts/tutorials/04_sensors/run_usd_camera.py --viz newton_rtx

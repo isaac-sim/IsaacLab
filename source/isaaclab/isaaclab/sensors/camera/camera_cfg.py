@@ -9,7 +9,7 @@ import warnings
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from ...renderers import RendererCfg
+from ...renderers import RendererCfg, RenderSettingsCfg
 from ...sim import FisheyeCameraCfg, PinholeCameraCfg
 from ...utils import configclass
 from ..sensor_base_cfg import SensorBaseCfg
@@ -20,8 +20,7 @@ if TYPE_CHECKING:
     from .camera import Camera
 
 # Default values for the RTX-flavored fields kept on :class:`CameraCfg` for
-# backward compatibility. These mirror the defaults on
-# :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg`.
+# backward compatibility.
 _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
     "semantic_filter": "*:*",
     "colorize_semantic_segmentation": True,
@@ -36,17 +35,19 @@ _DEPRECATED_RENDERER_FIELD_DEFAULTS: dict = {
 class ExposureCfg:
     """Camera exposure.
 
-    Isaac RTX and OVRTX apply the exposure authored on the camera prim to every color output of the camera.
-    The Newton Warp renderer applies no exposure, so it ignores this setting.
+    OVRTX applies the exposure authored on the camera prim to every color output of the camera. Newton renderers
+    scale scene-authored dome and distant lights by RTX's default exposure (1/1250), or not at all when the camera
+    prim has neutral exposure, and read no other authored exposure. They never scale their own fallback light. Color
+    cameras sharing a Newton renderer need one exposure.
     """
 
     mode: Literal["default", "neutral"] = "default"
     """Exposure behavior. Defaults to ``"default"``.
 
-    - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default.
+    - ``"default"``: keep the exposure authored on the camera prim, or the renderer's own default. Newton renderers
+      apply RTX's default exposure to scene-authored lights unless the prim is already neutral.
     - ``"neutral"``: disable automatic exposure and author unit exposure on the camera prims, so color outputs keep
-      the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it on
-      Isaac RTX and OVRTX.
+      the scene's linear radiance. Image processors that apply their own exposure, such as PPISP, require it.
     """
 
 
@@ -99,9 +100,8 @@ class CameraCfg(SensorBaseCfg):
     - ``"none``: No clipping is applied. Values will be returned as ``inf``.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.depth_clipping_behavior`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     render_on_demand: bool = False
@@ -122,19 +122,17 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera OVRTX render-product attributes, as ``{name: (USD type name, value)}``.
-
-    For example, ``{"omni:rtx:quality": ("Int", 0)}`` disables the path tracer convergence loop
-    for an interactive camera. These settings do not change the shared renderer configuration.
-    """
+    render_settings: RenderSettingsCfg | None = None
+    """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
     """Whether to update the latest camera pose when fetching the camera's data. Defaults to False.
 
     If True, the latest camera pose is updated in the camera's data which will slow down performance
     due to the use of :class:`FrameView`.
-    If False, the pose of the camera during initialization is returned.
+    If False, the pose is read at initialization and the first capture after a reset, including
+    changes made by reset events. Explicit pose setters take effect immediately and are preserved
+    at that capture. Parent motion between resets is not tracked in the camera data.
     """
 
     semantic_filter: str | list[str] = "*:*"
@@ -158,8 +156,7 @@ class CameraCfg(SensorBaseCfg):
     .. _Replicator Semantics Schema Editor: https://docs.omniverse.nvidia.com/extensions/latest/ext_replicator/semantics_schema_editor.html#semantics-filtering
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_filter` on
+        This field is RTX-specific. Set it on
         :attr:`renderer_cfg` instead.
     """
 
@@ -170,9 +167,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_semantic_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_id_segmentation: bool = True
@@ -182,9 +178,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_id_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     colorize_instance_segmentation: bool = True
@@ -194,9 +189,8 @@ class CameraCfg(SensorBaseCfg):
     and returned as a ``uint8`` 4-channel array. If False, the output is returned as a ``int32`` array.
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.colorize_instance_segmentation`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     semantic_segmentation_mapping: dict = {}
@@ -216,9 +210,8 @@ class CameraCfg(SensorBaseCfg):
         }
 
     .. deprecated:: 4.6.22
-        This field is RTX-specific. Set
-        :attr:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg.semantic_segmentation_mapping`
-        on :attr:`renderer_cfg` instead.
+        This field is RTX-specific. Set it on
+        :attr:`renderer_cfg` instead.
     """
 
     background_color: tuple[float, float, float] | None = None
@@ -248,21 +241,20 @@ class CameraCfg(SensorBaseCfg):
     """
 
     exposure: ExposureCfg = ExposureCfg()
-    """Camera exposure, authored on the camera prims before the scene is cloned. Defaults to the renderer's
-    exposure."""
+    """Camera exposure, authored on the camera prims before the scene is cloned and applied by Newton renderers to
+    scene-authored lights. Defaults to the renderer's exposure."""
 
     def __post_init__(self):
-        """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
-
-        Each deprecated field set to a non-default value emits a
-        :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
-        when that cfg defines the same-named field.
-        """
-        renderer_type = getattr(self.renderer_cfg, "renderer_type", None)
-        if renderer_type == "default":
+        """Translate deprecated camera fields into renderer settings at construction."""
+        # A renderer preset has no settings or capabilities until task selection.
+        if not isinstance(self.renderer_cfg, RendererCfg):
+            return
+        if self.renderer_cfg.renderer_type == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
             self.renderer_cfg = get_default_renderer_cfg()
+        if self.render_settings is None and self.renderer_cfg.render_settings_type is not None:
+            self.render_settings = self.renderer_cfg.render_settings_type()
         # Forwarded by name: any same-named field on ``renderer_cfg`` will receive the value.
         for field_name, default in _DEPRECATED_RENDERER_FIELD_DEFAULTS.items():
             value = getattr(self, field_name)
@@ -281,7 +273,9 @@ class CameraCfg(SensorBaseCfg):
             setattr(self, field_name, default)
 
     def validate_config(self) -> None:
-        """Validate the processors and the requested data types against the selected renderer contract."""
+        """Validate the form of the render settings, and the processors and data types against the renderer contract."""
+        if self.render_settings is not None and not isinstance(self.render_settings, (RenderSettingsCfg, dict)):
+            raise ValueError("Camera render_settings must be a RenderSettingsCfg.")
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):
@@ -289,12 +283,9 @@ class CameraCfg(SensorBaseCfg):
                     "Camera tensor processor func must be a TensorProcessor class or an import string"
                     f" 'module:Class', not {processor_cfg.func!r}."
                 )
-        if self.renderer_cfg is None:
+        if not isinstance(self.renderer_cfg, RendererCfg) or self.renderer_cfg.supported_outputs is None:
             return
-        supported_specs = self.renderer_cfg.supported_output_types()
-        if supported_specs is None:
-            return
-        supported = {str(kind) for kind in supported_specs}
+        supported = set(self.renderer_cfg.supported_outputs)
         produced: set[str] = set()
         for processor_cfg in self.tensor_processors:
             missing = sorted(set(processor_cfg.inputs) - produced - supported)
@@ -306,7 +297,7 @@ class CameraCfg(SensorBaseCfg):
                     " producer comes first, or select a renderer that supports the input."
                 )
             produced.update(processor_cfg.outputs)
-        unsupported = sorted(set(_render_data_types(self)) - supported)
+        unsupported = sorted(set(render_data_types(self)) - supported)
         if unsupported:
             raise ValueError(
                 f"Renderer {type(self.renderer_cfg).__name__} only supports data types {sorted(supported)}, "
@@ -315,7 +306,7 @@ class CameraCfg(SensorBaseCfg):
             )
 
 
-def _render_data_types(cfg: CameraCfg) -> list[str]:
+def render_data_types(cfg: CameraCfg) -> list[str]:
     """Return the data types that no processor produces and the inputs that no earlier processor produces."""
     produced, inputs = set(), []
     for processor_cfg in cfg.tensor_processors:

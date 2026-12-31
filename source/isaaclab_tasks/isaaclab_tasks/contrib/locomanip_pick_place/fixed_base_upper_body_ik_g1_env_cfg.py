@@ -24,7 +24,7 @@ from isaaclab_tasks.contrib.pick_place import mdp as manip_mdp
 from isaaclab_tasks.contrib.robot_pov_camera_cfg import g1_robot_pov_camera_cfg, robot_pov_camera_cfg
 from isaaclab_tasks.utils import preset
 
-from isaaclab_assets.robots.unitree import G1_29DOF_CFG
+from isaaclab_assets.robots.unitree import G1_HIGH_PD_CFG
 
 from ..teleop_physics_cfg import (
     TeleopPhysicsCfg,
@@ -75,7 +75,7 @@ def _build_g1_upper_body_pipeline():
     # -------------------------------------------------------------------------
     # SE3 Absolute Pose Retargeters (left and right wrists)
     # -------------------------------------------------------------------------
-    # Rotation offsets from G1TriHandUpperBodyRetargeter._retarget_abs:
+    # Wrist rotation offsets applied to the controller poses:
     #   Left:  (-0.2706, 0.6533, 0.2706, 0.6533) xyzw  -- 90 deg about Y then -45 deg about X
     #   Right: (-0.7071, 0, 0.7071, 0) xyzw
 
@@ -283,7 +283,7 @@ class FixedBaseUpperBodyIKG1SceneCfg(InteractiveSceneCfg):
     )
 
     # Unitree G1 Humanoid robot - fixed base configuration
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     # Share the calibrated head view with the locomanipulation G1 task.
     robot_pov_cam = g1_robot_pov_camera_cfg()
@@ -468,14 +468,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 2
-        # Only the image observations of ``presets=rgb`` need fresh renders after a reset.
-        self.num_rerenders_on_reset = preset(default=0, rgb=3)
-
-        # Set the URDF and mesh paths for the IK controller
-        urdf_omniverse_path = f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/g1_29dof_with_hand_only_kinematics.urdf"  # noqa: E501
-
-        # Defer Nucleus path resolution to controller initialization at runtime.
-        self.actions.upper_body_ik.controller.urdf_path = urdf_omniverse_path
 
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.
@@ -486,7 +478,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 ControllerHapticFeedbackCfg,
                 IsaacTeleopCfg,
                 XrCameraFeedCfg,
-                XrCameraFeedLayoutCfg,
                 XrCfg,
             )
 
@@ -500,8 +491,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
             head_feed = XrCameraFeedCfg(
                 camera_name="robot_pov_cam",
                 label="Head",
-                enable_dlss_ray_reconstruction=True,
-                dlss_exec_mode="quality",
                 offset_m=(0.0, -0.15),
                 max_update_hz=20.0,
             )
@@ -527,7 +516,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
                 # retargeters_to_tune=lambda: _build_g1_upper_body_pipeline()[1],
                 sim_device=self.sim.device,
                 xr_cfg=self.xr,
-                xr_camera_feed_layout=XrCameraFeedLayoutCfg(placement="head_locked", use_scene_partition=True),
                 # Wrist panels follow the wrist cameras, which exist only with ``presets=rgb``.
                 xr_camera_feeds=preset(default=[head_feed], rgb=[head_feed, *wrist_feeds]),
             )

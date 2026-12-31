@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
+from ..sim import SimulationContext
 from ..utils import index_fill_
 from .common import VecEnvStepReturn
 from .manager_based_env import ManagerBasedEnv
@@ -63,13 +64,21 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     cfg: ManagerBasedRLEnvCfg
     """Configuration for the environment."""
 
-    def __init__(self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, **kwargs):
+    def __init__(
+        self,
+        cfg: ManagerBasedRLEnvCfg,
+        render_mode: str | None = None,
+        *,
+        sim: SimulationContext | None = None,
+        **kwargs,
+    ):
         """Initialize the environment.
 
         Args:
             cfg: The configuration for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
+            sim: Optional active simulation context prepared with ``cfg.sim``.
         """
         # -- counter for curriculum
         self.common_step_counter = 0
@@ -79,7 +88,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.reset_buf = torch.zeros(cfg.scene.num_envs, device=cfg.sim.device, dtype=torch.bool)
 
         # initialize the base class to setup the scene.
-        super().__init__(cfg=cfg)
+        super().__init__(cfg=cfg, sim=sim)
         # store the render mode
         self.render_mode = render_mode
 
@@ -87,7 +96,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- set the framerate of the gym video recorder wrapper so that the playback speed of the
         #    produced video matches the simulation
         self.metadata["render_fps"] = 1 / self.step_dt
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
         logger.info("Completed setting up the environment...")
 
     """
@@ -102,7 +110,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     @property
     def max_episode_length(self) -> int:
         """Maximum episode length in environment steps."""
-        return math.ceil(self.max_episode_length_s / self.step_dt)
+        steps = self.max_episode_length_s / self.step_dt
+        return math.ceil(steps - 2 * math.ulp(steps))
 
     """
     Operations - Setup.
@@ -143,9 +152,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         registered with the simulation context.  In addition to manager terms, registers
         ``episode/mean_reward`` and ``episode/episode_length`` as direct scalar sources so
         that top-level training metrics are always visible alongside per-term breakdowns.
-        For the Kit backend this also populates :attr:`manager_visualizers` with
-        :class:`~isaaclab.ui.widgets.ManagerLiveVisualizer` instances so that
-        :class:`~isaaclab.envs.ui.BaseEnvWindow` can build the omni.ui panels.
         """
         managers = {
             "action_manager": self.action_manager,
@@ -165,10 +171,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers, scalars=scalars)
-        # Populate manager_visualizers for the Kit window (BaseEnvWindow reads this attribute).
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP
@@ -187,35 +189,23 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         6. Compute the observations.
         7. Return the observations, rewards, resets and extras.
 
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
-        - Post-reset re-renders for RTX sensors are also skipped.
-
         Args:
             action: The actions to apply on the environment. Shape is (num_envs, action_dim).
 
         Returns:
             A tuple containing the observations, rewards, resets (terminated and truncated) and extras.
         """
-        # terminal observations belong to the step that captured them
+        # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
+        self.extras.pop("images", None)
         self.action_manager.process_action(action.to(self.device))
         if self._physics_handles_actions is None:
             self._handle_physics_actions()
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: evaluated once per step rather than once per physics substep
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -224,11 +214,10 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             if not self._physics_handles_actions:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             self.recorder_manager.record_post_physics_decimation_step()
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -243,40 +232,20 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # -- reset envs that terminated/timed-out and log the episode information
-        reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
+        if self.sim.consume_reset_request():
+            truncated = truncated | ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
-            # capture the terminal observation before reset and expose it for Same-Step autoreset.
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
-
             self._reset_idx(reset_env_ids)
-
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
-            self.recorder_manager.record_post_reset(reset_env_ids)
-
-        # -- handle episode reset requested from visualizer UI controls
-        manual_reset_ids = reset_env_ids[:0]
-        if self.sim.consume_reset_request():
-            # Only reset envs not already reset this step to avoid redundant resets.
-            not_yet_reset = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
-            index_fill_(not_yet_reset, reset_env_ids, False)
-            manual_reset_ids = not_yet_reset.nonzero(as_tuple=False).squeeze(-1).int()
-            if len(manual_reset_ids) > 0:
-                # mark as terminated so RL wrappers observe the episode boundary
-                index_fill_(self.reset_terminated, manual_reset_ids, True)
-                # mirror the recorder lifecycle used for normal resets
-                self.recorder_manager.record_pre_reset(manual_reset_ids)
-                self._reset_idx(manual_reset_ids)
-                self.recorder_manager.record_post_reset(manual_reset_ids)
-
-        if len(reset_env_ids) > 0 or len(manual_reset_ids) > 0:
-            # Reset writes invalidate derived body poses used by observations and rewards.
             self.sim.forward()
+            self.recorder_manager.record_post_reset(reset_env_ids)
 
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:
@@ -288,7 +257,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # note: done after reset to get the correct observations for reset envs
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.
@@ -313,9 +282,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again since step already rendered
-        if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+        if not recompute:
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings

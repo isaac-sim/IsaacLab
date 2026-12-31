@@ -38,9 +38,8 @@ def _build_articulation(stage, root, body_names, body_mass):
 @pytest.mark.integration
 def test_legacy_joint_properties_reach_native_bindings():
     """Read solver properties before any Lab actuator can overwrite imported defaults."""
-    replacements = {"Angular": (0.12, 0.03, 0.01), "Linear": (0.2, 0.1, 0.01)}
     cfg = SimulationCfg(
-        physics=OvPhysxCfg(legacy_joint_friction_replacements=replacements),
+        physics=OvPhysxCfg(),
         device="cpu",
         gravity=(0.0, 0.0, 0.0),
     )
@@ -69,8 +68,8 @@ def test_legacy_joint_properties_reach_native_bindings():
             armature = view.get_attribute("articulation_dof_armature").numpy()[0]
             np.testing.assert_allclose(velocity, [math.pi / 2 if name == "Angular" else 2.0 for name in names])
             np.testing.assert_allclose(armature, 0.25)
-            friction = view.get_attribute("articulation_dof_friction_properties").numpy()[0]
-            np.testing.assert_allclose(friction, [replacements[name] for name in names], rtol=1e-5)
+            # The legacy friction coefficient has no effort equivalent; OVPhysX ignores it, as Newton does.
+            np.testing.assert_allclose(view.get_attribute("articulation_dof_friction_properties").numpy()[0], 0.0)
 
 
 @pytest.mark.integration

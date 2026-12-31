@@ -23,6 +23,7 @@ from .pva_data import PvaData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.pva import PvaCfg
+    from isaaclab.sim import SimulationContext
 
 
 class Pva(BasePva):
@@ -57,13 +58,14 @@ class Pva(BasePva):
         {"pose", "velocity", "acceleration", "projected_gravity"}
     )
 
-    def __init__(self, cfg: PvaCfg):
+    def __init__(self, cfg: PvaCfg, sim: SimulationContext):
         """Initializes the PVA sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._data = PvaData(self.cfg.data_types)
         self._update_kernel = make_pva_update(self._data.data_types)
         self._rigid_parent_expr: str | None = None

@@ -11,6 +11,8 @@ nothing louder than a slow test. These cover that boundary with a fake settings
 applier: no GPU, no ovrtx runtime, no renderer.
 """
 
+from pathlib import Path
+
 import pytest
 from isaaclab_ov.renderers import ovrtx_shader_cache
 from isaaclab_ov.renderers.ovrtx_shader_cache import (
@@ -52,9 +54,10 @@ def test_apply_settings_raises_when_a_setting_is_rejected(rejected, caplog):
 def test_redirect_is_skipped_when_env_var_is_unset(monkeypatch):
     """Without the env var the renderer must not touch settings at all."""
     monkeypatch.delenv(SHADER_CACHE_PATH_ENV, raising=False)
+    monkeypatch.delenv("OVRTX_SHADER_CACHE_SEED", raising=False)
     monkeypatch.setattr(
         ovrtx_shader_cache,
-        "_acquire_settings_applier",
+        "acquire_settings_applier",
         lambda config: pytest.fail("settings must not be queried when the env var is unset"),
     )
 
@@ -73,7 +76,7 @@ def test_redirect_applies_settings_with_the_renderer_config(monkeypatch):
     monkeypatch.setenv(SHADER_CACHE_PATH_ENV, _CACHE_PATH)
     monkeypatch.setattr(
         ovrtx_shader_cache,
-        "_acquire_settings_applier",
+        "acquire_settings_applier",
         lambda config: seen.append(config) or applier,
     )
 
@@ -86,6 +89,23 @@ def test_redirect_applies_settings_with_the_renderer_config(monkeypatch):
     ]
 
 
+def test_renderer_reuses_private_writes_without_modifying_shader_seed(tmp_path, monkeypatch):
+    (tmp_path / "shaders").write_bytes(b"warm")
+    monkeypatch.delenv(SHADER_CACHE_PATH_ENV, raising=False)
+    monkeypatch.setenv("OVRTX_SHADER_CACHE_SEED", str(tmp_path))
+    applier = _RecordingApplier()
+    monkeypatch.setattr(ovrtx_shader_cache, "acquire_settings_applier", lambda config: applier)
+
+    redirect_shader_cache(_CONFIG)
+    shaders = Path(applier.applied[0].split("=", 1)[1]) / "shaders"
+    assert shaders.read_bytes() == b"warm"
+    shaders.write_bytes(b"updated")
+    redirect_shader_cache(_CONFIG)
+    assert applier.applied[:2] == applier.applied[2:]
+    assert shaders.read_bytes() == b"updated"
+    assert (tmp_path / "shaders").read_bytes() == b"warm"
+
+
 def test_redirect_raises_when_settings_extension_is_unavailable(monkeypatch):
     """A runtime without the settings extension must fail loudly.
 
@@ -93,7 +113,7 @@ def test_redirect_raises_when_settings_extension_is_unavailable(monkeypatch):
     restore as a hit even though nothing was redirected.
     """
     monkeypatch.setenv(SHADER_CACHE_PATH_ENV, _CACHE_PATH)
-    monkeypatch.setattr(ovrtx_shader_cache, "_acquire_settings_applier", lambda config: None)
+    monkeypatch.setattr(ovrtx_shader_cache, "acquire_settings_applier", lambda config: None)
 
     with pytest.raises(RuntimeError, match=SHADER_CACHE_PATH_ENV):
         redirect_shader_cache(_CONFIG)

@@ -20,7 +20,7 @@ from typing import Any
 import torch
 import warp as wp
 from isaaclab_newton.assets import Articulation, RigidObject, RigidObjectCollection
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonSolverCfg
 from newton import ModelFlags
 
 import isaaclab.sim as sim_utils
@@ -63,10 +63,10 @@ def newton_sim_cfg(
     gravity: Vec3 = (0.0, 0.0, 0.0),
     use_newton_actuators: bool = True,
     newton_contacts: bool = False,
-    solver_cfg: MJWarpSolverCfg | None = None,
+    solver_cfg: NewtonSolverCfg | None = None,
     **newton_kwargs: Any,
 ) -> SimulationCfg:
-    """Return an MJWarp simulation configuration, without CUDA-graph capture unless requested.
+    """Return a Newton simulation configuration, without CUDA-graph capture unless requested.
 
     Args:
         device: Simulation device.
@@ -100,14 +100,17 @@ def env_origins(device: str, num_envs: int = NUM_ENVS) -> torch.Tensor:
 
 
 def spawn_assets(
-    asset_cfgs: Mapping[str, ArticulationCfg | RigidObjectCfg | RigidObjectCollectionCfg], num_envs: int = NUM_ENVS
+    sim: SimulationContext,
+    asset_cfgs: Mapping[str, ArticulationCfg | RigidObjectCfg | RigidObjectCollectionCfg],
+    num_envs: int = NUM_ENVS,
 ) -> dict[str, Any]:
-    """Plan, construct, and replicate assets into ``/World/Env_*`` of the active simulation.
+    """Plan, construct, and replicate assets into ``/World/Env_*`` of ``sim``.
 
     Call this inside a simulation context and before :meth:`~isaaclab.sim.SimulationContext.reset`.
     Each configuration's ``prim_path`` must address one asset per environment.
 
     Args:
+        sim: The simulation the assets belong to.
         asset_cfgs: Asset configurations keyed by a name the caller uses to look the asset up.
         num_envs: Number of environments.
 
@@ -126,14 +129,14 @@ def spawn_assets(
     assets = {}
     for name, cfg in asset_cfgs.items():
         if isinstance(cfg, ArticulationCfg):
-            assets[name] = Articulation(cfg)
+            assets[name] = Articulation(cfg, sim)
         elif isinstance(cfg, RigidObjectCollectionCfg):
-            assets[name] = RigidObjectCollection(cfg)
+            assets[name] = RigidObjectCollection(cfg, sim)
         elif isinstance(cfg, RigidObjectCfg):
-            assets[name] = RigidObject(cfg)
+            assets[name] = RigidObject(cfg, sim)
         else:
             raise TypeError(f"Unsupported asset configuration for '{name}': {type(cfg).__name__}.")
-    replicate(SimulationContext.instance().get_clone_plan())
+    replicate(sim.get_clone_plan())
     return assets
 
 
@@ -144,7 +147,7 @@ def world_gravity(gravity: Vec3) -> Iterator[None]:
     Args:
         gravity: Gravity applied to every world [m/s^2].
     """
-    backend_manager = SimulationContext.instance().backend_manager
+    backend_manager = SimulationContext.from_stage().backend_manager
     model = backend_manager.backend.model
     world_gravity_view = wp.to_torch(model.gravity[: model.world_count])
     previous = world_gravity_view.clone()

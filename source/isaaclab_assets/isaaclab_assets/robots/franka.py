@@ -10,33 +10,42 @@ The following configurations are available:
 * :obj:`FRANKA_PANDA_CFG`: Shared flat asset for maintained Franka tasks
 * :obj:`FRANKA_MINIMAL_CFG`: Shared asset with gripper-only colliders
 * :obj:`FRANKA_PANDA_HIGH_PD_CFG`: Flat asset with stiffer PD control
-* :obj:`FRANKA_PANDA_LEGACY_CFG`: Legacy asset and actuators
-* :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Legacy high-PD configuration
+* :obj:`FRANKA_PANDA_LEGACY_CFG`: Deprecated legacy asset and actuators, removed in 3.2
+* :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Deprecated legacy high-PD configuration, removed in 3.2
 * :obj:`FRANKA_PANDA_MENAGERIE_CFG`: Menagerie actuator configuration
-* :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with Robotiq_2f_85 gripper
+* :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with a Robotiq 2F-85 gripper
 
 Use ``FRANKA_PANDA_CFG`` for new code and select its ``Physics`` variant for the chosen backend.
-Use the explicit ``LEGACY`` configurations to retain the original USD path and actuator groups.
-The published ``franka_panda.usda`` is now the flat asset; the former nested-instance file remains
-available as an explicit USD-path override.
+Migrate ``FRANKA_PANDA_LEGACY_CFG`` to ``FRANKA_PANDA_CFG`` and
+``FRANKA_PANDA_LEGACY_HIGH_PD_CFG`` to ``FRANKA_PANDA_HIGH_PD_CFG``.
+Choose the ``Physics`` and ``Colliders`` variants for your task, update actuator overrides from
+``panda_shoulder`` and ``panda_forearm`` to ``panda_arm``, and account for the passive mimic
+finger. Revalidate controllers and saved policies against the flat asset. Until their removal in 3.2,
+the legacy configurations retain their original USD and actuator settings. The former
+nested-instance ``franka_panda_nestedInstance.usda`` remains available as an explicit USD-path override.
 
 Reference: https://github.com/frankaemika/franka_ros
 """
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+import os as _os
+import warnings as _warnings
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+
+import lazy_loader as _lazy_loader
+from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import clone
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 ##
 # Configuration
 ##
 
-FRANKA_PANDA_LEGACY_CFG = ArticulationCfg(
+_FRANKA_PANDA_LEGACY_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Legacy/panda_instanceable.usd",
         activate_contact_sensors=False,
@@ -88,11 +97,11 @@ FRANKA_PANDA_LEGACY_CFG = ArticulationCfg(
 """Configuration of the legacy Franka Emika Panda robot asset."""
 
 
-FRANKA_PANDA_LEGACY_HIGH_PD_CFG = clone(FRANKA_PANDA_LEGACY_CFG)
-FRANKA_PANDA_LEGACY_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True
+_FRANKA_PANDA_LEGACY_HIGH_PD_CFG = clone(_FRANKA_PANDA_LEGACY_CFG)
+_FRANKA_PANDA_LEGACY_HIGH_PD_CFG.spawn.rigid_props.disable_gravity = True
 for actuator in ("panda_shoulder", "panda_forearm"):
-    FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].stiffness = 400.0
-    FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].damping = 80.0
+    _FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].stiffness = 400.0
+    _FRANKA_PANDA_LEGACY_HIGH_PD_CFG.actuators[actuator].damping = 80.0
 """Configuration of the legacy Franka Emika Panda robot with stiffer PD control."""
 
 
@@ -109,7 +118,7 @@ FRANKA_PANDA_CFG = ArticulationCfg(
             NewtonArticulationCfg(self_collision_enabled=False),
         ],
     ),
-    init_state=clone(FRANKA_PANDA_LEGACY_CFG.init_state),
+    init_state=clone(_FRANKA_PANDA_LEGACY_CFG.init_state),
     actuators={
         "panda_arm": ImplicitActuatorCfg(
             joint_names_expr=["panda_joint[1-7]"],
@@ -166,7 +175,7 @@ This configuration is useful for task-space control using differential IK.
 """
 
 
-FRANKA_PANDA_MENAGERIE_CFG = clone(FRANKA_PANDA_LEGACY_CFG)
+FRANKA_PANDA_MENAGERIE_CFG = clone(_FRANKA_PANDA_LEGACY_CFG)
 FRANKA_PANDA_MENAGERIE_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda"
 FRANKA_PANDA_MENAGERIE_CFG.actuators = {
     "panda_arm": ImplicitActuatorCfg(
@@ -184,10 +193,19 @@ FRANKA_PANDA_MENAGERIE_CFG.actuators = {
 """Configuration of the Franka Emika Panda robot with Menagerie actuator settings."""
 
 
-FRANKA_ROBOTIQ_GRIPPER_CFG = clone(FRANKA_PANDA_LEGACY_CFG)
-FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.usd_path = f"{ISAAC_NUCLEUS_DIR}/Robots/FrankaRobotics/FrankaPanda/franka.usd"
+FRANKA_ROBOTIQ_GRIPPER_CFG = clone(_FRANKA_PANDA_LEGACY_CFG)
+# The asset is the Isaac Sim Franka with the Isaac Lab arm inertias; its Robotiq gripper variant
+# sits on the flange ``panda_link8`` with rubber finger pads.
+FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.usd_path = (
+    f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Robotiq/franka_robotiq_2F_85.usd"
+)
 FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.variants = {"Gripper": "Robotiq_2F_85"}
-FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.rigid_props.disable_gravity = True
+# PhysX switches gravity off per body, while Newton reads gravity switches only on the physics scene, so MuJoCo Warp
+# compensates gravity on the bodies instead.
+FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.rigid_props = [
+    PhysxRigidBodyCfg(disable_gravity=True, max_depenetration_velocity=5.0),
+    MujocoRigidBodyCfg(gravcomp=1.0),
+]
 FRANKA_ROBOTIQ_GRIPPER_CFG.init_state.joint_pos = {
     "panda_joint1": 0.0,
     "panda_joint2": -0.569,
@@ -205,14 +223,14 @@ FRANKA_ROBOTIQ_GRIPPER_CFG.init_state.pos = (-0.85, 0, 0.76)
 FRANKA_ROBOTIQ_GRIPPER_CFG.actuators = {
     "panda_shoulder": ImplicitActuatorCfg(
         joint_names_expr=["panda_joint[1-4]"],
-        joint_effort_limit=5200.0,
+        joint_effort_limit=87.0,
         joint_velocity_limit=2.175,
         stiffness=1100.0,
         damping=80.0,
     ),
     "panda_forearm": ImplicitActuatorCfg(
         joint_names_expr=["panda_joint[5-7]"],
-        joint_effort_limit=720.0,
+        joint_effort_limit=12.0,
         joint_velocity_limit=2.61,
         stiffness=1000.0,
         damping=80.0,
@@ -241,4 +259,37 @@ FRANKA_ROBOTIQ_GRIPPER_CFG.actuators = {
         damping=0.0,
     ),
 }
-"""Configuration of Franka Emika Panda robot with Robotiq_2f_85 gripper."""
+"""Configuration of the Franka Emika Panda robot with a Robotiq 2F-85 gripper."""
+
+
+_LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
+
+_DEPRECATED_CONFIGS = {
+    "FRANKA_PANDA_LEGACY_CFG": (_FRANKA_PANDA_LEGACY_CFG, "FRANKA_PANDA_CFG"),
+    "FRANKA_PANDA_LEGACY_HIGH_PD_CFG": (_FRANKA_PANDA_LEGACY_HIGH_PD_CFG, "FRANKA_PANDA_HIGH_PD_CFG"),
+}
+
+if _TYPE_CHECKING:
+    FRANKA_PANDA_LEGACY_CFG: ArticulationCfg
+    FRANKA_PANDA_LEGACY_HIGH_PD_CFG: ArticulationCfg
+
+# Preserve wildcard imports from this module during the deprecation window.
+__all__ = [name for name in globals() if not name.startswith("_")] + list(_DEPRECATED_CONFIGS)
+
+
+def __getattr__(name: str) -> ArticulationCfg:
+    if name not in _DEPRECATED_CONFIGS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    cfg, replacement = _DEPRECATED_CONFIGS[name]
+    _warnings.warn(
+        f"{name} is deprecated and will be removed in 3.2. Use {replacement} and review the flat asset's physics,"
+        " colliders, and actuator groups.",
+        DeprecationWarning,
+        stacklevel=2,
+        skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
+    )
+    return cfg
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | _DEPRECATED_CONFIGS.keys())

@@ -28,7 +28,7 @@ def joint_wrench_to_incoming_joint_frame_kernel(
 
     Args:
         env_mask: Boolean mask selecting which environments to update.
-        body_parent_f: Newton state — world-frame spatial wrench at child COM ``(num_envs, num_bodies)``.
+        body_parent_f: Newton solver output — world-frame spatial wrench at child COM ``(num_envs, num_bodies)``.
         body_q: Newton state — child link transforms in world frame ``(num_envs, num_bodies)``.
         body_com: Newton model — COM offset in link-local frame ``(num_envs, num_bodies)``.
         joint_X_c: Newton model — child-side joint frame relative to child link ``(num_envs, num_joints)``.

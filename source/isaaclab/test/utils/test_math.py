@@ -143,6 +143,16 @@ def test_is_identity_pose(device):
     identity_rot = torch.tensor([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]], device=device)
     assert math_utils.is_identity_pose(identity_pos, identity_rot) is True
 
+    # q and -q represent the same rotation, including within a batch.
+    identity_rot[1] = -identity_rot[1]
+    assert math_utils.is_identity_pose(identity_pos, identity_rot) is True
+    assert math_utils.is_identity_pose(identity_pos[0], -identity_rot[0]) is True
+    # A negative scalar component alone is not sufficient for identity.
+    identity_rot[1] = torch.tensor([0.0, 0.0, 0.0, -2.0], device=device)
+    assert math_utils.is_identity_pose(identity_pos, identity_rot) is False
+    identity_rot[1] = torch.tensor([0.0, 1.0, 0.0, 0.0], device=device)
+    assert math_utils.is_identity_pose(identity_pos, identity_rot) is False
+
     # Modified multi-row pose (not identity)
     identity_pos = torch.tensor([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], device=device)
     identity_rot = torch.tensor([[0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]], device=device)
@@ -153,7 +163,7 @@ def test_is_identity_pose(device):
 def test_axis_angle_from_quat_approximation(device):
     """Test the Taylor approximation from axis_angle_from_quat method.
 
-    This test checks for unstable conversions where theta is very small.
+    This test checks for unstable conversions where theta is very small, and finite gradients at the identity.
     """
     # Generate a small rotation quaternion
     # Small angle
@@ -173,6 +183,12 @@ def test_axis_angle_from_quat_approximation(device):
 
     # Assert that the computed values are close to the expected values
     torch.testing.assert_close(axis_angle_computed, axis_angle_expected)
+
+    # both signs of the identity map to zero with d(rotation)/d(xyz) = 2 after sign canonicalization
+    identity = torch.tensor([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, -1.0]], device=device, requires_grad=True)
+    (grad,) = torch.autograd.grad(math_utils.axis_angle_from_quat(identity).sum(), identity)
+    expected_grad = torch.tensor([[2.0, 2.0, 2.0, 0.0], [-2.0, -2.0, -2.0, 0.0]], device=device)
+    torch.testing.assert_close(grad, expected_grad)
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -232,59 +248,19 @@ def test_quat_unique(device):
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_quat_mul_with_quat_unique(device):
-    """Test quat_mul method with different quaternions.
+def test_quat_mul(device: str) -> None:
+    """quat_mul matches scipy's rotation composition and keeps tiny components exact against the identity."""
+    torch.manual_seed(0)
+    q1 = math_utils.random_orientation(num=1024, device=device)
+    q2 = math_utils.random_orientation(num=1024, device=device)
+    expected = (scipy_tf.Rotation.from_quat(q1.cpu().numpy()) * scipy_tf.Rotation.from_quat(q2.cpu().numpy())).as_quat()
+    expected = torch.tensor(expected, device=device, dtype=torch.float32)
+    torch.testing.assert_close(math_utils.quat_unique(math_utils.quat_mul(q1, q2)), math_utils.quat_unique(expected))
 
-    This test checks that the quaternion multiplication is consistent when using positive real quaternions
-    and regular quaternions. It makes sure that the result is the same regardless of the input quaternion sign
-    (i.e. q and -q are same quaternion in the context of rotations).
-    """
-
-    quats_1 = math_utils.random_orientation(num=1024, device=device)
-    quats_2 = math_utils.random_orientation(num=1024, device=device)
-    # Make quats positive real
-    quats_1_pos_real = math_utils.quat_unique(quats_1)
-    quats_2_pos_real = math_utils.quat_unique(quats_2)
-
-    # Option 1: Direct computation on quaternions
-    quat_result_1 = math_utils.quat_mul(quats_1, math_utils.quat_conjugate(quats_2))
-    quat_result_1 = math_utils.quat_unique(quat_result_1)
-
-    # Option 2: Computation on positive real quaternions
-    quat_result_2 = math_utils.quat_mul(quats_1_pos_real, math_utils.quat_conjugate(quats_2_pos_real))
-    quat_result_2 = math_utils.quat_unique(quat_result_2)
-
-    # Option 3: Mixed computation
-    quat_result_3 = math_utils.quat_mul(quats_1, math_utils.quat_conjugate(quats_2_pos_real))
-    quat_result_3 = math_utils.quat_unique(quat_result_3)
-
-    # Check that the result is close to the expected value
-    torch.testing.assert_close(quat_result_1, quat_result_2)
-    torch.testing.assert_close(quat_result_2, quat_result_3)
-    torch.testing.assert_close(quat_result_3, quat_result_1)
-
-
-@pytest.mark.parametrize("device", test_devices())
-def test_quat_error_mag_with_quat_unique(device):
-    """Test quat_error_magnitude method with positive real quaternions."""
-
-    quats_1 = math_utils.random_orientation(num=1024, device=device)
-    quats_2 = math_utils.random_orientation(num=1024, device=device)
-    # Make quats positive real
-    quats_1_pos_real = math_utils.quat_unique(quats_1)
-    quats_2_pos_real = math_utils.quat_unique(quats_2)
-
-    # Compute the error
-    error_1 = math_utils.quat_error_magnitude(quats_1, quats_2)
-    error_2 = math_utils.quat_error_magnitude(quats_1_pos_real, quats_2_pos_real)
-    error_3 = math_utils.quat_error_magnitude(quats_1, quats_2_pos_real)
-    error_4 = math_utils.quat_error_magnitude(quats_1_pos_real, quats_2)
-
-    # Check that the error is close to the expected value
-    torch.testing.assert_close(error_1, error_2)
-    torch.testing.assert_close(error_2, error_3)
-    torch.testing.assert_close(error_3, error_4)
-    torch.testing.assert_close(error_4, error_1)
+    small = torch.tensor([[1e-12, 2e-12, -3e-12, 1.0]], device=device)
+    identity = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device)
+    torch.testing.assert_close(math_utils.quat_mul(small, identity), small, atol=0.0, rtol=0.0)
+    torch.testing.assert_close(math_utils.quat_mul(identity, small), small, atol=0.0, rtol=0.0)
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -489,6 +465,24 @@ def test_orthogonalize_perspective_depth(device):
     torch.testing.assert_close(orthogonal_depth, expected_orthogonal_depth)
 
 
+def test_orthogonalize_perspective_depth_respects_camera_skew() -> None:
+    """Perspective range must use the calibrated ray, including intrinsic skew."""
+    height, width = 3, 4
+    depth = torch.arange(1, 25, dtype=torch.float64).reshape(2, height, width)
+    intrinsics = torch.tensor(
+        [
+            [[4.0, 1.5, 0.7], [0.0, 3.0, 1.0], [0.0, 0.0, 1.0]],
+            [[6.0, 0.0, 1.3], [0.0, 5.0, 0.8], [0.0, 0.0, 1.0]],
+        ],
+        dtype=torch.float64,
+    )
+    pixels = np.array([[u, v, 1.0] for v in range(height) for u in range(width)]).T
+    rays = np.linalg.solve(intrinsics.numpy(), np.broadcast_to(pixels, (2, 3, height * width)))
+    expected = depth.numpy() * (rays[:, 2] / np.linalg.norm(rays, axis=1)).reshape(2, height, width)
+    actual = math_utils.orthogonalize_perspective_depth(depth, intrinsics)
+    torch.testing.assert_close(actual, torch.from_numpy(expected))
+
+
 @pytest.mark.parametrize("device", test_devices())
 def test_unproject_depth(device):
     """Test unproject_depth against the pinhole camera model, including the first image row and column."""
@@ -580,6 +574,23 @@ def test_interpolate_poses():
         np.testing.assert_array_almost_equal(result_pos, expected_pos, decimal=DECIMAL_PRECISION)
 
 
+def test_interpolate_poses_perturbs_single_interior_point() -> None:
+    """Perturb the only intermediate position while preserving both endpoints."""
+    start = torch.eye(4)
+    end = start.clone()
+    end[0, 3] = 1.0
+
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(0)
+        poses, num_steps = math_utils.interpolate_poses(start, end, num_steps=1, perturb=True)
+
+    assert num_steps == 1
+    torch.testing.assert_close(poses[[0, -1]], torch.stack([start, end]))
+    x = poses[1, 0, 3].item()
+    assert 0.25 <= x <= 0.75
+    assert x != 0.5
+
+
 def test_interpolate_poses_without_interpolation():
     """Test that interpolate_poses with num_steps=0 returns just the start and end poses."""
     pose_1 = math_utils.generate_random_transformation_matrix()
@@ -658,6 +669,20 @@ def test_quat_box_minus(device):
     axis_diff = math_utils.quat_box_minus(quat_a, quat_b).squeeze(0)
     expected_diff = axis_angles * math_utils.wrap_to_pi(torch.tensor(angle_a - angle_b, device=device))
     torch.testing.assert_close(expected_diff, axis_diff, atol=1e-06, rtol=1e-06)
+
+
+def test_quat_box_plus_small_increments() -> None:
+    """Increments at and below the Taylor threshold keep their magnitude, with finite gradients at zero."""
+    angles = torch.tensor([0.0, 1e-12, 1e-6, 1e-3], dtype=torch.float64)
+    delta = torch.zeros(4, 3, dtype=torch.float64)
+    delta[:, 0] = angles
+    delta.requires_grad_()
+    q = torch.tensor([[0.0, 0.0, 0.0, 1.0]], dtype=torch.float64).repeat(4, 1)
+    result = math_utils.quat_box_plus(q, delta)
+    expected = torch.stack([(angles / 2).sin(), *torch.zeros(2, 4, dtype=torch.float64), (angles / 2).cos()], dim=-1)
+    torch.testing.assert_close(result, expected, atol=0.0, rtol=1e-12)
+    result[:, :3].sum().backward()
+    assert torch.isfinite(delta.grad).all()
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -824,6 +849,13 @@ def test_rigid_body_twist_transform(device):
     # Get twists in B in frame B
     v_BB, w_BB = math_utils.rigid_body_twist_transform(v_AA, w_AA, t_AB, q_AB)
 
+    # Mechanical power is invariant under a change of reference point and axes.
+    force, moment = torch.randn_like(v_AA), torch.randn_like(w_AA)
+    force_b, moment_b = math_utils.rigid_body_wrench_transform(force, moment, t_AB, q_AB)
+    power_a = (force * v_AA + moment * w_AA).sum(-1)
+    power_b = (force_b * v_BB + moment_b * w_BB).sum(-1)
+    torch.testing.assert_close(power_a, power_b, atol=1e-5, rtol=1e-5)
+
     # Get back twists in A in frame A
     t_BA = -math_utils.quat_rotate_inverse(q_AB, t_AB)
     q_BA = math_utils.quat_conjugate(q_AB)
@@ -842,6 +874,12 @@ def test_rigid_body_twist_transform(device):
     v1, w1 = math_utils.rigid_body_twist_transform(v0, w0, t01, q01)
     torch.testing.assert_close(v1, torch.tensor([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], device=device))
     torch.testing.assert_close(w1, w0)
+
+    # A point rigidly attached to a spinning root is stationary relative to that root.
+    root = torch.cat((v0, w0), dim=-1)
+    body = torch.cat((torch.linalg.cross(w0, t01), w0), dim=-1)
+    relative = math_utils.subtract_frame_velocities(v0, q01, root, t01, body)
+    torch.testing.assert_close(relative, torch.zeros_like(root))
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -868,35 +906,39 @@ def test_yaw_quat(device):
 
 @pytest.mark.parametrize("device", test_devices())
 def test_quat_slerp(device):
-    """Test quat_slerp function.
+    """SLERP matches SciPy for single and batched inputs and has finite gradients at colinear pairs."""
+    rng = np.random.default_rng(42)
+    q1_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
+    q2_np = scipy_tf.Rotation.random(6, random_state=rng).as_quat()
+    taus_np = rng.uniform(0.0, 1.0, size=6)
+    expected = np.stack(
+        [
+            scipy_tf.Slerp([0.0, 1.0], scipy_tf.Rotation.from_quat([a, b]))(t).as_quat()
+            for a, b, t in zip(q1_np, q2_np, taus_np)
+        ]
+    ).reshape(2, 3, 4)
+    expected *= np.sign(expected[..., 3:])
 
-    This test checks the output from the :meth:`~isaaclab.utils.math_utils.quat_slerp` function against
-    the output from :func:`scipy.spatial.transform.Slerp`.
-    """
-    # Generate 100 random rotation matrices
-    random_rotation_matrices_1 = [math_utils.generate_random_rotation() for _ in range(100)]
-    random_rotation_matrices_2 = [math_utils.generate_random_rotation() for _ in range(100)]
+    q1 = torch.tensor(q1_np, device=device, dtype=torch.float64).reshape(2, 3, 4)
+    q2 = torch.tensor(q2_np, device=device, dtype=torch.float64).reshape(2, 3, 4)
+    tau = torch.tensor(taus_np, device=device, dtype=torch.float64).reshape(2, 3, 1)
+    out = math_utils.quat_slerp(q1, q2, tau)
+    np.testing.assert_array_almost_equal(out.cpu().numpy(), expected, decimal=DECIMAL_PRECISION)
 
-    tau_values = np.random.rand(10)  # Random values in the range [0, 1]
+    # A single pair with a float weight, without mutating the inputs.
+    q2_single = -q2[0, 0]
+    out = math_utils.quat_slerp(q1[0, 0], q2_single, taus_np[0])
+    np.testing.assert_array_almost_equal(out.cpu().numpy(), expected[0, 0], decimal=DECIMAL_PRECISION)
+    torch.testing.assert_close(q2_single, -q2[0, 0])
 
-    for rmat1, rmat2 in zip(random_rotation_matrices_1, random_rotation_matrices_2):
-        # Convert the rotation matrices to quaternions
-        q1 = scipy_tf.Rotation.from_matrix(rmat1).as_quat()  # (x, y, z, w)
-        q2 = scipy_tf.Rotation.from_matrix(rmat2).as_quat()  # (x, y, z, w)
-
-        # Compute expected results using scipy's Slerp
-        key_rots = scipy_tf.Rotation.from_quat(np.array([q1, q2]))
-        key_times = [0, 1]
-        slerp = scipy_tf.Slerp(key_times, key_rots)
-
-        q2_tensor = torch.tensor(q2, device=device)
-        for tau in tau_values:
-            expected = slerp(tau).as_quat()  # (x, y, z, w)
-            result = math_utils.quat_slerp(torch.tensor(q1, device=device), q2_tensor, tau)
-            # Assert that the result is almost equal to the expected quaternion
-            np.testing.assert_array_almost_equal(result.cpu(), expected, decimal=DECIMAL_PRECISION)
-        # the input quaternion is not modified when interpolating along the shorter arc
-        np.testing.assert_array_equal(q2_tensor.cpu().numpy(), q2)
+    # Identical and antipodal pairs interpolate to the start orientation with finite gradients.
+    identity = torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2, device=device, dtype=torch.float64, requires_grad=True)
+    other = torch.tensor([[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, -1.0]], device=device, dtype=torch.float64)
+    other.requires_grad_(True)
+    out = math_utils.quat_slerp(identity, other, 0.5)
+    torch.testing.assert_close(out, identity.detach())
+    out.sum().backward()
+    assert torch.isfinite(identity.grad).all() and torch.isfinite(other.grad).all()
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -1031,102 +1073,107 @@ def test_interpolate_rotations():
         interp_times = np.linspace(0, 1, num_steps)
         expected = slerp(interp_times).as_matrix()
 
-        # Test 1:
-        # Interpolate_rotations using interpolate_rotations and quat_slerp
         # interpolate_rotations returns one extra rotation matrix hence num_steps-1
-        result_quat = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1)
-
-        # Assert that the result is almost equal to the expected quaternion
-        np.testing.assert_array_almost_equal(result_quat.cpu(), expected, decimal=DECIMAL_PRECISION)
-
-        # Test 2:
-        # Interpolate_rotations using axis_angle and ensure the result is still the same
-        # interpolate_rotations returns one extra rotation matrix hence num_steps-1
-        result_axis_angle = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1, axis_angle=True)
-
-        # Assert that the result is almost equal to the expected quaternion
-        np.testing.assert_array_almost_equal(result_axis_angle.cpu(), expected, decimal=DECIMAL_PRECISION)
+        result = math_utils.interpolate_rotations(rmat1, rmat2, num_steps - 1)
+        np.testing.assert_array_almost_equal(result.cpu(), expected, decimal=DECIMAL_PRECISION)
 
 
-def test_euler_xyz_from_quat():
-    """Test euler_xyz_from_quat function.
+def test_interpolate_rotations_small_angle() -> None:
+    """Small rotations (below the removed 0.05 rad shortcut) interpolate from R1 to R2."""
+    z_axis = torch.tensor([[0.0, 0.0, 1.0]])
+    r1 = torch.eye(3)
+    r2 = math_utils.matrix_from_quat(math_utils.quat_from_angle_axis(torch.tensor([0.04]), z_axis))[0]
+    r_mid = math_utils.matrix_from_quat(math_utils.quat_from_angle_axis(torch.tensor([0.02]), z_axis))[0]
 
-    This test checks the output from the :meth:`~isaaclab.utils.math_utils.euler_xyz_from_quat` function
-    against the expected output for various quaternions.
-    The test includes quaternions representing different rotations around the x, y, and z axes.
-    The test is performed for both the default output range (-π, π] and the wrapped output range [0, 2π).
-    Quaternions are in xyzw format.
-    """
-    quats = [
-        torch.Tensor([[0.0, 0.0, 0.0, 1.0]]),  # 0° around x, y, z (identity)
-        torch.Tensor(
-            [
-                [0.3826834, 0.0, 0.0, 0.9238795],  # 45° around x
-                [0.0, -0.3826834, 0.0, 0.9238795],  # -45° around y
-                [0.0, 0.0, -0.3826834, 0.9238795],  # -45° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.7071068, 0.0, 0.0, 0.7071068],  # -90° around x
-                [0.0, 0.0, -0.7071068, 0.7071068],  # -90° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.9238795, 0.0, 0.0, 0.3826834],  # -135° around x
-                [0.0, 0.0, -0.9238795, 0.3826834],  # -135° around z
-            ]
-        ),
-    ]
+    steps = math_utils.interpolate_rotations(r1, r2, num_steps=4)
+    torch.testing.assert_close(steps[[0, 2, 4]], torch.stack([r1, r_mid, r2]), atol=1e-6, rtol=1e-6)
 
-    expected_euler_angles = [
-        torch.Tensor([[0.0, 0.0, 0.0]]),  # identity
-        torch.Tensor(
-            [
-                [torch.pi / 4, 0.0, 0.0],  # 45° about x
-                [0.0, -torch.pi / 4, 0.0],  # -45° about y
-                [0.0, 0.0, -torch.pi / 4],  # -45° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-torch.pi / 2, 0.0, 0.0],  # -90° about x
-                [0.0, 0.0, -torch.pi / 2],  # -90° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-3 * torch.pi / 4, 0.0, 0.0],  # -135° about x
-                [0.0, 0.0, -3 * torch.pi / 4],  # -135° about y
-            ]
-        ),
-    ]
+    same = math_utils.interpolate_rotations(r2, r2, num_steps=3)
+    torch.testing.assert_close(same, r2.expand(4, 3, 3), atol=1e-6, rtol=1e-6)
 
-    # Test 1: default no-wrap range from (-π, π]
-    for quat, expected in zip(quats, expected_euler_angles):
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat), dim=-1)
-        torch.testing.assert_close(output, expected)
 
-    # Test 2: wrap to [0, 2π)
-    for quat, expected in zip(quats, expected_euler_angles):
-        wrapped = expected % (2 * torch.pi)
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat, wrap_to_2pi=True), dim=-1)
-        torch.testing.assert_close(output, wrapped)
+@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
+    """Recover nonsingular angles and preserve the rotation at both pitch poles."""
+    offset = 1e-8 if dtype == torch.float64 else 1e-4
+    angles = torch.tensor(
+        [
+            [0.0, 1e-8, 0.0],
+            [0.0, -1e-8, 0.0],
+            [PI / 4, 0.0, 0.0],
+            [0.0, -PI / 4, 0.0],
+            [0.0, 0.0, -PI / 4],
+            [-PI / 2, 0.0, -PI / 2],
+            [-3 * PI / 4, 0.0, -3 * PI / 4],
+            [0.3, PI / 2 - offset, 1.0],
+            [-1.2, -PI / 2 + offset, 0.7],
+        ],
+        device=device,
+        dtype=dtype,
+    )
+    quats = angles.new_tensor(scipy_tf.Rotation.from_euler("xyz", angles.cpu().numpy()).as_quat())
+    recovered = torch.stack(math_utils.euler_xyz_from_quat(quats), dim=-1)
+    torch.testing.assert_close(recovered[0, 1], angles[0, 1], atol=0.0, rtol=1e-4)
+    torch.testing.assert_close(recovered[:-2], angles[:-2])
+    # Roll and yaw become ill-conditioned close to the poles but remain individually observable.
+    torch.testing.assert_close(recovered[-2:], angles[-2:], atol=1e-5 if dtype == torch.float64 else 2e-3, rtol=0.0)
+
+    # At either pole only the combined rotation is unique. The convention assigns it to roll.
+    poles = angles.new_tensor([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5], [-1.0, 0.0, 1.0, 0.0]])
+    # Constructing a quarter turn through trig functions can leave nonzero roundoff at the pole.
+    pitch = angles.new_tensor([PI / 2, -PI / 2])
+    generated = math_utils.quat_from_euler_xyz(angles[-2:, 0], pitch, angles[-2:, 2])
+    poles = torch.cat((math_utils.normalize(poles), generated))
+    quats = torch.cat((quats, poles))
+    for wrap in (False, True):
+        rpy = math_utils.euler_xyz_from_quat(3.5 * quats, wrap_to_2pi=wrap)
+        assert (rpy[2][-len(poles) :] == 0).all()
+        values = torch.stack(rpy)
+        if wrap:
+            assert ((values >= 0) & (values < 2 * PI)).all()
+        else:
+            assert ((values > -PI) & (values <= PI)).all()
+        error = math_utils.quat_error_magnitude(quats, math_utils.quat_from_euler_xyz(*rpy))
+        assert error.max() < (1e-12 if dtype == torch.float64 else 1e-6)
+
+
+@pytest.mark.parametrize("device", test_devices())
+def test_euler_xyz_angular_velocity(device: str) -> None:
+    """At identity a unit angular velocity about Z must produce a unit yaw rate."""
+    quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device)
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(quat, quat.new_tensor([[0.0, 0.0, 0.5, 0.0]]))
+        yaw = math_utils.euler_xyz_from_quat(dual)[2]
+        torch.testing.assert_close(torch.autograd.forward_ad.unpack_dual(yaw).tangent, quat.new_ones(1))
+
+
+def test_euler_xyz_near_pole_bfloat16() -> None:
+    """An observable yaw must survive even when pitch is only two bfloat16 steps from the pole."""
+    rotation = scipy_tf.Rotation.from_euler("xyz", [0.4, PI / 2 - 0.015, 1.0])
+    quat = torch.tensor(rotation.as_quat(), dtype=torch.bfloat16).reshape(1, 4)
+    angles = math_utils.euler_xyz_from_quat(quat)
+    recovered = math_utils.quat_from_euler_xyz(*(angle.float() for angle in angles))
+    error = math_utils.quat_error_magnitude(math_utils.normalize(quat.float()), recovered)
+    assert error.item() < torch.finfo(quat.dtype).eps
+
+
+def test_euler_xyz_from_integer_identity() -> None:
+    angles = math_utils.euler_xyz_from_quat(torch.tensor([[0, 0, 0, 1]]))
+    torch.testing.assert_close(torch.stack(angles), torch.zeros(3, 1))
 
 
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize(
     "eye, up_axis",
-    [((0.0, 0.0, 5.0), "Z"), ((0.0, 5.0, 0.0), "Y"), ((0.0, 0.0, -5.0), "Z")],
-    ids=["along_up_axis_z", "along_up_axis_y", "along_negative_up_axis"],
+    [((0.0, 5.0, 0.0), "Y"), ((0.0, 0.0, -5.0), "Z"), ((1e-5, 0.0, -5.0), "Z")],
+    ids=["along_up_axis_y", "along_negative_up_axis", "almost_along_negative_up_axis"],
 )
 def test_create_rotation_matrix_from_view_lookat_along_up_axis(device, eye, up_axis):
     """Camera looking along (or against) the up axis should return a valid orthonormal frame."""
     eyes = torch.tensor([eye], device=device)
     targets = torch.tensor([[0.0, 0.0, 0.0]], device=device)
     R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis=up_axis, device=device)
-    assert R is not None
     identity = torch.eye(3, device=device).expand(1, 3, 3)
     torch.testing.assert_close(R @ R.transpose(-1, -2), identity, atol=1e-5, rtol=1e-5)
     torch.testing.assert_close(torch.linalg.det(R), torch.ones(1, device=device), atol=1e-5, rtol=1e-5)
@@ -1134,13 +1181,15 @@ def test_create_rotation_matrix_from_view_lookat_along_up_axis(device, eye, up_a
 
 @pytest.mark.parametrize("device", test_devices())
 def test_create_rotation_matrix_from_view_batched_partial_failure(device):
-    """Mixed batch with one degenerate row (eyes == targets) should produce an all-NaN row and a valid rotation."""
-    eyes = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 5.0]], device=device)
-    targets = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert torch.isnan(R[0]).all()
-    torch.testing.assert_close(R[1] @ R[1].T, torch.eye(3, device=device), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(torch.linalg.det(R[1]), torch.tensor(1.0, device=device), atol=1e-5, rtol=1e-5)
+    """Undefined views leave the valid camera and its gradient with respect to a shared target intact."""
+    eyes = torch.tensor([[0.0, 0.0, 0.0], [torch.nan, 0.0, 0.0], [0.0, 0.0, 5.0]], device=device)
+    target = torch.zeros(1, 3, device=device, requires_grad=True)
+    rotations = math_utils.create_rotation_matrix_from_view(eyes, target, device=device)
+    assert torch.isnan(rotations[:2]).all()
+    rotation = rotations[2]
+    torch.testing.assert_close(rotation @ rotation.T, torch.eye(3, device=device), atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(torch.linalg.det(rotation), torch.tensor(1.0, device=device), atol=1e-5, rtol=1e-5)
+    assert torch.isfinite(torch.autograd.grad(rotation.sum(), target)[0]).all()
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -1157,26 +1206,14 @@ def test_quat_from_matrix_invalid_returns_nan(device, diagonal):
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_create_rotation_matrix_from_view_standard(device):
-    """Sanity: off-axis eye produces an orthonormal frame whose z-axis points from target back to eye."""
-    eyes = torch.tensor([[3.0, 0.0, 4.0]], device=device)
-    targets = torch.tensor([[0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    identity = torch.eye(3, device=device).expand(1, 3, 3)
-    torch.testing.assert_close(R @ R.transpose(-1, -2), identity, atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(torch.linalg.det(R), torch.ones(1, device=device), atol=1e-5, rtol=1e-5)
-    # z_axis is back-of-camera in OpenGL convention: points from target to eye
-    expected_z = torch.tensor([[0.6, 0.0, 0.8]], device=device)
-    torch.testing.assert_close(R[:, :, 2], expected_z, atol=1e-5, rtol=1e-5)
-
-
-@pytest.mark.parametrize("device", test_devices())
-def test_create_rotation_matrix_from_view_non_finite_returns_nan(device):
-    """Non-finite input (NaN or Inf in eyes/targets) should produce NaN rows."""
-    eyes = torch.tensor([[float("nan"), 0.0, 0.0]], device=device)
-    targets = torch.tensor([[0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert torch.isnan(R).all()
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float64])
+def test_create_rotation_matrix_from_view_standard(device, dtype):
+    """The camera's right, up and back axes form a rotation usable as a quaternion at the input precision."""
+    eyes = torch.tensor([[1, 1, 1], [0, 0, 5]], device=device, dtype=dtype)
+    R = math_utils.create_rotation_matrix_from_view(eyes, torch.zeros_like(eyes), device=device)
+    axes = eyes.new_tensor([[[-1, 1, 0], [-1, -1, 2], [1, 1, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]]])
+    torch.testing.assert_close(R.transpose(1, 2), torch.nn.functional.normalize(axes, dim=-1))
+    assert torch.isfinite(math_utils.quat_from_matrix(R)).all()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1202,10 +1239,15 @@ def test_sample_gaussian_shape_and_distribution(device, mean, std, size):
 
 
 def test_sample_gaussian_parameters():
-    """Broadcast per-row means at zero std and reject invalid shapes or negative std."""
-    mean = torch.tensor([[0.0], [10.0]])
-    samples = math_utils.sample_gaussian(mean, 0.0, (2, 3), "cpu")
+    """Broadcast integer per-row means at zero std and reject invalid shapes or negative std."""
+    mean = torch.tensor([[0], [10]])
+    samples = math_utils.sample_gaussian(mean, 0, (2, 3), "cpu")
     torch.testing.assert_close(samples, torch.tensor([[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]))
+    # floating samples keep the mean's dtype
+    assert (
+        math_utils.sample_gaussian(torch.zeros(1), torch.ones(1, dtype=torch.float64), (3,), "cpu").dtype
+        == torch.float32
+    )
 
     for mean, std, match in ((torch.zeros(4), 1.0, "expand"), (0.0, torch.zeros(4), "expand"), (0.0, -1.0, "std")):
         with pytest.raises(RuntimeError, match=match):
@@ -1230,7 +1272,7 @@ def test_sample_triangle_distribution():
 
 
 def test_apply_delta_pose_zero_rotation_gradients():
-    """A translation-only command preserves orientation and has finite gradients at zero rotation."""
+    """A translation-only command preserves orientation with finite gradients, and tiny rotations still apply."""
     source_pos = torch.tensor([[1.0, 2.0, 3.0]])
     source_rot = torch.tensor([[0.0, 0.0, 1.0, 0.0]])
     delta = torch.tensor([[0.5, -0.5, 1.0, 0.0, 0.0, 0.0]], requires_grad=True)
@@ -1239,3 +1281,8 @@ def test_apply_delta_pose_zero_rotation_gradients():
     torch.testing.assert_close(target_rot, source_rot)
     (target_pos.sum() + target_rot.sum()).backward()
     assert torch.isfinite(delta.grad).all()
+    # a rotation at or below eps is applied rather than dropped
+    small = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 1.0e-7]], dtype=torch.float64)
+    _, small_rot = math_utils.apply_delta_pose(source_pos.double(), source_rot.double(), small)
+    applied = math_utils.axis_angle_from_quat(math_utils.quat_mul(small_rot, math_utils.quat_inv(source_rot.double())))
+    torch.testing.assert_close(applied, small[:, 3:], atol=0.0, rtol=1.0e-6)

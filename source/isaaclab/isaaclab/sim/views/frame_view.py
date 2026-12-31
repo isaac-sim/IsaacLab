@@ -6,14 +6,18 @@
 """Backend-dispatching FrameView.
 
 ``FrameView(path, device=...)`` automatically selects the right backend:
-- PhysX: :class:`~isaaclab_isaacsim.sim.views.FabricFrameView`
+- OVPhysX: :class:`~isaaclab_ov.sim.views.OvPhysxFrameView`
 - Newton: :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`
+- No simulation: :class:`~isaaclab.sim.views.UsdFrameView`
 """
 
 from __future__ import annotations
 
+from pxr import Usd
+
 from ...utils.backend_utils import FactoryBase
 from .base_frame_view import BaseFrameView
+from .usd_frame_view import UsdFrameView
 
 
 class FrameView(FactoryBase, BaseFrameView):
@@ -22,30 +26,33 @@ class FrameView(FactoryBase, BaseFrameView):
     Callers use ``FrameView(prim_path, device=device)`` and get the
     correct implementation automatically:
 
-    - **PhysX / no backend**: :class:`~isaaclab_isaacsim.sim.views.FabricFrameView`
-      (Fabric GPU acceleration with USD fallback).
     - **OVPhysX**: :class:`~isaaclab_ov.sim.views.OvPhysxFrameView`
       (Warp-native, reads body poses via an OVPhysX ``RIGID_BODY_POSE``
       tensor binding).
     - **Newton**: :class:`~isaaclab_newton.sim.views.NewtonSiteFrameView`
       (Warp-native, reads ``body_q`` from the Newton state).
+    - **No simulation**: :class:`~isaaclab.sim.views.UsdFrameView` (reads the USD stage).
     """
 
     _backend_class_names = {
-        "physx": "FabricFrameView",
         "ovphysx": "OvPhysxFrameView",
         "newton": "NewtonSiteFrameView",
     }
 
     @classmethod
-    def _get_backend(cls, *args, **kwargs) -> str:
+    def _get_backend(cls, *args, stage: Usd.Stage | None = None, **kwargs) -> str:
         from ..simulation_context import SimulationContext  # noqa: PLC0415
 
-        ctx = SimulationContext.instance()
+        if stage is None:
+            stage = next((arg for arg in args if isinstance(arg, Usd.Stage)), None)
+        ctx = SimulationContext.from_stage(stage)
         if ctx is None:
-            return "physx"
+            return "usd"
         return ctx.backend_manager.backend_name
 
     def __new__(cls, *args, **kwargs) -> BaseFrameView:
         """Create a new FrameView for the active physics backend."""
         return super().__new__(cls, *args, **kwargs)
+
+
+FrameView.register("usd", UsdFrameView)

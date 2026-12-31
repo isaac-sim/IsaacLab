@@ -12,7 +12,7 @@ Use ``--fluid_render_mode both`` to view the surface and its source particles.
 .. code-block:: bash
 
     uv run python scripts/tutorials/08_mpm/surface_reconstruction.py \
-      --surface_preset coarse_grid
+      --surface_preset coarse_grid --viz newton
 
     uv run --extra ovrtx python scripts/tutorials/08_mpm/surface_reconstruction.py \
       --visualizer newton --initial_renderer rtx
@@ -23,16 +23,17 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+from isaaclab_ov.renderers import RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.app.logging_utils import configure_console_logging
 from isaaclab.utils import instantiate
 from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES
 
 from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
@@ -174,18 +175,14 @@ parser.add_argument(
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable CUDA graph capture for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 if not 0.0 <= args_cli.surface_opacity <= 1.0:
     parser.error("--surface_opacity must be in [0, 1].")
 if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
     parser.error("--particle_jitter_fraction must be in [0, 0.5].")
-if args_cli.fluid_render_mode != "particles":
-    requested_visualizers = set(args_cli.visualizer or [])
-    if "kit" in requested_visualizers:
-        parser.error("Surface reconstruction is available in the Newton visualizer, not Kit.")
-    if not {"newton", "newton_gl"}.intersection(requested_visualizers):
+if args_cli.visualizer and args_cli.fluid_render_mode != "particles":
+    if "newton" not in {VISUALIZER_ALIASES.get(name, name) for name in args_cli.visualizer}:
         parser.error("Surface reconstruction requires the Newton visualizer.")
 
 _preset = SURFACE_PRESETS[args_cli.surface_preset]
@@ -207,7 +204,7 @@ SURFACE_CFG = SurfacePreset(
     ),
 )
 SHOW_PARTICLES = args_cli.fluid_render_mode in ("particles", "both")
-SHOW_SURFACE = args_cli.fluid_render_mode in ("surface", "both")
+SHOW_SURFACE = bool(args_cli.visualizer) and args_cli.fluid_render_mode in ("surface", "both")
 
 
 def create_fluid_points() -> tuple[np.ndarray, np.ndarray, int]:
@@ -237,9 +234,16 @@ def create_sim_cfg():
 
     import isaaclab.sim as sim_utils
 
+    newton_viewer = NewtonGLBackendCfg(
+        show_particles=SHOW_PARTICLES,
+        particle_color=WATER_COLOR,
+        initial_renderer=args_cli.initial_renderer,
+        rtx_render_settings=RtxRenderSettingsCfg(
+            quality=args_cli.rtx_quality, enable_reflections=True, max_reflection_bounces=2
+        ),
+    )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -247,16 +251,7 @@ def create_sim_cfg():
             focal_length=30.0,
             enable_live_plots=False,
             backend=MultiBackendVisualizerCfg(
-                newton_gl=NewtonGLBackendCfg(
-                    show_particles=SHOW_PARTICLES,
-                    particle_color=WATER_COLOR,
-                    initial_renderer=args_cli.initial_renderer,
-                    rtx_render_settings={
-                        "omni:rtx:quality": ("Int", args_cli.rtx_quality),
-                        "omni:rtx:rt:reflections:enabled": ("Bool", True),
-                        "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
-                    },
-                ),
+                newton_gl=newton_viewer, newton_rtx=newton_viewer.replace(initial_renderer="rtx")
             ),
         ),
         physics=NewtonCfg(
@@ -519,12 +514,12 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None) 
     triangle_count = surface_renderer.update() if surface_renderer is not None else 0
 
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering and count % 2 == 0:
+        if sim.needs_visualization_step and count % 2 == 0:
             if surface_renderer is not None:
                 triangle_count = surface_renderer.update()
-            sim.render()
+            sim.step_visualization()
         count += 1
     return fluid_metrics(scene, triangle_count)
 
@@ -535,11 +530,11 @@ def main() -> None:
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     points, velocities, blob_particle_count = create_fluid_points()
     scene_cfg = create_scene_cfg(points, velocities)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
         surface_renderer = create_surface_renderer(sim) if SHOW_SURFACE else None

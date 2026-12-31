@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import warp as wp
 from newton import JointType
+from newton.solvers import SolverBase
 
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation_data import BaseArticulationData
@@ -158,10 +159,8 @@ class ArticulationData(BaseArticulationData):
         self._sim_timestamp += dt
         # Replaying an outer capture of the step skips the backend's timestamp increments, so invalidate here.
         self._backend_manager.backend.timestamp += 1
-        # Trigger an update of the joint and body com acceleration buffers at a higher frequency
-        # since we do finite differencing.
+        # Advance joint velocity history even when acceleration is not read.
         self.joint_acc
-        self.body_com_acc_w
 
     def _update_body_state(self) -> None:
         """Resolve shared FK, then refresh this view's reordered body state after a manual write."""
@@ -621,6 +620,8 @@ class ArticulationData(BaseArticulationData):
         This quantity is the pose of the articulation root's actor frame relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
+        if not self._root_view.is_floating_base:
+            self._backend_manager.forward()
         return self._root_link_pose_w_ta
 
     @property
@@ -680,6 +681,8 @@ class ArticulationData(BaseArticulationData):
         This quantity contains the linear and angular velocities of the articulation root's center of mass frame
         relative to the world.
         """
+        if not self._root_view.is_floating_base:
+            self._backend_manager.forward()
         return self._root_com_vel_w_ta
 
     """
@@ -844,25 +847,9 @@ class ArticulationData(BaseArticulationData):
         (num_instances, num_bodies, 6).
 
         All values are relative to the world.
+
+        Averaged over the last Newton backend step, including any internal decimation.
         """
-        if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            # Finite-difference over the elapsed time, which spans the decimation when Newton owns it.
-            time_elapsed = self._sim_timestamp - self._body_com_acc_w.timestamp
-            body_ordering = self.body_ordering
-            wp.launch(
-                articulation_kernels.get_body_com_acc_from_body_com_vel_ordered,
-                dim=(self._num_instances, self._num_bodies),
-                device=self.device,
-                inputs=[
-                    self._sim_bind_body_com_vel_w,
-                    self._previous_body_com_vel,
-                    body_ordering.user_to_backend if body_ordering is not None else None,
-                    body_ordering is not None,
-                    time_elapsed,
-                ],
-                outputs=[self._body_com_acc_w.data],
-            )
-            self._body_com_acc_w.timestamp = self._sim_timestamp
         return self._body_com_acc_w_ta
 
     @property
@@ -1544,6 +1531,12 @@ class ArticulationData(BaseArticulationData):
             self._body_com_quat_b_ta = ProxyArray(self._get_quat_from_transform(body_com_pose_b))
         return self._body_com_quat_b_ta
 
+    def _bind_solver(self) -> None:
+        """Bind the requested joint wrench after solver outputs have been allocated."""
+        observables = self._backend_manager.get_solver_observables()
+        if observables is not None and observables.is_requested(SolverBase.ObservableKind.BODY_PARENT_F):
+            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", observables)[:, 0]
+
     def _create_simulation_bindings(self) -> None:
         """Create simulation bindings for the root data.
 
@@ -1563,19 +1556,18 @@ class ArticulationData(BaseArticulationData):
 
         backend = self._backend_manager.backend
         model, state, control = backend.model, backend.state_0, backend.control
-        # -- root properties
-        self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
-        # Newton exposes root velocities only for floating bases.
-        root_vel_w = self._root_view.get_root_velocities(state)
-        self._sim_bind_root_com_vel_w = (
-            wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
-            if root_vel_w is None
-            else root_vel_w[:, 0]
-        )
-        # -- body properties
+        # -- body and root properties
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, 0]
+        # A free root joint holds the root state; any other root follows its joints, so the root link holds it.
+        if self._root_view.is_floating_base:
+            self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
+            self._sim_bind_root_com_vel_w = self._root_view.get_root_velocities(state)[:, 0]
+        else:
+            self._sim_bind_root_link_pose_w = self._sim_bind_body_link_pose_w[:, 0]
+            self._sim_bind_root_com_vel_w = self._sim_bind_body_com_vel_w[:, 0]
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]
@@ -1593,10 +1585,7 @@ class ArticulationData(BaseArticulationData):
             copy=False,
         )
         self._sim_bind_body_external_wrench = self._root_view.get_attribute("body_f", state)[:, 0]
-        try:
-            self._sim_bind_body_parent_f = self._root_view.get_attribute("body_parent_f", state)[:, 0]
-        except Exception:
-            self._sim_bind_body_parent_f = None
+        self._sim_bind_body_parent_f = None
         # -- joint properties
         if self._num_joints > 0:
             self._sim_bind_joint_pos_limits_lower = self._root_view.get_attribute("joint_limit_lower", model)[:, 0]
@@ -1630,20 +1619,17 @@ class ArticulationData(BaseArticulationData):
             # -- joint commands (sent to the simulation)
             self._sim_bind_joint_effort = self._root_view.get_attribute("joint_f", control)[:, 0]
             self._sim_bind_joint_act = self._root_view.get_attribute("joint_act", control)[:, 0]
-            self._sim_bind_joint_position_target = self._root_view.get_attribute("joint_target_q", control)[:, 0]
-            # ``joint_target_q`` follows ``newton.use_coord_layout_targets``, which defaults to
-            # True from Newton 1.6. Under that layout the array is coordinate-shaped, exactly like
-            # ``joint_q``, so actuators keep writing DOF-indexed targets into a staging buffer and
-            # the same map scatters them across.
-            self._sim_bind_joint_target_coords = self._sim_bind_joint_position_target
-            self._joint_targets_need_conversion = self._sim_bind_joint_target_coords.shape[1] != self._num_joints
-            if self._joint_targets_need_conversion:
+            # Newton stores position targets in the same coordinates as joint positions.
+            self._sim_bind_joint_target_coords = self._root_view.get_attribute("joint_target_q", control)[:, 0]
+            if self._joint_coord_map.required:
                 self._sim_bind_joint_position_target = wp.zeros(
                     (self._num_instances, self._num_joints), dtype=wp.float32, device=self.device
                 )
                 gather_joint_coordinates(
                     self._joint_coord_map, self._sim_bind_joint_target_coords, self._sim_bind_joint_position_target
                 )
+            else:
+                self._sim_bind_joint_position_target = self._sim_bind_joint_target_coords
             self._sim_bind_joint_velocity_target = self._root_view.get_attribute("joint_target_qd", control)[:, 0]
         else:
             # No joints (e.g., free-floating rigid body) - set bindings to empty arrays
@@ -1683,7 +1669,6 @@ class ArticulationData(BaseArticulationData):
             self._sim_bind_joint_position_target = wp.zeros(
                 (self._num_instances, 0), dtype=wp.float32, device=self.device
             )
-            self._joint_targets_need_conversion = False
             self._sim_bind_joint_velocity_target = wp.zeros(
                 (self._num_instances, 0), dtype=wp.float32, device=self.device
             )
@@ -1716,7 +1701,6 @@ class ArticulationData(BaseArticulationData):
         """Create buffers for the root data."""
         super()._create_buffers()
         num_instances, device = self._num_instances, self.device
-        body_shape = (num_instances, self._num_bodies)
         joint_shape = (num_instances, self._num_joints)
 
         # -- default root pose and velocity
@@ -1749,7 +1733,6 @@ class ArticulationData(BaseArticulationData):
             )
         else:
             self._previous_joint_vel = wp.zeros((num_instances, 0), dtype=wp.float32, device=device)
-        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
 
         # staging buffers to write all tendon params to sim at once
         if self._num_fixed_tendons > 0:
@@ -1772,6 +1755,7 @@ class ArticulationData(BaseArticulationData):
         self._body_link_vel_w = TimestampedBuffer()
         self._body_link_pose_w_user: wp.array | None = None
         self._body_com_vel_w_user: wp.array | None = None
+        self._body_com_acc_w_user: wp.array | None = None
         self._body_mass_user: wp.array | None = None
         self._body_inertia_user: wp.array | None = None
         self._body_com_pos_b_user: wp.array | None = None
@@ -1780,7 +1764,6 @@ class ArticulationData(BaseArticulationData):
         # -- com frame w.r.t. world frame
         self._root_com_pose_w = TimestampedBuffer()
         self._body_com_pose_w = TimestampedBuffer()
-        self._body_com_acc_w = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.spatial_vectorf, device=device))
         # -- derived properties (these are cached to avoid repeated memory allocations)
         self._projected_gravity_b = TimestampedBuffer()
         self._heading_w = TimestampedBuffer()
@@ -1837,7 +1820,6 @@ class ArticulationData(BaseArticulationData):
         self._fixed_tendon_pos_limits_ta = ProxyArray(self._sim_bind_fixed_tendon_pos_limits)
 
         # Category 2: TimestampedBuffer properties
-        self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
         self._joint_acc_ta = ProxyArray(self._joint_acc.data)
         self._body_com_jacobian_w_ta: ProxyArray | None = None
         self._body_link_jacobian_w_ta: ProxyArray | None = None
@@ -1895,6 +1877,7 @@ class ArticulationData(BaseArticulationData):
             "_jacobian_body_user_to_backend",
             "_body_link_pose_w_user",
             "_body_com_vel_w_user",
+            "_body_com_acc_w_user",
             "_body_mass_user",
             "_body_inertia_user",
             "_body_com_pos_b_user",
@@ -1974,6 +1957,8 @@ class ArticulationData(BaseArticulationData):
                 self._body_link_pose_w_user = wp.zeros(shape, dtype=wp.transformf, device=self.device)
             if self._body_com_vel_w_user is None:
                 self._body_com_vel_w_user = wp.zeros(shape, dtype=wp.spatial_vectorf, device=self.device)
+            if self._body_com_acc_w_user is None:
+                self._body_com_acc_w_user = wp.empty(shape, dtype=wp.spatial_vectorf, device=self.device)
             if self._body_mass_user is None:
                 self._body_mass_user = wp.zeros(shape, dtype=wp.float32, device=self.device)
             if self._body_inertia_user is None:
@@ -1984,6 +1969,7 @@ class ArticulationData(BaseArticulationData):
         else:
             self._body_link_pose_w_user = None
             self._body_com_vel_w_user = None
+            self._body_com_acc_w_user = None
             self._body_mass_user = None
             self._body_inertia_user = None
             self._body_com_pos_b_user = None
@@ -1993,7 +1979,6 @@ class ArticulationData(BaseArticulationData):
                 self._body_link_vel_w,
                 self._body_com_pose_b,
                 self._body_com_pose_w,
-                self._body_com_acc_w,
                 self._body_state_w,
                 self._body_link_state_w,
                 self._body_com_state_w,
@@ -2071,14 +2056,7 @@ class ArticulationData(BaseArticulationData):
         )
 
     def _refresh_user_order_body_state(self) -> None:
-        """Reorder the live backend body state into the user-order shadows.
-
-        Launches :func:`ordering_kernels.reorder_body_state_backend_to_user` once
-        to gather ``_sim_bind_body_link_pose_w`` -> ``_body_link_pose_w_user`` and
-        ``_sim_bind_body_com_vel_w`` -> ``_body_com_vel_w_user`` under the shared
-        body map. No-op under identity ordering (the shadows are the sim-bound
-        arrays themselves).
-        """
+        """Publish link poses, COM velocities and accelerations together in public body order."""
         if self.has_body_ordering:
             self._read_launch_cache.launch(
                 "body_state_ordering",
@@ -2088,9 +2066,10 @@ class ArticulationData(BaseArticulationData):
                 inputs=[
                     self._sim_bind_body_link_pose_w,
                     self._sim_bind_body_com_vel_w,
+                    self._sim_bind_body_com_acc_w,
                     self.body_ordering.user_to_backend,
                 ],
-                outputs=[self._body_link_pose_w_user, self._body_com_vel_w_user],
+                outputs=[self._body_link_pose_w_user, self._body_com_vel_w_user, self._body_com_acc_w_user],
             )
         self._body_state_dirty = False
 
@@ -2113,7 +2092,7 @@ class ArticulationData(BaseArticulationData):
         the last solver substep. With no Python freshness guard the launches are
         recorded into every captured graph and replayed on each tick, so the
         passthrough ``joint_pos`` / ``joint_vel`` / ``body_link_pose_w`` /
-        ``body_com_vel_w`` shadows behave exactly like sim-bound memory. For an
+        ``body_com_vel_w`` / ``body_com_acc_w`` shadows behave like sim-bound memory. For an
         identity-ordered ball-joint articulation the coordinate gather is the only
         work this method does -- the two reorder calls below are no-ops.
         """
@@ -2154,7 +2133,7 @@ class ArticulationData(BaseArticulationData):
 
         Only sim-owned mirrors belong here; the solver is authoritative for all of
         them. The Tier-1 body-state shadows (``_body_link_pose_w_user`` /
-        ``_body_com_vel_w_user``) are republished via
+        ``_body_com_vel_w_user`` / ``_body_com_acc_w_user``) are republished via
         :meth:`_refresh_user_order_body_state`.
 
         This sync also seeds the invariant the partial body-property setters rely
@@ -2218,10 +2197,12 @@ class ArticulationData(BaseArticulationData):
         self._root_com_vel_w_ta = ProxyArray(self._sim_bind_root_com_vel_w)
         body_link_pose_w = self._body_link_pose_w_user if self.has_body_ordering else self._sim_bind_body_link_pose_w
         body_com_vel_w = self._body_com_vel_w_user if self.has_body_ordering else self._sim_bind_body_com_vel_w
+        body_com_acc_w = self._body_com_acc_w_user if self.has_body_ordering else self._sim_bind_body_com_acc_w
         joint_pos = self._joint_pos_user if self.has_joint_ordering else self._sim_bind_joint_pos
         joint_vel = self._joint_vel_user if self.has_joint_ordering else self._sim_bind_joint_vel
         self._body_link_pose_w_ta = ProxyArray(body_link_pose_w)
         self._body_com_vel_w_ta = ProxyArray(body_com_vel_w)
+        self._body_com_acc_w_ta = ProxyArray(body_com_acc_w)
         self._joint_pos_ta = ProxyArray(joint_pos)
         self._joint_vel_ta = ProxyArray(joint_vel)
         self._joint_stiffness_ta = ProxyArray(joint_stiffness)

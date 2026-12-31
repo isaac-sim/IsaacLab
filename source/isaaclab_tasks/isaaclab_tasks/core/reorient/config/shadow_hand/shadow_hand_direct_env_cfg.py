@@ -32,7 +32,7 @@ class ShadowHandSceneCfg(InteractiveSceneCfg):
 
     num_envs = 8192
     env_spacing = 0.75
-    ground = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     robot: ShadowHandRobotCfg = ShadowHandRobotCfg()
     object: RigidObjectCfg = CUBE_CFG
     joint_wrench: JointWrenchSensorCfg | None = None
@@ -104,3 +104,4 @@ class ShadowHandEnvCfg(DirectRLEnvCfg):
             viewer.eye = VISUALIZER_CFG.eye
             viewer.lookat = VISUALIZER_CFG.lookat
             viewer.focal_length = VISUALIZER_CFG.focal_length
+            viewer.cameras = [camera.replace() for camera in VISUALIZER_CFG.cameras]

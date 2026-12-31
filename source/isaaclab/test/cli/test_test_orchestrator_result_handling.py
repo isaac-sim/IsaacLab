@@ -49,6 +49,15 @@ def _load_orchestrator_module() -> ModuleType:
     return module
 
 
+def _run_file(orchestrator, test_file: Path, *, target: str | None = None):
+    """Run one file through the same scheduler and report collection used in CI."""
+    path = str(test_file)
+    failed, statuses, reports = orchestrator.run_individual_tests(
+        [path], str(test_file.parent), ci_marker=None, test_node_ids_by_file={path: [target or path]}
+    )
+    return reports[0], statuses[path], bool(failed)
+
+
 def _write_empty_junit_report(report_file: str) -> None:
     """Write a valid JUnit report containing no test cases."""
     path = Path(report_file)
@@ -90,21 +99,6 @@ def _write_module_skipped_junit_report(report_file: str) -> None:
     )
 
 
-def _write_failing_junit_report(report_file: str, name: str) -> None:
-    """Write a valid JUnit report containing one failing test case."""
-    path = Path(report_file)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        (
-            '<?xml version="1.0" encoding="utf-8"?><testsuites>'
-            f'<testsuite tests="1" failures="1"><testcase classname="test_sample" name="{name}">'
-            '<failure message="assert 0 == 1">assert 0 == 1</failure></testcase>'
-            "</testsuite></testsuites>"
-        ),
-        encoding="utf-8",
-    )
-
-
 def _append_journal(journal_file: str, records: list[dict]) -> None:
     """Append crash-journal records the way the repo-root ``conftest.py`` does from the test process."""
     with open(journal_file, "a", encoding="utf-8") as handle:
@@ -136,20 +130,7 @@ def test_exact_node_ids_selecting_zero_tests_fail(monkeypatch, tmp_path: Path) -
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
     missing_node_id = f"{test_file}::test_missing"
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[missing_node_id],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    report, status, was_failure = _run_file(orchestrator, test_file, target=missing_node_id)
 
     assert report is not None
     assert status["result"] == "FAILED"
@@ -173,20 +154,7 @@ def test_nonzero_pytest_exit_preserves_reported_tests(monkeypatch, tmp_path: Pat
 
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert report is not None
     assert status["result"] == "FAILED"
@@ -215,20 +183,8 @@ def test_passing_test_over_output_budget_fails_and_names_the_repeated_line(monke
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=60,
-        startup_deadline=0,
-        env={**os.environ, "PYTHONPATH": str(TOOLS_DIR.parent)},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(echo=False),
-    )
-
-    report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    monkeypatch.setenv("PYTHONPATH", str(TOOLS_DIR.parent))
+    report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert status["result"] == "FAILED"
     assert was_failure
@@ -275,20 +231,8 @@ def test_filter_deselecting_all_tests_is_not_a_failure(monkeypatch, tmp_path: Pa
 
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    report, status, was_failure = orchestrator._run_one_pass(context, k_expr="ovphysx", suffix="")
+    monkeypatch.setenv("TEST_K_EXPR", "ovphysx")
+    report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert report is not None
     assert status["result"] == "passed (no tests selected)"
@@ -309,20 +253,7 @@ def test_module_importorskip_is_not_a_failure(monkeypatch, tmp_path: Path) -> No
 
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert report is not None
     assert status["result"] == "passed (module skipped)"
@@ -336,8 +267,9 @@ def test_module_importorskip_is_not_a_failure(monkeypatch, tmp_path: Path) -> No
     ("returncode", "kill_reason", "expected_result"),
     [(-11, "", "CRASHED"), (-9, "timeout", "TIMEOUT")],
 )
+@pytest.mark.parametrize("workers", [1, 2])
 def test_abnormal_termination_report_quotes_bounded_renderer_log(
-    monkeypatch, tmp_path: Path, caplog, returncode: int, kill_reason: str, expected_result: str
+    monkeypatch, tmp_path: Path, caplog, returncode: int, kill_reason: str, expected_result: str, workers: int
 ) -> None:
     """A process that dies or hangs cannot replay its own renderer log, so the runner quotes it here.
 
@@ -358,37 +290,29 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
 
     def _capture(cmd, timeout, env, *, startup_deadline, report_file, options):
         # Render verbosely, then die without writing a report.
-        Path(log_path).write_text("head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8")
+        assert env.get("TMPDIR") == os.getenv("TMPDIR")
+        key = orchestrator.ovrtx_log.LOG_FILE_ENV_VAR
+        paths = [arg.split("=", 1)[1] for arg in cmd if f"env:{key}=" in arg] or [env[key]]
+        assert len({Path(path).parent for path in paths}) == workers
+        for path in paths:
+            Path(path).write_text("head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8")
         report_paths.append(Path(report_file))
         return returncode, b"", b"", kill_reason, 12.0, ""
 
-    log_path = str(tmp_path / "ovrtx_renderer.log")
-    monkeypatch.setattr(orchestrator.ovrtx_log, "LOG_PATH", log_path)
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "")
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
+    monkeypatch.setenv("TEST_JOBS", str(workers))
+    monkeypatch.setitem(orchestrator.test_settings.PYTEST_WORKERS, test_file.name, workers)
     with caplog.at_level("INFO"):
-        report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+        report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert report is not None
     assert status["result"] == expected_result
     assert was_failure
     details = report_paths[0].read_text(encoding="utf-8")
     assert "OVRTX renderer log" in details
-    assert f"last {orchestrator.ovrtx_log.LOG_LIMIT_BYTES} bytes follow" in details
+    assert details.count(f"last {orchestrator.ovrtx_log.LOG_LIMIT_BYTES // workers} bytes follow") == workers
     assert "tail-line" in details
     assert "head-line" not in details
     assert "OVRTX renderer log" not in caplog.text
@@ -416,7 +340,7 @@ def test_abnormal_termination_saves_the_renderer_log_of_the_blamed_test(
     alpha, beta = f"{test_file}::test_alpha", f"{test_file}::test_beta"
 
     def _capture(_cmd, _timeout, env, *, report_file: str, **_kwargs):
-        Path(log_path).write_text("alpha-line\nbeta-line\n", encoding="utf-8")
+        Path(env[orchestrator.ovrtx_log.LOG_FILE_ENV_VAR]).write_text("alpha-line\nbeta-line\n", encoding="utf-8")
         journal_file = env[orchestrator.JOURNAL_ENV_VAR]
         _append_journal(journal_file, [{"event": "collected", "node_ids": [alpha, beta]}])
         _append_journal(journal_file, _journaled_test(alpha, "passed"))
@@ -424,25 +348,10 @@ def test_abnormal_termination_saves_the_renderer_log_of_the_blamed_test(
         _append_journal(journal_file, [{"event": "start", "node_id": beta}])
         return returncode, b"", b"", kill_reason, 12.0, ""
 
-    log_path = str(tmp_path / "ovrtx_renderer.log")
-    monkeypatch.setattr(orchestrator.ovrtx_log, "LOG_PATH", log_path)
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "")
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    _report, status, _was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    _report, status, _was_failure = _run_file(orchestrator, test_file)
 
     assert status["result"] == expected_result
     # Named after the test alone, as the fixture names the directories of the tests that saved their own,
@@ -465,23 +374,9 @@ def test_shutdown_hang_after_report_is_not_a_failure(monkeypatch, tmp_path: Path
         _write_partial_junit_report(report_file)
         return -1, b"", b"", "shutdown_hang", 30.0, ""
 
-    monkeypatch.setattr(orchestrator.ovrtx_log, "LOG_PATH", str(tmp_path / "ovrtx_renderer.log"))
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    _report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    _report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert status["result"] == "passed (shutdown hanged)"
     assert not was_failure
@@ -502,24 +397,10 @@ def test_startup_retry_wall_time_includes_every_attempt(monkeypatch, tmp_path: P
         _write_partial_junit_report(report_file)
         return 0, b"", b"", "", 2.0, ""
 
-    monkeypatch.setattr(orchestrator.ovrtx_log, "LOG_PATH", str(tmp_path / "ovrtx_renderer.log"))
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "")
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    _report, status, was_failure = orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    _report, status, was_failure = _run_file(orchestrator, test_file)
 
     assert attempts == 2
     assert status["wall_time"] == 10.0
@@ -527,7 +408,7 @@ def test_startup_retry_wall_time_includes_every_attempt(monkeypatch, tmp_path: P
 
 
 def test_artifact_paths_handed_to_the_subprocess_are_uploadable(monkeypatch, tmp_path: Path) -> None:
-    """Each pass must tell the test process where to save renderer logs and stack dumps.
+    """Each file must tell the test process where to save renderer logs and stack dumps.
 
     ``tools/ovrtx_log.py`` saves a renderer log only when its variable names a directory, and
     ``tools/hang_dump.py`` writes no dump unless its own names a file. The reports quote only a bounded
@@ -554,23 +435,9 @@ def test_artifact_paths_handed_to_the_subprocess_are_uploadable(monkeypatch, tmp
         _write_partial_junit_report(report_file)
         return 0, b"", b"", "", 0.1, ""
 
-    monkeypatch.setattr(orchestrator.ovrtx_log, "LOG_PATH", str(tmp_path / "ovrtx_renderer.log"))
     monkeypatch.setattr(orchestrator, "capture_test_output_with_timeout", _capture)
     monkeypatch.chdir(tmp_path)
-    context = orchestrator._PassContext(
-        test_file=str(test_file),
-        file_name=test_file.name,
-        workspace_root=str(tmp_path),
-        ci_marker=None,
-        timeout=10,
-        startup_deadline=1,
-        env={},
-        inject_shard_select=False,
-        pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
-    )
-
-    orchestrator._run_one_pass(context, k_expr=None, suffix="")
+    _run_file(orchestrator, test_file)
 
     assert len(journal_paths) == 1
     journal_path = Path(journal_paths[0])
@@ -610,7 +477,7 @@ def test_result_summary_includes_fast_failure_after_thirty_slower_files():
         for index, test_path in enumerate(test_files)
     }
 
-    summary = orchestrator._format_test_file_results(test_files, test_status, "cuda:0")
+    summary = orchestrator._format_test_file_results(test_status, "cuda:0")
 
     assert "All Test File Results" in summary
     assert "Slowest 30 Test Files" not in summary
@@ -663,6 +530,31 @@ def test_hung_process_report_names_where_it_is_stuck(monkeypatch, tmp_path: Path
     assert pre_kill_diag.index("HANG STACK DUMP") < pre_kill_diag.index("SYSTEM DIAGNOSTICS BODY")
 
 
+@posix_only
+@pytest.mark.parametrize("journals", [True, False])
+def test_progress_deadline_tracks_journal_not_console(monkeypatch, tmp_path: Path, journals: bool):
+    """Only journal records count as progress, so a process that keeps printing can still time out."""
+    orchestrator = _load_orchestrator_module()
+    monkeypatch.setattr(orchestrator, "_capture_system_diagnostics", lambda: "system diagnostics")
+    monkeypatch.setattr(orchestrator, "HANG_DUMP_GRACE", 1, raising=False)
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import os, time\n"
+        "for i in range(12):\n"
+        f"    if i == 0 or {journals}:\n"
+        "        with open(os.environ['ISAACLAB_TEST_JOURNAL'], 'a') as f: f.write('{}\\n')\n"
+        "    print('still noisy', flush=True)\n"
+        "    time.sleep(0.2)\n"
+    )
+    env = dict(os.environ, ISAACLAB_TEST_JOURNAL=str(tmp_path / "journal.jsonl"))
+    _, stdout, _, kill_reason, wall_time, _ = orchestrator.capture_test_output_with_timeout(
+        [sys.executable, str(child)], timeout=10, env=env, options=orchestrator._CaptureOptions(progress_timeout=1)
+    )
+    assert kill_reason == ("" if journals else "timeout")
+    assert wall_time < 10
+    assert b"still noisy" in stdout
+
+
 def test_hang_dump_plugin_is_inert_without_signal_support(monkeypatch) -> None:
     """The plugin loads on every platform, so it must no-op where the signal does not exist."""
     if str(TOOLS_DIR) not in sys.path:
@@ -710,14 +602,17 @@ def test_windows_timeout_keeps_output_and_kills_the_process_tree(monkeypatch, tm
 def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_path):
     """Reserving every slot for timing tests must not split their measurements across pytest workers."""
     orchestrator = _load_orchestrator_module()
-    performance_files = ["test_kit_startup_performance.py", "test_robot_load_performance.py"]
+    performance_files = ["test_exclusive_a.py", "test_exclusive_b.py"]
     files = [str(tmp_path / name) for name in (*performance_files, "test_regular.py")]
+    for file in files:
+        Path(file).touch()
     observed = {}
 
-    def run(job, context, *, workers, **kwargs):
-        observed[Path(job.path).name] = (job.slots, workers)
-        return orchestrator._FileResult(reports=[], status={}, failed=False)
+    def run(job, context, **kwargs):
+        observed[Path(job.path).name] = (job.slots, job.workers)
+        return orchestrator._FileResult(orchestrator.JUnitXml(), "passed", 0.0)
 
+    monkeypatch.setattr(orchestrator.test_settings, "EXCLUSIVE_TESTS", performance_files)
     monkeypatch.setenv("TEST_JOBS", "4")
     monkeypatch.delenv("ISAACLAB_TEST_QUEUE", raising=False)
     monkeypatch.setattr(orchestrator, "_run_test_file", run)
@@ -727,12 +622,23 @@ def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_pat
     assert observed["test_regular.py"] == (1, 1)
 
 
+def test_only_private_shader_caches_allow_parallel_renderer_workers(monkeypatch, tmp_path):
+    orchestrator = _load_orchestrator_module()
+    renderer = tmp_path / "test_renderer.py"
+    renderer.write_text("pytestmark = pytest.mark.rendering")
+    monkeypatch.setitem(orchestrator.test_settings.PYTEST_WORKERS, renderer.name, 4)
+    shared = orchestrator._test_file_job(str(renderer), 2, shared_cache=True)
+    private = orchestrator._test_file_job(str(renderer), 2, shared_cache=False)
+    assert shared.renders and shared.slots == shared.workers == 1
+    assert not private.renders and private.slots == private.workers == 2
+
+
 def test_external_git_asset_tests_receive_extended_startup_deadline():
     """Environment discovery must allow a cold external Git asset clone to complete."""
     orchestrator = _load_orchestrator_module()
 
     startup_deadline = orchestrator._resolve_startup_deadline(
-        "test_environments_isaacsim_physx.py", timeout=10000, is_cold_cache_test=False
+        "test_environments_newton.py", timeout=10000, is_cold_cache_test=False
     )
 
     assert startup_deadline == orchestrator.test_settings.GIT_ASSET_STARTUP_TIMEOUT

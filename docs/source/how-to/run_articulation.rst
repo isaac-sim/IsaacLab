@@ -23,7 +23,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
       :language: python
-      :emphasize-lines: 53-64, 86-104, 106-112, 117-118
+      :emphasize-lines: 58-69, 91-109, 111-117, 122-123
       :linenos:
 
 
@@ -50,7 +50,7 @@ an instance of the :class:`assets.Articulation` class by passing the configurati
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2"
-   :end-at: cartpole = Articulation(cfg=cartpole_cfg)
+   :end-at: cartpole = Articulation(cfg=cartpole_cfg, sim=sim)
 
 
 Running the simulation loop
@@ -119,8 +119,8 @@ The Code Execution
 ~~~~~~~~~~~~~~~~~~
 
 
-This script uses Isaac Sim PhysX and requires Isaac Sim. The commands below display it with
-the Isaac Sim viewport shown below:
+This script uses OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov`` extra
+and run the command below:
 
 .. tab-set::
 
@@ -128,7 +128,7 @@ the Isaac Sim viewport shown below:
 
       .. code-block:: bash
 
-         uv run isaaclab -p scripts/tutorials/01_assets/run_articulation.py --viz kit
+         uv run --extra ov isaaclab -p scripts/tutorials/01_assets/run_articulation.py --viz newton_rtx
 
 
 This command should open a stage with a ground plane, lights, and two cart-poles that are moving around randomly.
@@ -151,4 +151,4 @@ The packaged Zoo demo also animates several robot families in one scene:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab demo zoo --viz kit
+         uv run isaaclab demo zoo --viz newton

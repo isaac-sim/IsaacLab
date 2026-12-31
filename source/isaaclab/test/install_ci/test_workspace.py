@@ -3,9 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""The committed uv workspace installs and launches its supported runtimes."""
+"""The committed uv workspace installs and launches."""
 
-import platform
 from collections.abc import Callable
 from pathlib import Path
 
@@ -14,32 +13,21 @@ import pytest
 pytestmark = pytest.mark.slow
 
 
-def test_workspace_install(
-    workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]
-) -> None:
-    runtime, _, env = workspace
-    probe = "import isaaclab, isaaclab_tasks; from isaaclab.sim import SimulationContext"
-    if runtime == "isaacsim":
-        probe += "; from isaaclab_isaacsim.app import KitLauncher"
-    else:
-        probe += (
-            "; import importlib.metadata as m; "
-            "assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())"
-        )
+def test_workspace_install(workspace: dict[str, str], checkout: Path, run: Callable[..., str]) -> None:
+    env = workspace
+    probe = (
+        "import isaaclab, isaaclab_tasks; from isaaclab.sim import SimulationContext"
+        "; import importlib.metadata as m; "
+        "assert not any(d.metadata['Name'] == 'isaacsim' for d in m.distributions())"
+    )
     run("uv", "run", "--no-sync", "python", "-c", probe, cwd=checkout, env=env)
     output = run("uv", "run", "--no-sync", "isaaclab", "--help", cwd=checkout, env=env)
     assert "train" in output
 
 
 @pytest.mark.gpu
-def test_workspace_trains(workspace: tuple[str, Path, dict[str, str]], checkout: Path, run: Callable[..., str]) -> None:
-    runtime, directory, env = workspace
-    if runtime == "isaacsim":
-        if platform.system() == "Linux":
-            shim = directory / "venv/lib/python3.12/site-packages/isaacsim/kit/kernel/plugins/libcarb.env.shim.so"
-            assert shim.is_file()
-            env = {**env, "LD_PRELOAD": str(shim)}
-    physics = "isaacsim_physx" if runtime == "isaacsim" else "newton_mjwarp"
+def test_workspace_trains(workspace: dict[str, str], checkout: Path, run: Callable[..., str]) -> None:
+    env = workspace
     output = run(
         "uv",
         "run",
@@ -54,7 +42,7 @@ def test_workspace_trains(workspace: tuple[str, Path, dict[str, str]], checkout:
         "16",
         "--max_iterations",
         "5",
-        f"physics={physics}",
+        "physics=newton_mjwarp",
         cwd=checkout,
         env=env,
         timeout=900,

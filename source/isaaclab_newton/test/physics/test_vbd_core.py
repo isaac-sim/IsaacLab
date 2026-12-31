@@ -16,14 +16,13 @@ from isaaclab_newton.physics import (
     NewtonBackendCfg,
     NewtonBuilderCfg,
     NewtonCfg,
-    NewtonManager,
     NewtonSoftContactCfg,
 )
 from isaaclab_newton.physics.newton_solver import solver_kwargs
-from newton import ModelBuilder
+from newton import ModelBuilder, State
 from newton.solvers import SolverVBD
 
-from isaaclab.sim import BackendCfg, SimulationContext
+from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
 
 NOT_GUARANTEED = wp.DeterministicMode.NOT_GUARANTEED
@@ -56,7 +55,7 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
 
         def state(self):
             state_values.append((self.soft_contact_ke, self.soft_contact_kd, self.soft_contact_mu))
-            return object()
+            return State()
 
         def control(self):
             return object()
@@ -65,16 +64,12 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
     monkeypatch.setattr(ModelBuilder, "finalize", lambda self, device: model)
     physics_cfg = NewtonCfg(soft_contact_cfg=soft_contact_cfg) if simulation else object()
     builder_cfg = NewtonBuilderCfg(physics_cfg=physics_cfg)
-    assert not isinstance(builder_cfg, BackendCfg)
-    assert not hasattr(builder_cfg, "close")
     cfg = NewtonBackendCfg(physics_cfg=physics_cfg, device="cpu")
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     builder = sim.get_or_create_backend(builder_cfg)
     backend = sim.get_or_create_backend(cfg, dt=0.01)
-    assert not {"_builder", "set_builder", "_model", "_state_0", "_state_1"}.intersection(vars(NewtonManager))
-    assert not {"sync_transforms_to_fabric", "sync_transforms_to_usd"}.intersection(vars(NewtonManager))
     assert cfg.physics_cfg is physics_cfg
     assert backend is sim.get_or_create_backend(replace(cfg))
     assert builder is sim.get_or_create_backend(builder_cfg)
@@ -90,7 +85,7 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
 
 
 def test_vbd_colors_builder_before_finalization():
-    """Particles coupled by active cloth bending must receive distinct solver colors."""
+    """Balance free particles across the distinct colors required by active cloth bending."""
     physics = importlib.import_module("isaaclab_newton.physics")
     builder = ModelBuilder()
     builder.add_cloth_grid(
@@ -104,9 +99,15 @@ def test_vbd_colors_builder_before_finalization():
         mass=0.01,
         edge_ke=1.0,
     )
+    # The initial coloring puts all unconstrained particles in one group. Balancing can move them freely.
+    cloth_count = builder.particle_count
+    for i in range(cloth_count):
+        builder.add_particle(pos=wp.vec3(float(i), 0.0, 1.0), vel=wp.vec3(0.0), mass=1.0)
+
     physics.VBDSolver.prepare_builder(physics.VBDSolverCfg(), builder)
     colors = {int(particle): color for color, group in enumerate(builder.particle_color_groups) for particle in group}
-    assert len(set(colors.values())) == builder.particle_count
+    assert len({colors[i] for i in range(cloth_count)}) == cloth_count
+    assert len({colors[i] for i in range(cloth_count, builder.particle_count)}) > 1
 
 
 def test_vbd_solver_force_input_capability():

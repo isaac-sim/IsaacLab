@@ -226,11 +226,21 @@ class TestNormalizeDepth:
         torch.testing.assert_close(out, torch.tensor([-0.5, math.tanh(1.0) - 0.5, 0.5], device=device))
 
     @cpu_only
-    def test_rejects_both_rescalings(self, device):
+    @pytest.mark.parametrize(
+        ("params", "message"),
+        [
+            ({"max_depth": 0.0}, "max_depth"),
+            ({"max_depth": float("nan")}, "max_depth"),
+            ({"tanh_scale": -1.0}, "tanh_scale"),
+            ({"tanh_scale": math.inf}, "tanh_scale"),
+            ({"max_depth": 1.0, "tanh_scale": 1.0}, "at most one"),
+        ],
+    )
+    def test_rejects_invalid_rescaling(self, device, params, message):
         from isaaclab.utils.images import normalize_depth
 
-        with pytest.raises(ValueError, match="at most one"):
-            normalize_depth(torch.zeros(1, device=device), max_depth=1.0, tanh_scale=1.0)
+        with pytest.raises(ValueError, match=message):
+            normalize_depth(torch.ones(2, device=device), **params)
 
 
 class TestNormalizeCameraImageNormals:
@@ -339,3 +349,20 @@ class TestMakeCameraOutputGrid:
         images = torch.ones((1, 2, 3, 3), device=device)
         grid = make_camera_output_grid(images)
         assert grid.shape == (3, 2, 3)
+
+
+def test_resize_preserves_dtype_device_and_storage_ownership() -> None:
+    """No-op resizing borrows input storage; resizing allocates and rounds integer pixels."""
+    image = torch.arange(16, dtype=torch.uint8).reshape(1, 4, 4, 1)
+    assert images_utils.resize_images(image) is image
+    resized = images_utils.resize_images(image, height=2, width=3)
+    assert resized.shape == (1, 2, 3, 1)
+    assert resized.dtype == image.dtype and resized.device == image.device
+    original = image.clone()
+    resized.zero_()
+    torch.testing.assert_close(image, original)
+
+    # Integer pixels round to nearest; floating images keep their fractional values.
+    pixels = torch.tensor([0, 3], dtype=torch.uint8).reshape(1, 1, 2, 1)
+    assert images_utils.resize_images(pixels, width=3).flatten().tolist() == [0, 2, 3]
+    assert images_utils.resize_images(pixels.float(), width=3).flatten().tolist() == [0, 1.5, 3]

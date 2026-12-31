@@ -137,6 +137,10 @@ def test_world_tracks_parent_move(device, view_factory):
         offset = torch.tensor(CHILD_OFFSET, device=device)
 
         torch.testing.assert_close(child_pos, new_parent_pos + offset.unsqueeze(0), atol=ATOL, rtol=0)
+        transforms = bundle.view.get_world_transforms().torch
+        torch.testing.assert_close(transforms[:, :3], new_parent_pos + offset, atol=ATOL, rtol=0)
+        identity = torch.tensor([0.0, 0.0, 0.0, 1.0], device=device).expand(2, -1)
+        torch.testing.assert_close(transforms[:, 3:], identity, atol=ATOL, rtol=0)
     finally:
         bundle.teardown()
 
@@ -204,21 +208,28 @@ def test_set_local_roundtrip(device, view_factory):
 def test_set_world_updates_local(device, view_factory):
     """After set_world_poses, get_local_poses reflects the new offset and the parent is unmoved.
 
-    Uses non-axis-aligned offsets to catch coordinate swap bugs.
+    Uses non-axis-aligned offsets to catch coordinate swap bugs and checks that packed poses refresh in place.
     """
     bundle = view_factory(num_envs=2, device=device)
     try:
+        transforms = bundle.view.get_world_transforms()
+        assert transforms.warp.dtype == wp.transformf and transforms.warp.shape == (bundle.view.count,)
         parent_pos = bundle.get_parent_pos(2, device)
         parent_before = parent_pos.clone()
         desired_offset = torch.tensor([[0.3, 0.7, 0.2], [0.8, 0.1, 0.6]], device=device)
         new_world = parent_pos + desired_offset
 
         with bundle.view.xform_world_space_writer() as w:
+            with pytest.raises(RuntimeError, match="get_world_transforms"):
+                bundle.view.get_world_transforms()
             w.set_poses(
                 _wp_vec3f(new_world.tolist(), device=device),
                 _wp_vec4f([[0.0, 0.0, 0.0, 1.0]] * 2, device=device),
             )
 
+        refreshed = bundle.view.get_world_transforms()
+        assert refreshed.warp.ptr == transforms.warp.ptr
+        torch.testing.assert_close(transforms.torch[:, :3], new_world, atol=ATOL, rtol=0)
         local_pos = _t(bundle.view.get_local_poses()[0])
         torch.testing.assert_close(local_pos, desired_offset, atol=ATOL, rtol=0)
         # set_world_poses must not modify the parent prim/body position

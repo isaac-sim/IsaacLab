@@ -8,12 +8,13 @@ This script demonstrates how to work with the deformable object and interact wit
 
 .. code-block:: bash
 
-    # Usage with default PhysX physics and default kit visualizer.
-    uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py
+    # Usage with default OvPhysX physics and the Newton RTX visualizer.
+    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
+        --viz newton_rtx
 
-    # Usage with Newton VBD physics and default kit visualizer.
-    uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
-        --backend newton_vbd
+    # Usage with Newton VBD physics and the Newton RTX visualizer.
+    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
+        --backend newton_vbd --viz newton_rtx
 
     # Usage with OvPhysX physics without a visualizer.
     uv run --extra ovphysx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
@@ -21,7 +22,7 @@ This script demonstrates how to work with the deformable object and interact wit
 
 """
 
-"""Parse CLI first so we can decide whether to launch Isaac Sim Kit."""
+"""Parse CLI first so we can select the physics backend."""
 
 import argparse
 from typing import TYPE_CHECKING
@@ -31,16 +32,12 @@ from isaaclab.app import add_launcher_args, launch_simulation
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Tutorial on interacting with a deformable object.")
 parser.add_argument(
-    "--backend", type=str, default="physx", choices=["physx", "newton_vbd", "ovphysx"], help="Physics backend."
+    "--backend", type=str, default="ovphysx", choices=["newton_vbd", "ovphysx"], help="Physics backend."
 )
 # append simulation launcher CLI arguments
 add_launcher_args(parser)
-# Kit cannot be combined with OvPhysX, so use no visualizer by default for that backend
-backend_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=None if backend_args.backend == "ovphysx" else ["kit"])
 # parse the arguments
 args_cli = parser.parse_args()
-args_cli.physics = args_cli.backend
 
 """Rest everything follows."""
 
@@ -62,8 +59,10 @@ youngs_modulus = 1e5
 poissons_ratio = 0.4
 density = 500.0
 if args_cli.backend == "newton_vbd":
+    from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
     from isaaclab_newton.sim.spawners.materials import NewtonDeformableBodyMaterialCfg
 
+    physics_cfg = NewtonCfg(solver_cfg=VBDSolverCfg(iterations=10), num_substeps=4)
     # Newton's VBD path skips the simulation mesh collider, so collision offsets do not apply
     collision_props = None
     physics_material = NewtonDeformableBodyMaterialCfg(
@@ -72,9 +71,11 @@ if args_cli.backend == "newton_vbd":
         density=density,
     )
 else:
-    from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg
-    from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
+    from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.sim.schemas import PhysxCollisionCfg
+    from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
+    physics_cfg = OvPhysxCfg()
     collision_props = [PhysxCollisionCfg(rest_offset=0.0, contact_offset=0.001)]
     physics_material = PhysxDeformableBodyMaterialCfg(
         poissons_ratio=poissons_ratio, youngs_modulus=youngs_modulus, density=density
@@ -85,7 +86,6 @@ else:
 class DeformableSceneCfg(InteractiveSceneCfg):
     """Soft cubes on a shared ground plane."""
 
-    filter_collisions = False
     clone_cfg = CloneCfg(clone_template="/World/env_{}")
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
@@ -96,8 +96,6 @@ class DeformableSceneCfg(InteractiveSceneCfg):
     # 3D Deformable Object
     cube_object = DeformableObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
-        # PhysX deformables must be parsed from USD while other assets retain native replication.
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",) if args_cli.backend == "physx" else None,
         spawn=sim_utils.MeshCuboidCfg(
             size=(0.2, 0.2, 0.2),
             volume_deformable_props=[],
@@ -171,23 +169,21 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         # update buffers
         cube_object.update(sim_dt)
 
-        # print the root positions every second
+        # Read both means together once per simulated second.
         if count % int(1.0 / sim_dt) == 0:
-            print(f"Time {sim_time:.2f}s: \tRoot position (in world): {cube_object.data.root_pos_w.torch[:, :3]}")
+            position, velocity = cube_object.data.get_root_pos_vel_w()
+            print(f"Time {sim_time:.2f}s, world position [m] {position.torch}, world velocity [m/s] {velocity.torch}")
 
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
-    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
-        if args_cli.backend == "newton_vbd":
-            physics_cfg.solver_cfg.iterations = 10
-            physics_cfg.num_substeps = 4
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=physics_cfg)
+    scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[2.0, 2.0, 2.0], target=[0.0, 0.0, 0.75])
-        scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

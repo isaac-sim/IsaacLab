@@ -21,10 +21,41 @@
     },
     "tests": {
       "type": "array",
-      "minItems": 1,
       "maxItems": 20000,
       "items": {
         "$ref": "#/$defs/testRow"
+      }
+    },
+    "investigation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target_sha"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "target_sha": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "omission": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason"],
+          "properties": {
+            "reason": {
+              "enum": ["adapter_failed", "build_failed", "cancelled", "checkout_failed", "dependency_failed", "infrastructure_failed", "test_not_found", "timed_out", "unknown", "unsupported_commit"]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        }
       }
     }
   },
@@ -46,6 +77,11 @@
     "nullableMessageString": {
       "type": ["string", "null"],
       "maxLength": 4096
+    },
+    "profileDetailString": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 1024
     },
     "artifactRelativePath": {
       "type": "string",
@@ -106,11 +142,54 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["test_id", "passed", "duration"],
+      "allOf": [
+        {
+          "if": {
+            "required": ["expected_reason"],
+            "properties": {
+              "expected_reason": {
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "required": ["expected_to_pass"],
+            "properties": {
+              "expected_to_pass": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["known_issue"],
+            "properties": {
+              "known_issue": {
+                "type": "object"
+              }
+            }
+          },
+          "then": {
+            "required": ["expected_to_pass"],
+            "properties": {
+              "expected_to_pass": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "test_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "test_locator": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 1024
         },
         "passed": {
           "type": "boolean"
@@ -135,6 +214,10 @@
           "type": ["boolean", "null"],
           "default": false
         },
+        "error": {
+          "type": ["boolean", "null"],
+          "default": false
+        },
         "unreliable": {
           "type": ["boolean", "null"],
           "default": false
@@ -152,6 +235,55 @@
           "minimum": 0,
           "maximum": 100,
           "default": 0
+        },
+        "failure_layer": {
+          "type": ["string", "null"],
+          "enum": ["code", "infrastructure", "environment", "upstream", "downstream", null]
+        },
+        "failure_component": {
+          "$ref": "#/$defs/profileDetailString"
+        },
+        "test_category": {
+          "type": ["string", "null"],
+          "enum": ["unit", "integration", "e2e", "smoke", null]
+        },
+        "reliability_class": {
+          "type": ["string", "null"],
+          "enum": ["stable", "flaky", "known-failure-rate", "experimental", null]
+        },
+        "retry_kind": {
+          "type": ["string", "null"],
+          "enum": ["infrastructure", "environment", "reliability_policy", "explicit", null]
+        },
+        "retry_reason": {
+          "$ref": "#/$defs/profileDetailString"
+        },
+        "requires_gpu": {
+          "type": ["boolean", "null"]
+        },
+        "expected_to_pass": {
+          "type": ["boolean", "null"]
+        },
+        "expected_reason": {
+          "$ref": "#/$defs/profileDetailString"
+        },
+        "known_issue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/knownIssue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seams": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/seam"
+          }
         },
         "owner": {
           "$ref": "#/$defs/nullableShortString"
@@ -195,6 +327,78 @@
               "type": "null"
             }
           ]
+        },
+        "sample_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499
+        }
+      }
+    },
+    "knownIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tracker", "id", "state", "observed_at"],
+      "properties": {
+        "tracker": {
+          "type": "string",
+          "enum": ["jira", "nvbug"]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "state": {
+          "type": "string",
+          "enum": ["open", "closed", "unknown"]
+        },
+        "resolution": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      }
+    },
+    "seam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "participants"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["co-load", "data-plane", "attach", "tombstone", "type-map", "ver-lock"]
+        },
+        "participants": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/seamParticipant"
+          }
+        }
+      }
+    },
+    "seamParticipant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "version": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 128
         }
       }
     },
@@ -221,7 +425,7 @@
       }
     },
     "customValue": {
-      "oneOf": [
+      "anyOf": [
         {
           "type": "string",
           "maxLength": 1024
@@ -241,23 +445,24 @@
         {
           "type": "array",
           "maxItems": 100,
-          "items": {
-            "oneOf": [
-              {
+          "anyOf": [
+            {
+              "items": {
                 "type": "string",
                 "maxLength": 1024
-              },
-              {
-                "type": "integer"
-              },
-              {
+              }
+            },
+            {
+              "items": {
                 "type": "number"
-              },
-              {
+              }
+            },
+            {
+              "items": {
                 "type": "boolean"
               }
-            ]
-          }
+            }
+          ]
         },
         {
           "type": "object",
@@ -271,5 +476,62 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["investigation"]
+      },
+      "then": {
+        "properties": {
+          "tests": {
+            "maxItems": 500,
+            "items": {
+              "required": ["sample_index"],
+              "not": {
+                "required": ["retries"]
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "investigation": {
+                  "required": ["omission"]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "tests": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "tests": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "else": {
+        "properties": {
+          "tests": {
+            "minItems": 1,
+            "items": {
+              "not": {
+                "required": ["sample_index"]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

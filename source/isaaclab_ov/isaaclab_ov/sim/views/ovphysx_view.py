@@ -46,39 +46,15 @@ from __future__ import annotations
 
 import logging
 import math
-from fnmatch import fnmatchcase
 from typing import Any, ClassVar, Protocol
 
 import warp as wp
 from ovphysx.types import TensorType
 
-from isaaclab import cloner
-
 from isaaclab_ov._clone import ordered_clone_paths
 from isaaclab_ov.tensor_types import _CPU_ONLY_TYPES
 
 logger = logging.getLogger(__name__)
-
-
-def _expand_env_pattern(pattern: str, plan: cloner.ClonePlan | None) -> list[str]:
-    """Expand planned world instances in world order; leave other native globs unchanged."""
-    if plan is None:
-        return [pattern]
-    templates, starts, worlds, world_starts = cloner.path.get_world_prototype_asset_templates(
-        plan, include_world_indices=True
-    )
-    paths = []
-    for group in range(1, len(starts) - 1):
-        env_ids = worlds[world_starts[group] : world_starts[group + 1]]
-        for template in templates[starts[group] : starts[group + 1]]:
-            matched = cloner.path.match(pattern, template)
-            if matched is not None:
-                paths.extend(
-                    (int(env_id), template.format(env_id) + matched.suffix)
-                    for env_id in env_ids
-                    if fnmatchcase(str(env_id), matched.instance)
-                )
-    return list(dict.fromkeys(path for _, path in sorted(paths))) if paths else [pattern]
 
 
 # Tensor types that cannot be written. The first group is read-only by PhysX
@@ -353,6 +329,11 @@ class OvPhysxView:
                 )
             self._key_aliases[req_tt] = made_tt
         self._bindings: dict[Any, Any] = {}
+        # Environment-ordered rows resolved by each native family's first binding, reused by the rest.
+        # Stopgap: tensor bindings re-resolve paths per binding, while one PhysX.query selection serves every
+        # attribute. Remove it with the move to PhysX.query/read, once session I/O matches binding per-step cost
+        # (tracked with the binding-path costs in omniverse/physics#39).
+        self._family_paths: dict[str, list[str]] = {}
         # Cache of binding-scalar reinterpret views for read_into / get_attribute, keyed by the
         # destination and binding identities. Reusing the same reinterpret object per binding
         # keeps the wheel's object-identity read cache (the TensorBinding.read fast path) warm.
@@ -506,6 +487,39 @@ class OvPhysxView:
         self._check_device(src, device, attr, "source")
         binding.write(self._as_binding_view(src, binding, "source"), indices=indices, mask=mask)
 
+    def get_material_properties(self) -> wp.array:
+        """Read per-shape static friction, dynamic friction and restitution on the CPU.
+
+        The returned array has shape ``(num_instances, num_shapes, 3)``. Both
+        articulation and rigid-body views expose the same material interface.
+        """
+        return self.get_attribute(self._material_tensor_type())
+
+    def set_material_properties(self, values: wp.array, indices: wp.array | None = None) -> None:
+        """Write per-shape material properties for the selected instance rows.
+
+        Args:
+            values: Full CPU material tensor, shaped like :meth:`get_material_properties`.
+            indices: Optional CPU instance-row indices. If omitted, all rows are written.
+        """
+        self.set_attribute(self._material_tensor_type(), values, indices=indices)
+
+    def _material_tensor_type(self) -> TensorType:
+        """Resolve the native material binding for the prims owned by this view."""
+        for prefix, tensor_type in (
+            ("ARTICULATION_", TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION),
+            ("RIGID_BODY_", TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION),
+        ):
+            if any(binding.tensor_type.name.startswith(prefix) for binding in self._bindings.values()):
+                return tensor_type
+        for tensor_type in (
+            TensorType.ARTICULATION_SHAPE_FRICTION_AND_RESTITUTION,
+            TensorType.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
+        ):
+            if self.try_binding_for(tensor_type) is not None:
+                return tensor_type
+        raise self.AttributeUnavailable(f"No shape material binding exists for {self._target_repr()}.")
+
     # -- raw binding access (for asset/data-container adoption) ----------------
 
     def binding_for(self, name: str | Any) -> _BindingLike:
@@ -651,12 +665,10 @@ class OvPhysxView:
         create_type = self._key_aliases.get(tensor_type, tensor_type)
         kwargs: dict[str, Any] = {"tensor_type": create_type}
         # Reuse resolved paths within each native family; rigid bodies and articulations may differ.
-        prefix = create_type.name.partition("_")[0] + "_"
-        previous = None
-        if prefix in ("RIGID_", "ARTICULATION_"):
-            previous = next((b for b in self._bindings.values() if b.tensor_type.name.startswith(prefix)), None)
-        if previous is not None:
-            kwargs["prim_paths"] = previous.prim_paths
+        family = next((f for f in ("RIGID_BODY_", "ARTICULATION_") if create_type.name.startswith(f)), None)
+        resolved = self._family_paths.get(family)
+        if resolved is not None:
+            kwargs["prim_paths"] = resolved
         elif self._prim_paths is not None:
             kwargs["prim_paths"] = self._prim_paths
         else:
@@ -684,15 +696,15 @@ class OvPhysxView:
                 f"Attribute {tensor_type_name(tensor_type)!r} is not available for {self._target_repr()} "
                 "(no matching prims)."
             )
-        # Variant batches are discovered in clone order, not environment order.
-        # Rebind only when needed; explicit path lists also preserve collection body order.
-        patterns = kwargs.get("prim_paths", [self._pattern])
-        paths = list(binding.prim_paths) if create_type.name.startswith(("RIGID_BODY_", "ARTICULATION_")) else []
-
-        ordered_paths = ordered_clone_paths(paths, patterns)
-        if ordered_paths != paths:
-            binding.destroy()
-            binding = self._physx.create_tensor_binding(prim_paths=ordered_paths, tensor_type=create_type)
+        if family is not None and resolved is None:
+            # Variant batches are discovered in clone order, not environment order.
+            # Rebind only when needed; explicit path lists also preserve collection body order.
+            paths = list(binding.prim_paths)
+            resolved = ordered_clone_paths(paths, kwargs.get("prim_paths", [self._pattern]))
+            if resolved != paths:
+                binding.destroy()
+                binding = self._physx.create_tensor_binding(prim_paths=resolved, tensor_type=create_type)
+            self._family_paths[family] = resolved
         self._bindings[tensor_type] = binding
         self._live_views.add(self)
         return binding

@@ -22,7 +22,7 @@ class ReplicateContext(ABC):
     """
 
     replicate_priority: ClassVar[int] = 0
-    """Dispatch order; lower values run first."""
+    """Dispatch order; lower values run first. Negative values author the USD stage that collision filtering reads."""
 
     def __init__(self, sim_context: SimulationContext):
         """Retain the simulation that owns this representation's resources.

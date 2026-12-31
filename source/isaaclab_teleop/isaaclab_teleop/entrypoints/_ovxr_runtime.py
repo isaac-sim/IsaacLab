@@ -29,35 +29,31 @@ waits for it before it exits.
 """
 
 
-def requires_hard_sim_reset(physics_backend: str | None) -> bool:
-    """Return whether the simulator must be rebuilt before an environment reset."""
-    # Only Kit PhysX needs articulation-view rebinding for Pink IK. Both kitless
-    # backends retain their constructed solver and any leased presentation stage.
-    return physics_backend in (None, "physx")
-
-
 def pace_ovxr_control_loop(
     using_ovxr: bool,
     action_applied: bool,
     *,
     iteration_started_s: float,
     action_period_s: float,
-    step_hz: float = 0.0,
+    step_hz: float | None = None,
     wait_for_shutdown: Callable[[float], bool] | None = None,
     clock: Callable[[], float] | None = None,
 ) -> None:
     """Limit host control independently of the XR frame clock.
 
     Credit elapsed input, physics and publication work; an overrun adds no wait
-    or catch-up steps. With no explicit limit, active control remains unpaced
-    and paused polling retains the environment's action interval.
+    or catch-up steps. By default the target period is ``action_period_s``, the
+    environment step, so simulation time keeps pace with real time when the host
+    can. A positive ``step_hz`` replaces it with ``1 / step_hz``. Zero leaves
+    active control unpaced. Paused polling targets ``action_period_s`` unless a
+    positive ``step_hz`` is given.
 
     ``clock`` is the clock that measured ``iteration_started_s``; it defaults to
     :func:`time.perf_counter`.
     """
     if not using_ovxr or (action_applied and step_hz == 0.0):
         return
-    period_s = 1.0 / step_hz if step_hz > 0.0 else action_period_s
+    period_s = 1.0 / step_hz if step_hz else action_period_s
     remaining_s = period_s - ((time.perf_counter if clock is None else clock)() - iteration_started_s)
     if remaining_s > 0.0:
         if wait_for_shutdown is None:
@@ -72,7 +68,7 @@ def hold_teleop_frame(env, haptic_driver, *, render: bool = True) -> None:
     ``render`` is false under OVXR, which owns rendering and republishes the unchanged scene.
     """
     if render:
-        env.sim.render()
+        env.sim.step_visualization()
     if haptic_driver is not None:
         haptic_driver.stop()
 
@@ -119,12 +115,9 @@ def restore_ovxr_shutdown_handlers(previous_handlers: dict) -> None:
 
 def close_teleop_resources(
     env,
-    camera_feed_session,
     presentation: OvxrPresentation | None,
     previous_shutdown_handlers,
     teleop_interface=None,
-    *,
-    previous_context=None,
 ) -> None:
     """Preserve the first failure, drain XR, then close the environment on this thread.
 
@@ -157,29 +150,12 @@ def close_teleop_resources(
             report_cleanup_error(
                 RuntimeError("Isaac Capture cleanup failed; borrowed XR/environment drain is unproved")
             )
-        if not input_drain_failed:
-            # A successfully bound feed exits before Capture. This is also the
-            # cleanup path for preparation that never reached bind().
-            try:
-                camera_feed_session.close()
-            except Exception as error:
-                report_cleanup_error(error)
         if env is not None:
             try:
                 env.close()
                 environment_closed = True
             except Exception as error:
                 report_cleanup_error(error)
-        else:
-            from isaaclab.sim import SimulationContext
-
-            # Construction may have created a context before returning env; preserve older contexts.
-            context = SimulationContext.instance()
-            if context is not None and context is not previous_context:
-                try:
-                    SimulationContext.clear_instance()
-                except Exception as error:
-                    report_cleanup_error(error)
     finally:
         # Keep repeated SIGINT/SIGTERM on the owner throughout this cleanup attempt.
         try:

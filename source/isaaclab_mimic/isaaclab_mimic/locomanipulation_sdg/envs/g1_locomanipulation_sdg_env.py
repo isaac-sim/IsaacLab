@@ -6,11 +6,15 @@
 import numpy as np
 import torch
 
+import isaaclab.sim as sim_utils
 from isaaclab.utils.datasets import EpisodeData
 
 from isaaclab_mimic.locomanipulation_sdg.data_classes import LocomanipulationSDGInputData
 from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
 from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose, SceneBody, SceneFixture
+
+from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
+from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
 
 from .g1_locomanipulation_sdg_env_cfg import G1LocomanipulationSDGEnvCfg as G1LocomanipulationSDGEnvCfg
 from .g1_locomanipulation_sdg_env_cfg import (
@@ -23,8 +27,31 @@ NUM_FORKLIFTS = 0
 NUM_BOXES = 0
 
 
+def _spawn_table(prim_path, cfg, *args, **kwargs):
+    """Move the bin and the table as one kinematic body when sampling a new layout."""
+    from pxr import UsdPhysics
+
+    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
+    # The asset authors a rigid body on the bin alone. A child body would leave
+    # the support meshes static when the table is relocated between episodes.
+    container = prim.GetChild("container_h20")
+    if container and container.HasAPI(UsdPhysics.RigidBodyAPI):
+        container.RemoveAPI(UsdPhysics.RigidBodyAPI)
+    sim_utils.apply_rigid_body_properties(
+        str(prim.GetPath()),
+        [sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True)],
+        stage=prim.GetStage(),
+        create_if_missing=True,
+    )
+    return prim
+
+
 class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
     def __init__(self, cfg: G1LocomanipulationSDGEnvCfg, **kwargs):
+        if cfg.scene.robot_pov_cam is not None and not cfg.sim.device.startswith("cuda"):
+            raise ValueError("The OVRTX robot camera requires a CUDA device. Use --device cuda:0.")
+        prepare_humanoid_teleop_environment(cfg)
+        configure_packing_table_collisions(cfg.scene.packing_table_2, physx_offsets=True)
         if cfg.background_usd_path is not None:
             self._num_forklifts = 0
             self._num_boxes = 0
@@ -35,10 +62,8 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
             self._num_boxes = NUM_BOXES
             set_ground_invisible = False
 
-        camera_height, camera_width = (320, 512) if cfg.high_res_video else (160, 256)
-        cfg.scene.add_robot_pov_cam(
-            camera_height, camera_width, use_nurec_renderer_settings=cfg.background_usd_path is not None
-        )
+        if cfg.high_res_video:
+            cfg.scene.robot_pov_cam = cfg.scene.robot_pov_cam.replace(height=320, width=512)
 
         cfg.scene.add_forklifts(self._num_forklifts)
         cfg.scene.add_boxes(self._num_boxes)
@@ -101,11 +126,11 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
             [upper_body_dim:upper_body_dim+3]  base velocity (vx, vy, yaw_rate)
             [upper_body_dim+3]               base height
         """
-        action = torch.zeros(self.action_space.shape)
+        action = torch.zeros(self.action_space.shape, device=self.device)
 
         # Set base height
         lower_body_index_offset = self._upper_body_dim + self._waist_dim
-        action[0, lower_body_index_offset + 3 : lower_body_index_offset + 4] = torch.tensor([0.8])
+        action[0, lower_body_index_offset + 3 : lower_body_index_offset + 4] = 0.8
 
         # Left hand pose
         assert left_hand_pose_target.shape == (self._frame_pose_dim,), (
@@ -156,7 +181,7 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
         return SceneBody(self.scene, "robot", "right_wrist_yaw_link")
 
     def get_object(self) -> HasPose:
-        return SceneBody(self.scene, "object", "sm_steeringwheel_a01_01")
+        return SceneBody(self.scene, "object", self.scene["object"].data.body_names[0])
 
     def get_start_fixture(self) -> SceneFixture:
         return SceneFixture.from_boundary(

@@ -87,15 +87,13 @@ def test_rsl_rl_entrypoints_load_checkpoint(tmp_path: Path, monkeypatch, entrypo
         for name in ("pre_launch_video_config", "apply_env_overrides", "apply_video_recording", "show_run_summary"):
             monkeypatch.setattr(owner, name, lambda *args, **kwargs: None)
         monkeypatch.setattr(owner, "create_isaaclab_env", lambda *args, **kwargs: env)
-    monkeypatch.setattr(common, "wrap_sensor_capture", lambda env, *args: env)
-    monkeypatch.setattr(train_rsl_rl, "wrap_sensor_capture", lambda env, *args: env)
     monkeypatch.setattr(train_rsl_rl, "resolve_task_config", lambda *args: (env_cfg, agent_cfg))
     monkeypatch.setattr(utils, "resolve_task_config", lambda *args: (env_cfg, agent_cfg))
     monkeypatch.setattr(train_rsl_rl, "startup_screen", MagicMock())
     monkeypatch.setattr(train_rsl_rl, "launch_simulation", lambda *args: contextlib.nullcontext())
     monkeypatch.setattr(app, "launch_simulation", lambda *args: contextlib.nullcontext())
     monkeypatch.setattr(train_rsl_rl, "create_rsl_rl_runner", lambda *args, **kwargs: runner)
-    monkeypatch.setattr(train_rsl_rl, "RslRlVecEnvWrapper", lambda env, **kwargs: env)
+    monkeypatch.setattr(runner_rsl_rl, "RslRlVecEnvWrapper", lambda env, **kwargs: env)
     monkeypatch.setattr(benchmark, "BaseIsaacLabBenchmark", MagicMock())
     monkeypatch.setattr(capture, "run_config_from_env_cfg", lambda cfg: None)
     args.benchmark_formatter = "schema"

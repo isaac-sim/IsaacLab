@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg, TerminationTermCfg
-from isaaclab.utils.math import euler_xyz_from_quat
+from isaaclab.utils.math import euler_xyz_from_quat, quat_apply_inverse
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import advance_phase
 
@@ -48,13 +48,18 @@ class task_success(ManagerTermBase):
         lift_hold_steps: int = 5,
         align_hold_steps: int = 5,
         seat_hold_steps: int = 5,
+        seat_z: float = -0.00049,
+        seat_z_tolerance: float = 0.002,
+        seat_xy_tolerance: float = 0.01,
+        seat_rotation_tolerance: float = 0.2,
     ) -> torch.Tensor:
         """Advance phases using distances [m] and roll/pitch tolerances [rad]."""
         self.previous_phase.copy_(self.phase)
         agx = env.scene[agx_orin_cfg.name]
         robot = env.scene[robot_cfg.name]
         position = agx.data.root_pos_w
-        delta = position - env.scene[protective_box_cfg.name].data.root_pos_w
+        box = env.scene[protective_box_cfg.name]
+        delta = position - box.data.root_pos_w
         roll, pitch, _ = euler_xyz_from_quat(agx.data.root_quat_w.torch)
         horizontal = (roll.abs() <= rotation_tolerance) & (pitch.abs() <= rotation_tolerance)
         lifted = (position[:, 2] > self.initial_height + lift_z) & horizontal
@@ -65,8 +70,12 @@ class task_success(ManagerTermBase):
         aligned = (self.previous_phase == 1) & lifted & (torch.linalg.vector_norm(alignment, dim=-1) <= align_xy)
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 1, aligned, align_hold_steps)
 
-        in_box = (delta[:, :2].abs() <= 0.01).all(dim=-1) & (delta[:, 2].abs() <= 0.03)
-        in_box &= (roll.abs() <= 0.2) & (pitch.abs() <= 0.2)
+        local_delta = quat_apply_inverse(box.data.root_quat_w.torch, delta)
+        seat_error = local_delta[:, 2] - seat_z
+        level = (roll.abs() <= seat_rotation_tolerance) & (pitch.abs() <= seat_rotation_tolerance)
+        in_box = (
+            (local_delta[:, :2].abs() <= seat_xy_tolerance).all(dim=-1) & (seat_error.abs() <= seat_z_tolerance) & level
+        )
         seated = (self.previous_phase == 2) & in_box
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 2, seated, seat_hold_steps)
         wrist_pos = robot.data.body_pos_w.torch[:, robot_cfg.body_ids].squeeze(1)

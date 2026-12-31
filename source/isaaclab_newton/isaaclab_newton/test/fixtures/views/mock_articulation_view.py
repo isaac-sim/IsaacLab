@@ -60,6 +60,7 @@ class MockNewtonCollectionView:
             "body_inv_mass": None,
             "body_inv_inertia": None,
             "body_f": None,
+            "body_qd": None,
         }
 
     # -- Properties --------------------------------------------------------
@@ -119,7 +120,7 @@ class MockNewtonCollectionView:
             return wp.zeros((N, B, 1), dtype=wp.float32, device=dev)
         elif name == "body_inv_inertia":
             return wp.zeros((N, B, 1), dtype=wp.mat33f, device=dev)
-        elif name == "body_f":
+        elif name in ("body_f", "body_qd"):
             return wp.zeros((N, B, 1), dtype=wp.spatial_vectorf, device=dev)
         else:
             raise KeyError(f"Unknown attribute: {name}")
@@ -305,6 +306,7 @@ class MockNewtonArticulationView:
             "joint_velocity_limit": None,
             "joint_effort_limit": None,
             "body_f": None,
+            "body_qd": None,
             "joint_f": None,
             "joint_act": None,
             "joint_target_q": None,
@@ -348,6 +350,11 @@ class MockNewtonArticulationView:
     def is_fixed_base(self) -> bool:
         """Whether the articulation has a fixed base."""
         return self._is_fixed_base
+
+    @property
+    def is_floating_base(self) -> bool:
+        """Whether the mock root joint is free."""
+        return not self._is_fixed_base
 
     @property
     def root_joint_type(self) -> int:
@@ -461,7 +468,7 @@ class MockNewtonArticulationView:
             return wp.zeros((N, 1, L), dtype=wp.float32, device=dev)
         elif name == "body_inv_inertia":
             return wp.zeros((N, 1, L), dtype=wp.mat33f, device=dev)
-        elif name == "body_f":
+        elif name in ("body_f", "body_qd"):
             return wp.zeros((N, 1, L), dtype=wp.spatial_vectorf, device=dev)
         elif name in (
             "joint_limit_lower",

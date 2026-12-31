@@ -56,27 +56,29 @@ from isaaclab.utils.module import lazy_export
 
 _stub_getattr, _stub_dir, __all__ = lazy_export()
 
-# Names that moved out of this module into ``isaaclab_isaacsim.sim.spawners.materials``.
+# Names that moved out of this module into ``isaaclab_ov.sim.spawners.materials``.
 # Resolved lazily on first access so importing ``isaaclab.sim.spawners.materials`` does
-# not require ``isaaclab_isaacsim`` to be installed.
-_PHYSX_FORWARDS = frozenset({
-    "DeformableBodyMaterialCfg",
-    "RigidBodyMaterialCfg",
-    "SurfaceDeformableBodyMaterialCfg",
-    "PhysxRigidBodyMaterialCfg",
-    "PhysxDeformableBodyMaterialCfg",
-    "PhysxSurfaceDeformableBodyMaterialCfg",
-})
+# not require ``isaaclab_ov`` to be installed.
+_PHYSX_FORWARDS = frozenset(
+    {
+        "DeformableBodyMaterialCfg",
+        "RigidBodyMaterialCfg",
+        "SurfaceDeformableBodyMaterialCfg",
+        "PhysxRigidBodyMaterialCfg",
+        "PhysxDeformableBodyMaterialCfg",
+        "PhysxSurfaceDeformableBodyMaterialCfg",
+    }
+)
 
 
 def __getattr__(name):
     if name in _PHYSX_FORWARDS:
         try:
-            from isaaclab_isaacsim.sim.spawners.materials import physics_materials_cfg as _physx_cfg
+            from isaaclab_ov.sim.spawners.materials import physics_materials_cfg as _physx_cfg
         except ImportError as e:
             raise ImportError(
                 f"'isaaclab.sim.spawners.materials.{name}' has moved to"
-                " 'isaaclab_isaacsim.sim.spawners.materials'. Install the isaaclab_isaacsim extension"
+                " 'isaaclab_ov.sim.spawners.materials'. Install the isaaclab_ov extension"
                 " or update your import. This forwarding shim is scheduled for removal in 4.0."
             ) from e
         return getattr(_physx_cfg, name)

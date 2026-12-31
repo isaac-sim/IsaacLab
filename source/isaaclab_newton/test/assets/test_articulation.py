@@ -16,15 +16,22 @@ rest and restores the properties it changes. Scene gravity is off; a test that n
 world for its own duration.
 
 Configurations that fail initialization, an articulation rooted at its fixed world joint, nested-root IK, the rebind
-scenario, which swaps the live Newton state, and the CUDA-graph check build their own small scenes. Only one
-simulation context can be alive, so these tests come first and fail if selected after a composite-scene test.
+scenario, which swaps the live Newton state, the CUDA-graph check, and the Kamino joint drive build their own small
+scenes. Only one simulation context can be alive, so these tests come first and fail if selected after a
+composite-scene test.
 
 The composite scene runs on the CPU without CUDA-graph capture. On CUDA, one own-scene test covers the
 ordered-state republish recorded into a captured graph.
 """
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBackend, NewtonBackendCfg, NewtonCfg, NewtonManager
-from isaaclab_newton.test.fixtures.mock_newton import backend_stub
+from isaaclab_newton.physics import (
+    KaminoPADMMSolverCfg,
+    MJWarpSolverCfg,
+    NewtonBackend,
+    NewtonBackendCfg,
+    NewtonCfg,
+    NewtonManager,
+)
 
 from isaaclab.sim import FrameView, SimulationCfg
 from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
@@ -42,7 +49,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
 from isaaclab_newton.assets import Articulation, RigidObject
 from isaaclab_newton.assets.articulation import articulation as articulation_module
 from isaaclab_newton.assets.articulation import kernels as articulation_kernels
@@ -50,6 +56,7 @@ from isaaclab_newton.assets.articulation.articulation_data import ArticulationDa
 from isaaclab_newton.controllers.ik import NewtonIKPoseObjectiveCfg
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions import NewtonInverseKinematicsAction
 from isaaclab_newton.envs.mdp.actions.newton_ik_actions_cfg import NewtonInverseKinematicsActionCfg
+from isaaclab_ov.sim.schemas import PhysxJointCfg
 from newton import JointTargetMode, JointType, ModelBuilder, ModelFlags, ShapeFlags
 from newton.selection import ArticulationView
 from newton.solvers import SolverMuJoCo
@@ -63,9 +70,8 @@ from newton_test_utils import (
     world_gravity,
 )
 
-from pxr import Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
 from isaaclab.actuators import ActuatorBaseCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
@@ -73,7 +79,11 @@ from isaaclab.assets import ArticulationCfg
 from isaaclab.assets.articulation.ordering_resolvers import get_articulation_name_ordering
 from isaaclab.controllers import OperationalSpaceController, OperationalSpaceControllerCfg
 from isaaclab.envs.mdp import randomize_physics_scene_gravity
-from isaaclab.envs.mdp.events import randomize_rigid_body_collider_offsets, randomize_rigid_body_material
+from isaaclab.envs.mdp.events import (
+    randomize_rigid_body_collider_offsets,
+    randomize_rigid_body_material,
+    reset_scene_to_default,
+)
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
 from isaaclab.test.utils.articulation_ordering import (
@@ -84,7 +94,7 @@ from isaaclab.test.utils.articulation_ordering import (
 )
 from isaaclab.utils import replace
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 _GRAVITY = (0.0, 0.0, -9.81)
 
@@ -425,20 +435,10 @@ def test_task_space_allocation_and_capture(device, first_property):
         label="Robot",
     )
     builder.end_world()
-    model = builder.finalize(device=device)
-    state, control = model.state(), model.control()
-    backend_manager = NewtonManager(NewtonCfg())
-    backend_manager.backend = backend_stub(
-        model_changes=set(),
-        model=model,
-        state_0=state,
-        control=control,
-        solver=None,
-        kinematics_dirty=False,
-        timestamp=0,
-        device=model.device,
-        transforms_may_change_on_graph_replay=False,
-    )
+    cfg = NewtonCfg()
+    backend_manager = NewtonManager(cfg)
+    backend_manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    model, state = backend_manager.backend.model, backend_manager.backend.state_0
     view = ArticulationView(model, "Robot", exclude_joint_types=[JointType.FIXED])
     eager = ArticulationData(view, device, backend_manager=backend_manager)
     eager._apply_ordering_maps_after_resolve()
@@ -479,20 +479,10 @@ def test_world_hinged_root_has_no_base_dofs(device):
     base = builder.add_link(mass=1.0, inertia=wp.mat33(np.eye(3)), label="Robot/base")
     builder.add_articulation([builder.add_joint_revolute(-1, base, axis=(0.0, 1.0, 0.0))], label="Robot")
     builder.end_world()
-    model = builder.finalize(device=device)
-    state, control = model.state(), model.control()
-    backend_manager = NewtonManager(NewtonCfg())
-    backend_manager.backend = backend_stub(
-        model_changes=set(),
-        model=model,
-        state_0=state,
-        control=control,
-        solver=None,
-        kinematics_dirty=False,
-        timestamp=0,
-        device=model.device,
-        transforms_may_change_on_graph_replay=False,
-    )
+    cfg = NewtonCfg()
+    backend_manager = NewtonManager(cfg)
+    backend_manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    model = backend_manager.backend.model
     root_view = ArticulationView(model, "Robot")
     data = ArticulationData(root_view, device, backend_manager=backend_manager)
     data._apply_ordering_maps_after_resolve()
@@ -503,8 +493,6 @@ def test_world_hinged_root_has_no_base_dofs(device):
 @pytest.mark.parametrize(
     ("asset_class", "writer", "selector"),
     [
-        (Articulation, "write_root_link_pose_to_sim_index", "env_ids"),
-        (Articulation, "write_root_com_pose_to_sim_mask", "env_mask"),
         (RigidObject, "write_root_link_pose_to_sim_mask", "env_mask"),
         (RigidObject, "write_root_com_pose_to_sim_index", "env_ids"),
     ],
@@ -577,11 +565,8 @@ def test_joint_target_modes_are_resolved_once_for_replicas(monkeypatch):
         return original(name_keys, names, *args, **kwargs)
 
     monkeypatch.setattr(articulation_module, "resolve_matching_names", count_resolutions)
-    monkeypatch.setattr(
-        SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=SimpleNamespace(builder=builder))
-    )
-
-    Articulation._configure_joint_target_modes(SimpleNamespace(cfg=cfg), None)
+    articulation = SimpleNamespace(cfg=cfg, _backend_manager=SimpleNamespace(builder=builder))
+    Articulation._configure_joint_target_modes(articulation, None)
 
     assert builder.joint_target_mode == [int(JointTargetMode.POSITION)] * 2
     assert len(resolutions) == 1
@@ -602,7 +587,7 @@ def test_newton_ik_action_resolves_nested_articulation_root(device: str) -> None
         actuators={"joint": ImplicitActuatorCfg(joint_names_expr=["Joint"], stiffness=20.0, damping=2.0)},
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        assets = spawn_assets({"robot": articulation_cfg}, num_envs=1)
+        assets = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)
         sim.reset()
         env = SimpleNamespace(scene=assets, sim=sim, num_envs=1, device=device)
         action = NewtonInverseKinematicsAction(
@@ -660,7 +645,7 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
         articulation_cfg.articulation_root_prim_path = "/non_existing_prim_path"
         error, match = KeyError, "No articulations matching pattern"
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg}, num_envs=1)["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)["robot"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(articulation) < 10
@@ -669,16 +654,26 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
             sim.reset()
 
 
-def _author_fixed_joint_root_robot(usd_path: str) -> None:
-    """Author a two-link robot rooted at the fixed joint that attaches its base to the asset prim."""
+def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
+    """Author a two-link robot with an offset child-side world joint."""
     stage = Usd.Stage.CreateNew(usd_path)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
     for name in ("base", "link"):
         body = UsdGeom.Xform.Define(stage, f"/Robot/{name}").GetPrim()
         UsdPhysics.RigidBodyAPI.Apply(body)
-        UsdPhysics.MassAPI.Apply(body).CreateMassAttr(1.0)
+        mass = UsdPhysics.MassAPI.Apply(body)
+        mass.CreateMassAttr(1.0)
+        mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
+        if name == "base":
+            mass.CreateCenterOfMassAttr(Gf.Vec3f(0.0, 0.0, 0.05))
     # body0 targets the asset prim, neither a rigid body nor a collider, so the joint attaches the base to the world
-    root_joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
+    if moving:
+        root_joint = UsdPhysics.PrismaticJoint.Define(stage, "/Robot/root_joint")
+        root_joint.CreateAxisAttr("X")
+    else:
+        root_joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
+    root_joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
+    root_joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.1))
     root_joint.CreateBody0Rel().SetTargets(["/Robot"])
     root_joint.CreateBody1Rel().SetTargets(["/Robot/base"])
     UsdPhysics.ArticulationRootAPI.Apply(root_joint.GetPrim())
@@ -688,21 +683,75 @@ def _author_fixed_joint_root_robot(usd_path: str) -> None:
     stage.Save()
 
 
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
-def test_initialization_fixed_joint_root(device, tmp_path) -> None:
-    """``fix_root_link=True`` keeps an articulation rooted at its fixed world joint fixed-base."""
-    usd_path = str(tmp_path / "fixed_joint_root.usda")
-    _author_fixed_joint_root_robot(usd_path)
+@pytest.mark.parametrize("moving", [False, True], ids=["fixed", "prismatic"])
+def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
+    """Read and relocate the physical root link of a world-jointed articulation."""
+    usd_path = str(tmp_path / "world_jointed.usda")
+    _author_world_jointed_robot(usd_path, moving)
     articulation_cfg = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot",
-        spawn=sim_utils.UsdFileCfg(usd_path=usd_path, fix_root_link=True),
-        actuators={},
+        spawn=sim_utils.UsdFileCfg(usd_path=usd_path, fix_root_link=None if moving else True),
+        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
     )
-    with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg}, num_envs=1)["robot"]
+    with build_simulation_context(sim_cfg=newton_sim_cfg()) as sim:
+        robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
+        assert robot.is_fixed_base is not moving
+        assert robot.num_base_dofs == 0
+        root = robot.body_names.index("base")
+        data = robot.data
+        original_pose = data.body_link_pose_w.torch[:, root].clone()
+        if moving:
+            slider = robot.joint_names.index("root_joint")
+            robot.write_joint_position_to_sim_index(position=torch.tensor([[0.25]]), joint_ids=[slider], env_ids=[1])
+            robot.write_joint_velocity_to_sim_index(velocity=torch.tensor([[0.5]]), joint_ids=[slider], env_ids=[1])
+            original_pose[1, 0] += 0.25
 
-        assert articulation.is_fixed_base
+        # Read the root first so an FK refresh from a body getter cannot hide stale data.
+        torch.testing.assert_close(data.root_link_pose_w.torch, original_pose)
+        expected_velocity = torch.zeros((2, 6))
+        if moving:
+            expected_velocity[1, 0] = 0.5
+        torch.testing.assert_close(data.root_link_vel_w.torch, expected_velocity)
+
+        if moving:
+            target = data.root_link_pose_w.torch.clone()
+            target[1, :3] += torch.tensor([0.7, 0.1, 0.2])
+            robot.write_root_link_pose_to_sim_index(root_pose=target[1:], env_ids=torch.tensor([1], dtype=torch.int64))
+            torch.testing.assert_close(data.body_link_pose_w.torch[:, root], target)
+            torch.testing.assert_close(data.joint_pos.torch[1, slider], torch.tensor(0.25))
+        else:
+            target = original_pose.clone()
+            target[:, 2] += 0.05
+            target[1, :3] += torch.tensor([0.7, 0.1, 0.2])
+            target[1, 3:] = torch.tensor([0.0, 1.0, 0.0, 0.0])
+            robot.write_root_com_pose_to_sim_mask(root_pose=target, env_mask=wp.array([False, True], dtype=wp.bool))
+            robot.write_data_to_sim()
+            sim.step()
+            robot.update(sim.cfg.dt)
+            torch.testing.assert_close(data.body_com_pose_w.torch[:, root], target)
+
+        # The root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
+        robot.write_root_com_velocity_to_sim_index(root_velocity=torch.ones_like(expected_velocity))
+        robot.write_root_link_velocity_to_sim_mask(root_velocity=torch.ones_like(expected_velocity))
+        torch.testing.assert_close(data.root_com_vel_w.torch, expected_velocity)
+
+        scene = SimpleNamespace(
+            articulations={"robot": robot},
+            env_origins=env_origins("cpu"),
+            rigid_objects={},
+            rigid_object_collections={},
+            cable_objects={},
+            deformable_objects={},
+        )
+        reset_scene_to_default(SimpleNamespace(scene=scene), env_ids=torch.tensor([1]))
+        robot.write_data_to_sim()
+        sim.step()
+        robot.update(sim.cfg.dt)
+        expected_reset_pose = data.default_root_pose.torch.clone()
+        expected_reset_pose[:, :3] += scene.env_origins
+        torch.testing.assert_close(data.body_link_pose_w.torch[:, root], expected_reset_pose)
+        torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
@@ -724,7 +773,6 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
             (actuation, ordering) for actuation in ("implicit", "explicit") for ordering in ("none", "reordered")
         )
     }
-    # a fixed base publishes no root velocity binding of its own
     cfgs["implicit_fixed_reordered"] = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot_implicit_fixed_reordered",
         spawn=local_usd("fixed_spatial_chain.usda"),
@@ -734,7 +782,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
         body_ordering=("Root", "Link_3", "Link_0", "Link_5", "Link_1", "Link_4", "Link_2"),
     )
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
-        articulations = spawn_assets(cfgs)
+        articulations = spawn_assets(sim, cfgs)
         sim.reset()
         callback_counts = (
             len(sim.backend_manager._callbacks),
@@ -774,7 +822,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
                 torch.testing.assert_close(articulation.actuators.computed_effort.torch, torch.full_like(position, 2.0))
                 positions.append(position)
 
-            sim.step(render=False)
+            sim.step(visualize=False)
             for articulation, position in zip(articulations.values(), positions, strict=True):
                 articulation.update(sim.cfg.dt)
                 assert torch.isfinite(articulation.data.body_link_pose_w.torch).all()
@@ -790,7 +838,7 @@ def test_fixed_tendon_mask_writer_reaches_solver_on_every_replay(device: str) ->
     copy of the tendon properties, so a refresh queued only while capturing would leave it on the first replay's.
     """
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, use_newton_actuators=False)) as sim:
-        articulation = spawn_assets({"tendon": _island_cfgs()["tendon"]})["tendon"]
+        articulation = spawn_assets(sim, {"tendon": _island_cfgs()["tendon"]})["tendon"]
         sim.reset()
         env_mask = wp.array([False, True], dtype=wp.bool, device=device)
         tendon_mask = wp.array([False, True], dtype=wp.bool, device=device)
@@ -829,8 +877,9 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         body_ordering=_LEG_PUBLIC_BODY_NAMES,
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
+    sim_cfg.gravity = _GRAVITY
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg})["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
         data = articulation.data
         root_pose = data.root_link_pose_w.torch.clone()
@@ -843,6 +892,8 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         joint_u2b = np.asarray(articulation.joint_ordering.user_to_backend_indices)
         body_u2b = np.asarray(articulation.body_ordering.user_to_backend_indices)
 
+        acceleration = data.body_com_acc_w.torch
+        acceleration.fill_(1000.0)
         # a sentinel far from the resting backend state, so a stale shadow cannot pass for a republished one
         data._joint_pos_user.fill_(1000.0)
         data._joint_vel_user.fill_(1000.0)
@@ -859,11 +910,71 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
             data._body_com_vel_w_user.numpy(), data._sim_bind_body_com_vel_w.numpy()[:, body_u2b]
         )
 
+        np.testing.assert_allclose(acceleration.cpu().numpy(), data._sim_bind_body_com_acc_w.numpy()[:, body_u2b])
+
+        # A write sets the next initial velocity. Reordering after FK must still expose the last completed step.
+        previous = acceleration.clone()
+        assert previous.abs().max() > 0
+        articulation.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(data.root_vel_w.torch))
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
+        _ = data.body_link_pose_w
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
+
         for yaw in (0.4, -0.3):
             root_pose[:, 3:] = torch.tensor([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)], device=device)
             articulation.write_root_pose_to_sim_index(root_pose=root_pose)
-            sim.step(render=False)
+            sim.step(visualize=False)
             np.testing.assert_allclose(sampled_heading.numpy(), yaw, atol=1e-5)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("num_substeps", [1, 4])
+@pytest.mark.parametrize("permanent", [True, False])
+def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
+    device: str, num_substeps: int, permanent: bool
+) -> None:
+    """Equal opposite pulls along the line between two rotating links must preserve their spin."""
+    spin, pull, duration = 2.0, 40.0, 1.0
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=local_usd("floating_two_link.usda"),
+        articulation_root_prim_path="/Root",
+        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=["Joint"], stiffness=0.0, damping=0.0)},
+    )
+    sim_cfg = newton_sim_cfg(device, num_substeps=num_substeps, use_cuda_graph=device != "cpu")
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=2)["robot"]
+        sim.reset()
+        velocity = torch.zeros_like(articulation.data.default_root_vel.torch)
+        velocity[:, 5] = spin
+        articulation.write_root_velocity_to_sim_index(root_velocity=velocity)
+
+        forces = torch.zeros(2, articulation.num_bodies, 3, device=device)
+        forces[:, articulation.find_bodies("Child")[0][0], 0] = pull
+        forces[:, articulation.find_bodies("Root")[0][0], 0] = -pull
+        composer = articulation.permanent_wrench_composer if permanent else articulation.instantaneous_wrench_composer
+        composer.set_forces_and_torques_index(forces=forces, torques=torch.zeros_like(forces), is_global=False)
+        # A 1 N world force on each 1 kg link translates the pair without changing its spin.
+        push = torch.zeros_like(forces)
+        push[1, :, 0] = 1.0
+        articulation.permanent_wrench_composer.add_forces_and_torques_index(forces=push, is_global=True)
+        graph = None
+        if device != "cpu":
+            with wp.ScopedCapture(device) as capture:
+                articulation.write_data_to_sim()
+            graph = capture.graph
+        for _ in range(round(duration / sim.cfg.dt)):
+            if graph is None:
+                articulation.write_data_to_sim()
+            else:
+                wp.capture_launch(graph)
+            sim.step()
+            articulation.update(sim.cfg.dt)
+
+        velocity_x = articulation.data.body_com_vel_w.torch[:, :, 0].mean(dim=1)
+        assert (velocity_x[1] - velocity_x[0]).item() == pytest.approx(duration, abs=1e-3)
+        assert (articulation.data.root_com_vel_w.torch[:, 5] - spin).abs().max().item() < 2e-3
+        assert articulation.data.joint_pos.torch.abs().max().item() < 1e-3
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -879,7 +990,7 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        articulation = spawn_assets({"robot": articulation_cfg})["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
         data = articulation.data
         body_u2b = np.asarray(articulation.body_ordering.user_to_backend_indices)
@@ -898,9 +1009,30 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
         spin = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 5.0]], device=device).repeat(articulation.num_instances, 1)
         articulation.write_root_velocity_to_sim_index(root_velocity=spin)
         for _ in range(3):
-            sim.step(render=False)
+            sim.step(visualize=False)
         assert not np.allclose(backend.numpy()[:, body_u2b], data._body_link_pose_w_user.numpy())
         np.testing.assert_allclose(read.numpy(), backend.numpy()[:, body_u2b])
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_kamino_joint_position_target_drives_joint_to_target(device: str) -> None:
+    """Kamino brings a revolute joint to its position target [rad] with a stiff implicit drive."""
+    pendulum_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Pendulum",
+        spawn=local_usd("revolute_pendulum.usda"),
+        init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
+        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=2000.0, damping=100.0)},
+    )
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, solver_cfg=KaminoPADMMSolverCfg())) as sim:
+        pendulum = spawn_assets(sim, {"pendulum": pendulum_cfg}, num_envs=1)["pendulum"]
+        sim.reset()
+        target = pendulum.data.default_joint_pos.torch + 0.5
+        pendulum.actuators.target_command.set_position_index(value=target)
+        for _ in range(30):
+            pendulum.write_data_to_sim()
+            sim.step()
+            pendulum.update(sim.cfg.dt)
+        torch.testing.assert_close(pendulum.data.joint_pos.torch, target, atol=1e-2, rtol=0.0)
 
 
 ##
@@ -915,7 +1047,7 @@ def composite_scene(request: pytest.FixtureRequest) -> Iterator[_Scene]:
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, newton_contacts=True)
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         cfgs = _island_cfgs()
-        articulations = spawn_assets(cfgs)
+        articulations = spawn_assets(sim, cfgs)
         sim.reset()
         yield _Scene(sim=sim, articulations=articulations, cfgs=cfgs, origins=env_origins(device), device=device)
 
@@ -1129,7 +1261,7 @@ def test_articulation_joint_and_body_properties_round_trip(scene: _Scene, monkey
     torch.testing.assert_close(articulation.data.joint_friction_coeff.torch[:1], initial_friction[:1])
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[env_ids][:, joint_ids], friction)
     torch.testing.assert_close(_model_attribute(articulation, "joint_friction")[:1], initial_friction[:1])
-    assert notifications == [ModelFlags.JOINT_DOF_PROPERTIES]
+    assert notifications == [ModelFlags.JOINT_DOF_FORCE_PROPERTIES]
 
     notifications.clear()
     initial_mass = articulation.data.body_mass.torch.clone()
@@ -1490,32 +1622,15 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 
 
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
-    """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
-
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
-    the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
-    resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
-    workflow documented in
-    ``docs/source/overview/core-concepts/physical-backends/joint_and_body_ordering.rst``.
-
-    The same articulation also checks the MJWarp-order emulation used for cross-backend discovery and that
-    selected inertial-property writes keep Newton's inverse arrays current under the body ordering.
-    """
+    """Check native DFS and requested BFS ordering, including inertial-property writes."""
     articulation = scene.articulations["branching"]
+    assert articulation.body_paths == [f"./{name}" for name in BRANCHING_PHYSX_BODY_NAMES]
     device = scene.device
 
     # Newton's native traversal is depth-first, so the live backend view already reflects MJWarp order.
     assert tuple(articulation.backend_joint_names) == BRANCHING_MJWARP_JOINT_NAMES
     assert tuple(articulation.backend_body_names) == BRANCHING_MJWARP_BODY_NAMES
 
-    # The same-backend "mjwarp" request takes an identity fast path, so also force the cross-backend
-    # emulation (the temporary Newton USD builder a PhysX-backed articulation would use) and compare its
-    # independently rebuilt view against the live backend view. BFS and DFS differ on this branching fixture.
-    emulated_names = ordering_resolvers._get_mjwarp_names_from_newton_usd_builder(articulation)
-    assert emulated_names is not None
-    assert emulated_names["joint"] == tuple(articulation.backend_joint_names)
-    assert emulated_names["body"] == tuple(articulation.backend_body_names)
     assert get_articulation_name_ordering(articulation, "mjwarp", kind="joint") == tuple(
         articulation.backend_joint_names
     )
@@ -1923,7 +2038,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
     * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
       ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
-      controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
+      controllers (IK / OSC) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
     """
@@ -2206,6 +2321,34 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         expected = math_utils.quat_apply_inverse(root_quat, torch.nn.functional.normalize(new_gravity, dim=-1))
         torch.testing.assert_close(articulation.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
     scene.rest(articulation)
+
+
+def test_state_write_restarts_body_acceleration(scene: _Scene) -> None:
+    """Root and joint velocity writes restart the finite-differenced body acceleration of the written environment.
+
+    The floating island falls freely, and the pendulum turns about the vertical axis with its arm 1 m away. After
+    environment 1 is stopped, its next accelerations are gravity and zero, without the velocity jump of the write.
+    """
+    floating, pendulum = scene.articulations["floating"], scene.articulations["pendulum"]
+    env_ids = torch.tensor([1], device=scene.device)
+    spin = 2.0  # [rad/s]
+    pendulum.write_joint_velocity_to_sim_index(velocity=torch.full_like(pendulum.data.joint_vel.torch, spin))
+    with world_gravity(_GRAVITY):
+        scene.step("floating", "pendulum", num_steps=5)
+        floating.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=scene.device), env_ids=env_ids)
+        pendulum.write_joint_velocity_to_sim_index(velocity=torch.zeros(1, 1, device=scene.device), env_ids=env_ids)
+        scene.step("floating", "pendulum")
+
+    acceleration = floating.data.body_com_acc_w.torch
+    expected = torch.zeros_like(acceleration)
+    expected[..., 2] = _GRAVITY[2]
+    torch.testing.assert_close(acceleration, expected, atol=1e-4, rtol=1e-5)
+
+    arm_acceleration = pendulum.data.body_com_lin_acc_w.torch[:, pendulum.body_names.index("Arm")].norm(dim=-1)
+    centripetal = torch.tensor([spin**2, 0.0], device=scene.device)
+    torch.testing.assert_close(arm_acceleration, centripetal, atol=1e-3, rtol=1e-3)
+    scene.rest(floating)
+    scene.rest(pendulum)
 
 
 def test_body_q_consistent_after_root_write(scene: _Scene) -> None:

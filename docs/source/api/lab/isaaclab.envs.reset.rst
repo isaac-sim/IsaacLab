@@ -15,6 +15,8 @@ broadcasting, custom metrics, and the existing Lift event integration.
    ResetStateSamplerCfg
    SamplingScoreCfg
    BetaSamplingScoreCfg
+   BalancedStrataScore
+   BalancedStrataScoreCfg
 
 .. autoclass:: ResetStateBuffer
    :members:
@@ -33,5 +35,13 @@ broadcasting, custom metrics, and the existing Lift event integration.
    :exclude-members: __init__
 
 .. autoclass:: BetaSamplingScoreCfg
+   :members:
+   :exclude-members: __init__
+
+.. autoclass:: BalancedStrataScore
+   :members:
+   :exclude-members: __init__
+
+.. autoclass:: BalancedStrataScoreCfg
    :members:
    :exclude-members: __init__

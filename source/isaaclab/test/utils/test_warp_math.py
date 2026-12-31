@@ -31,6 +31,13 @@ def _angles(a: wp.array(dtype=wp.quatf), b: wp.array(dtype=wp.quatf), out: wp.ar
     out[i] = quat_error_magnitude(a[i], b[i])
 
 
+def test_euler_xyz_retains_rotation_at_both_pitch_poles():
+    quats = wp.array([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5]], dtype=wp.quatf, device="cpu")
+    angles = wp.map(warp_math.euler_xyz_from_quat, quats)
+    expected = np.array([[-1, 1, 0], [1, -1, 0]]) * (math.pi / 2)
+    np.testing.assert_allclose(angles.numpy(), expected, atol=1e-6)
+
+
 def test_quaternion_error_uses_xyzw_and_shortest_rotation():
     s = 2.0**-0.5
     identity = [0, 0, 0, 1]
@@ -172,7 +179,6 @@ def test_shared_math_ownership(source_checkout_root):
                     "isaaclab.assets",
                     "isaaclab.sensors",
                     "isaaclab_newton",
-                    "isaaclab_isaacsim",
                     "isaaclab_ov",
                     "newton",
                     "isaacsim",
@@ -190,7 +196,7 @@ def test_shared_math_ownership(source_checkout_root):
         "update_soft_joint_pos_limits",
         "shift_jacobian_com_to_origin",
     }
-    for backend in ("ov", "isaacsim", "newton"):
+    for backend in ("ov", "newton"):
         for relative in ("assets/kernels.py", "assets/articulation/kernels.py"):
             file = source / f"isaaclab_{backend}/isaaclab_{backend}" / relative
             assert not retired & {n.name for n in ast.parse(file.read_text()).body if isinstance(n, ast.FunctionDef)}
@@ -198,7 +204,7 @@ def test_shared_math_ownership(source_checkout_root):
     for relative, forbidden in (
         ("isaaclab/isaaclab/sensors/ray_caster/kernels.py", "quat_yaw_only"),
         (
-            "isaaclab_tasks_experimental/isaaclab_tasks_experimental/core/reorient/reorient_warp_env.py",
+            "isaaclab_tasks_experimental/isaaclab_tasks_experimental/deprecated/core/reorient/reorient_warp_env.py",
             "rotation_distance",
         ),
     ):

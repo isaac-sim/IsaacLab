@@ -14,12 +14,14 @@ import numpy as np
 
 from pxr import Usd
 
+from isaaclab import cloner
 from isaaclab.sim.usd_export.base_usd_exporter import UsdEdit
 from isaaclab.sim.usd_export.physx_usd_exporter import PhysxUsdExporter
 from isaaclab.sim.utils.queries import path_expr_to_glob
 
 from isaaclab_ov import tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView, _expand_env_pattern
+
+from ..views.ovphysx_view import OvPhysxView
 
 COLLIDER_TENSORS = {
     "material": TT.RIGID_BODY_SHAPE_FRICTION_AND_RESTITUTION,
@@ -35,8 +37,7 @@ LEGACY_JOINT_ATTRIBUTES = {
     "joint_dynamic_friction_coeff": ("physxJoint:jointFriction", "newton:friction"),
     "joint_viscous_friction_coeff": ("physxJoint:jointFriction", "newton:damping"),
 }
-"""Joint property -> the ``PhysxJointAPI`` attribute Isaac Lab migrates before OVPhysX loads the stage, and the
-Newton attribute the migration keeps instead."""
+"""Joint property -> the ``PhysxJointAPI`` attribute OVPhysX ignores, and the Newton attribute it reads instead."""
 
 NEWTON_JOINT_ATTRIBUTES = {
     "joint_armature": "newton:armature",
@@ -71,7 +72,7 @@ class UsdExporter(PhysxUsdExporter):
         return edits
 
     def _get_properties_to_restate(self, prim, axis):
-        # OVPhysX ignores PhysxJointAPI; Isaac Lab migrated its values into the stage the engine loaded.
+        # OVPhysX ignores PhysxJointAPI, so a live value behind a legacy attribute is restated where OVPhysX reads it.
         table = self._get_joint_attribute_table(axis)
         return {
             name
@@ -85,7 +86,7 @@ class UsdExporter(PhysxUsdExporter):
     def _open_engine_view(self, path_expr: str, articulation: bool):
         # Bound as the assets bind them: OVPhysX matches globs, one path per environment in environment order.
         pattern = path_expr_to_glob(re.sub(r"\{ENV_REGEX_NS\}", "*", path_expr))
-        paths = _expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
+        paths = cloner.path.expand_env_pattern(pattern, self.scene.sim.get_clone_plan())
         physx = self.scene.sim.backend_manager.get_physx_instance()
         view = OvPhysxView(physx, prim_paths=paths, device=self.scene.sim.device)
         try:

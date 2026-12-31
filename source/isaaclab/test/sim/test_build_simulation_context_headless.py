@@ -3,16 +3,26 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
+import functools
 
 import pytest
 
 from isaaclab.sim.simulation_cfg import SimulationCfg
 from isaaclab.sim.simulation_context import build_simulation_context
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def _default_ovphysx_cfg(monkeypatch):
+    """Default freshly constructed SimulationCfg instances inside build_simulation_context to OvPhysxCfg."""
+    monkeypatch.setattr(
+        "isaaclab.sim.simulation_context.SimulationCfg",
+        functools.partial(SimulationCfg, physics=OvPhysxCfg()),
+    )
 
 
 # each argument maps onto one cfg field, so every value is covered once with the others rotated
@@ -80,6 +90,7 @@ def test_build_simulation_context_cfg():
         gravity=gravity,
         device=device,
         dt=dt,
+        physics=OvPhysxCfg(),
     )
 
     # Pass only sim_cfg: gravity, device, dt all come from sim_cfg (kwargs ignored).

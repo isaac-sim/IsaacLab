@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 
+import newton
 import numpy as np
 import pytest
 import warp as wp
@@ -28,6 +29,35 @@ def test_viser_missing_dependency_propagates_import_error(monkeypatch):
     with pytest.raises(ModuleNotFoundError) as error:
         NewtonViewerViser()
     assert error.value.name == "viser"
+
+
+@pytest.mark.integration
+def test_viser_ground_grid_survives_repeated_updates_and_pose_changes():
+    """Real Viser grids accept NumPy/Warp inputs and retain their handles when updated."""
+    viewer = NewtonViewerViser(port=0, verbose=False)
+    try:
+        viewer.log_geo("/ground_mesh", newton.GeoType.PLANE, (2.0, 3.0, 1.0), 0.0, True)
+        xforms = np.array([[1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0]], dtype=np.float32)
+        scales = wp.array([[2.0, 3.0, 1.0]], dtype=wp.vec3, device="cpu")
+        viewer.log_instances("/ground", "/ground_mesh", xforms, scales, None, None)
+
+        grid = viewer.server.scene.get_handle_by_name("/ground/grid_0")
+        assert grid is not None and grid.visible
+        np.testing.assert_allclose(grid.position, (1.0, 2.0, 0.0))
+        assert (grid.width, grid.height) == (4.0, 9.0)
+
+        viewer.log_instances("/ground", "/ground_mesh", xforms, scales, None, None)
+        assert viewer.server.scene.get_handle_by_name("/ground/grid_0") is grid
+
+        xforms[0, 0] = 4.0
+        viewer.log_instances(
+            "/ground", "/ground_mesh", wp.array(xforms, dtype=wp.transform, device="cpu"), None, None, None
+        )
+        assert viewer.server.scene.get_handle_by_name("/ground/grid_0") is grid
+        np.testing.assert_allclose(grid.position, (4.0, 2.0, 0.0))
+        assert (grid.width, grid.height) == (2.0, 3.0)
+    finally:
+        viewer.close()
 
 
 def test_rerun_visualizer_is_deprecated():

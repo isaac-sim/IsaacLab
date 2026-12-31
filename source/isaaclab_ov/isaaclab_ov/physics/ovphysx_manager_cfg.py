@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import MISSING
-from typing import TYPE_CHECKING
+from dataclasses import MISSING, field
+from typing import TYPE_CHECKING, Literal
 
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim import BackendCfg
@@ -35,8 +35,14 @@ class OvPhysxBackendCfg(BackendCfg):
     device: str = MISSING
     """Normalized device: ``cpu`` or ``cuda:<index>``."""
 
+    use_environment_ids: bool = True
+    """Use native GPU clone IDs for isolation; disabled for composed USD policies."""
+
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Cooked-collider cache location, fixed by the first runtime created in the process."""
+
+    ovd_recording_capable: bool | None = None
+    """Set process-wide OVD recording capability, or inherit the SDK setting with ``None``."""
 
 
 @configclass
@@ -52,17 +58,11 @@ class OvPhysxCfg(PhysicsCfg):
 
     class_type = "{DIR}.ovphysx_manager:OvPhysxManager"
 
-    legacy_joint_friction_replacements: dict[str, tuple[float, float, float]] = {}
-    """Explicit migration values for legacy USD joint friction.
+    reload_stage_on_reset: bool = field(default=False, kw_only=True)
+    """Reload the stage on a non-soft reset after physics advances.
 
-    Keys are regular expressions matched against the complete joint name. Values are
-    ``(static effort, dynamic effort, viscous coefficient)`` in SI units: N or N*m,
-    and N*s/m or N*m*s/rad. These are calibrated replacement efforts, not converted
-    legacy coefficients. Static effort must be at least dynamic effort.
-
-    Only the private OVPhysX export is changed.
-    Authored modern friction takes precedence. Unmatched nonzero legacy friction still
-    raises an error; this mapping does not provide a global fallback for unknown assets.
+    Enable this for independent recording replays to clear solver contact history.
+    Reloading invalidates physics and camera bindings and requires exclusive access to the stage.
     """
 
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
@@ -73,6 +73,21 @@ class OvPhysxCfg(PhysicsCfg):
     later config does not relocate it. The runtime garbage collects the cache against a disk budget;
     deleting the directory reclaims the space immediately, and a system temporary directory may also be
     purged between boots.
+    """
+
+    disable_compiled_stage_cache: bool = field(default=False, kw_only=True)
+    """Bypass the OvPhysX compiled-stage cache when attaching the stage.
+
+    Defaults to False, which inherits the runtime setting.
+    This does not disable the cooked-collider cache.
+    """
+
+    ovd_recording_capable: bool | None = field(default=None, kw_only=True)
+    """Provision OVD recording capability at startup, without starting a capture.
+
+    The default (``None``) inherits the SDK setting, which is off in a fresh process.
+    The setting is shared by all native OVPhysX instances in a process. Changing it
+    requires full native runtime shutdown before creating the next instance.
     """
 
     enable_enhanced_determinism: bool = False
@@ -108,6 +123,27 @@ class OvPhysxCfg(PhysicsCfg):
 
     gpu_collision_stack_size: int = 2**26
     """GPU collision stack size in bytes."""
+
+    solver_type: Literal[0, 1] | None = None
+    """Scene solver: 0 for PGS or 1 for TGS. ``None`` preserves the stage value."""
+
+    min_position_iteration_count: int | None = None
+    """Lower bound on actor position iterations. ``None`` preserves the stage value."""
+
+    max_position_iteration_count: int | None = None
+    """Upper bound on actor position iterations. ``None`` preserves the stage value."""
+
+    min_velocity_iteration_count: int | None = None
+    """Lower bound on actor velocity iterations. ``None`` preserves the stage value."""
+
+    max_velocity_iteration_count: int | None = None
+    """Upper bound on actor velocity iterations. ``None`` preserves the stage value."""
+
+    friction_offset_threshold: float | None = None
+    """Contact distance for friction constraints [m]. ``None`` preserves the stage value."""
+
+    gpu_max_num_partitions: int | None = None
+    """Maximum GPU solver partitions. ``None`` preserves the stage value."""
 
     bounce_threshold_velocity: float | None = None
     """Relative contact velocity below which contacts do not bounce [m/s].

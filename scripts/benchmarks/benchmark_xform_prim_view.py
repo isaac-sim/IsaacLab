@@ -7,7 +7,6 @@
 
 Compares batched transform operation performance across:
 - Isaac Lab FrameView (USD backend) -- baseline
-- Isaac Lab FrameView (Fabric backend)
 - Isaac Lab FrameView (Newton backend)
 
 Usage:
@@ -38,8 +37,8 @@ from typing import Literal
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -69,12 +68,11 @@ class _NewtonSceneCfg(InteractiveSceneCfg):
 
 @torch.no_grad()
 def benchmark_frame_view(  # noqa: C901
-    api: Literal["isaaclab-usd", "isaaclab-fabric", "isaaclab-newton-site"],
+    api: Literal["isaaclab-usd", "isaaclab-newton-site"],
     num_iterations: int,
 ) -> tuple[dict[str, float], dict[str, torch.Tensor]]:
     """Benchmark get/set world/local poses for the given FrameView backend."""
-    # the view runtime classes import USD, which must load after Kit starts
-    from isaaclab_isaacsim.sim.views import FabricFrameView
+    # the view runtime classes import USD, which must load after the simulation launches
     from isaaclab_newton.sim.views import NewtonSiteFrameView
 
     from pxr import Gf
@@ -94,9 +92,8 @@ def benchmark_frame_view(  # noqa: C901
     if api == "isaaclab-newton-site":
         ctx = build_simulation_context(device=device, sim_cfg=sim_cfgs[api], add_ground_plane=True)
         sim = ctx.__enter__()
-        sim._app_control_on_stop_handle = None
         scene_cfg = _NewtonSceneCfg(num_envs=num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         stage = sim_utils.get_current_stage()
         for env_path in scene.env_prim_paths:
@@ -115,7 +112,6 @@ def benchmark_frame_view(  # noqa: C901
     else:
         sim_utils.create_new_stage()
         start_time = time.perf_counter()
-        use_fabric = api == "isaaclab-fabric"
         sim = sim_utils.SimulationContext(sim_cfgs[api])
         stage = sim_utils.get_current_stage()
 
@@ -127,10 +123,9 @@ def benchmark_frame_view(  # noqa: C901
 
         pattern = "/World/Env_.*/Object"
         start_time = time.perf_counter()
-        ViewClass = FabricFrameView if use_fabric else UsdFrameView
-        xform_view = ViewClass(pattern, device=device, validate_xform_ops=False)
+        xform_view = UsdFrameView(pattern, device=device, validate_xform_ops=False)
         timing_results["init"] = time.perf_counter() - start_time
-        cleanup = lambda: sim.clear_instance()  # noqa: E731
+        cleanup = sim.close
 
     num_prims = xform_view.count
     print(f"  {api} managing {num_prims} prims")
@@ -436,7 +431,6 @@ def main():
 
     apis = [
         ("isaaclab-usd", "Isaac Lab FrameView (USD)"),
-        ("isaaclab-fabric", "Isaac Lab FrameView (Fabric)"),
         ("isaaclab-newton-site", "Isaac Lab FrameView (Newton Site)"),
     ]
 
@@ -468,19 +462,15 @@ def main():
             print(f"  snakeviz {pf}")
         print()
 
-    sim_utils.SimulationContext.clear_instance()
-
 
 if __name__ == "__main__":
-    # each backend builds its own simulation context; the USD and Fabric views need Kit
+    # each backend builds its own simulation context
     sim_cfgs = {
         name: SimulationCfg(
             dt=1.0 / 60.0 if name == "isaaclab-newton-site" else 0.01,
-            device=args_cli.device,
-            use_fabric=name == "isaaclab-fabric",
-            physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "isaaclab-newton-site" else PhysxCfg(),
+            physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "isaaclab-newton-site" else OvPhysxCfg(),
         )
-        for name in ("isaaclab-usd", "isaaclab-fabric", "isaaclab-newton-site")
+        for name in ("isaaclab-usd", "isaaclab-newton-site")
     }
     with launch_simulation(sim_cfgs, args_cli):
         main()

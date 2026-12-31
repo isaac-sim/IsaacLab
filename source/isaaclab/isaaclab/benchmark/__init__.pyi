@@ -52,6 +52,8 @@ __all__ = [
     "StringMetadata",
     "TestPhase",
     "SCHEMA_VERSION",
+    "CameraResolution",
+    "CameraResolutionValidation",
     "CProfileFunction",
     "EnvironmentStepTiming",
     "Framework",
@@ -132,6 +134,8 @@ from .measurements import (
 )
 from .schema import (
     SCHEMA_VERSION,
+    CameraResolution,
+    CameraResolutionValidation,
     CProfileFunction,
     EnvironmentStepTiming,
     Framework,

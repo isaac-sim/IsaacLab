@@ -26,7 +26,9 @@ This feature can be enabled using the following command line arguments with
   positive.
 * ``--capture_env_sensors_interval``: interval between captured sensor frame windows in **per-episode**
   steps (default: ``2000``)
-* ``--capture_env_sensors_format``: output format, either ``tensorboard`` (default) or ``file``
+* ``--capture_env_sensors_format``: output format, either ``tensorboard`` (default), ``file``, or
+  ``logger``. ``logger`` is RSL-RL only: it sends the frames to the run's own logger (TensorBoard
+  or W&B), which records the latest frame of each sensor output once per training iteration
 
 Enabling sensor capture automatically enables camera rendering during training, the same as
 ``--video``, which slows down both startup and runtime performance. Sensor capture can also be used
@@ -65,7 +67,8 @@ The sensor capture feature wraps the training environment through ``wrap_sensor_
 * normalizes each output for display using :func:`~isaaclab.utils.images.normalize_camera_output_for_display`
   and tiles the selected views into a single image grid with
   :func:`~isaaclab.utils.images.make_camera_output_grid`
-* writes the grid to TensorBoard or to disk as a PNG, depending on ``--capture_env_sensors_format``
+* writes the grid to TensorBoard or to disk as a PNG, or adds it to the ``"images"`` entry of the
+  step info for RSL-RL to log, depending on ``--capture_env_sensors_format``
 
 Sensors with ``None`` for a given data type are skipped. Only tasks that define scene sensors with
 image-like outputs (such as camera-based RL environments) produce captured frames.

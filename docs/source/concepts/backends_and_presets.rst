@@ -65,8 +65,7 @@ To list the combinations each registered environment can launch, run:
 
 Each line lists a combination that passes configuration checks for a headless
 launch; ``[default]`` marks the task default. Some combinations are incompatible:
-OvPhysX and OVRTX cannot share a process with Isaac Sim / Kit, and tasks may impose
-other restrictions. Use ``--keyword`` to narrow the search; checking every
+tasks may impose restrictions. Use ``--keyword`` to narrow the search; checking every
 combination takes a few seconds per task.
 
 A task listed only with ``(defaults)`` uses its registered default
@@ -92,7 +91,7 @@ Choose a selector
      - Selects a renderer configuration for tasks that produce camera data.
    * - ``visualizer=NAME[,NAME,...]``
      - ``visualizer=newton``
-     - Selects interactive viewers; ``visualizer=none`` disables them.
+     - Selects interactive viewers. Omit for headless execution.
    * - ``presets=NAME[,NAME,...]``
      - ``presets=rgb``
      - Applies task-specific choices such as observation modes, camera layouts,
@@ -100,8 +99,7 @@ Choose a selector
 
 Task scripts also accept ``--physics NAME``, ``--renderer NAME``, and ``--visualizer NAME``
 (``--viz NAME``). These aliases select the same task presets and are consumed before runtime
-launch; ``--renderer`` never sets Kit's rendering mode. Explicit Kit settings belong in
-``--kit_args``. Explicit selections override script defaults; conflicting selections are errors.
+launch. Explicit selections override script defaults; conflicting selections are errors.
 
 Selectors can be combined. This command chooses Newton with the MuJoCo-Warp
 solver, the Newton Warp renderer, and RGB observations:
@@ -128,20 +126,16 @@ conventions:
 
    * - Name
      - Meaning
-   * - ``isaacsim_physx``
-     - Isaac Sim PhysX. Some tasks use this as their default. Deprecated in 3.1 and removed in 3.2 together with the
-       Kit path; selecting it emits a ``FutureWarning``. Use ``ovphysx`` or ``newton_mjwarp``.
    * - ``physx``
-     - Automatic PhysX-family selection. Isaac Sim PhysX is used when the
-       runtime needs Kit; a configured OvPhysX alternative can be used for
-       fully kit-less runs.
+     - PhysX physics. Another name for ``ovphysx``: a preset that declares ``ovphysx`` also
+       answers to ``physx``, so tasks declare only ``ovphysx``.
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver.
    * - ``newton_kamino``
      - Newton physics with the Kamino solver. Available for selected tasks
        and compatible assets.
    * - ``ovphysx``
-     - OvPhysX for supported tasks running without Kit.
+     - OvPhysX for supported tasks.
 
 .. list-table:: Renderer presets
    :widths: 30 70
@@ -149,13 +143,8 @@ conventions:
 
    * - Name
      - Meaning
-   * - ``isaacsim_rtx``
-     - Isaac Sim RTX renderer. Deprecated in 3.1 and removed in 3.2 together with the Kit path; selecting it emits a
-       ``FutureWarning``. Use ``ovrtx`` or ``newton_renderer``.
    * - ``rtx``
-     - Automatic RTX-family selection. Isaac Sim RTX is used when physics,
-       visualization, livestreaming, or another runtime choice requires Kit;
-       otherwise OVRTX is used for a fully kit-less run.
+     - RTX renderer. Selects OVRTX.
    * - ``newton_warp``
      - Newton Warp renderer. This is the default for tasks that use the
        multi-backend renderer preset.
@@ -163,21 +152,8 @@ conventions:
      - Newton renderer ray traced in hardware with OptiX. Requires an RTX GPU and the
        ``optix`` extra.
    * - ``ovrtx``
-     - OVRTX renderer for runs without Kit.
+     - OVRTX renderer.
 
-.. deprecated:: 3.1
-   The ``isaaclab_physx`` package was renamed to ``isaaclab_isaacsim``, because it holds the Isaac Sim integration
-   (PhysX physics, Isaac RTX rendering and app launch). Replace ``isaaclab_physx`` with ``isaaclab_isaacsim`` in
-   imports, for example ``from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg``. The old name still imports
-   and emits a ``DeprecationWarning``; it is removed in 3.2. The ``isaacsim_physx`` and ``isaacsim_rtx`` selectors keep
-   their names.
-
-   ``isaaclab_isaacsim`` is the Kit path, so the package itself is deprecated in 3.1 and removed in 3.2 together
-   with the Kit visualizer and those selectors. Launching Kit emits a ``FutureWarning`` that lists why it is needed
-   (livestreaming and XR, which have no replacement yet, do not warn). Use ``isaaclab_newton`` or ``isaaclab_ov`` for
-   Kit-free runs.
-
-Automatic selectors such as ``physics=physx`` and ``renderer=rtx`` are opt-in.
 Defaults are concrete so that running a task without selectors is predictable.
 A solver is not a separate backend: ``newton_mjwarp`` and ``newton_kamino``
 both use Newton but configure different solvers.
@@ -225,24 +201,17 @@ For a multi-backend task, the preset wrapper belongs in
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab.sim import SimulationCfg
    from isaaclab.utils import configclass
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_isaacsim.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
 
    @configclass
    class PhysicsCfg(PresetCfg):
-       isaacsim_physx = PhysxCfg()
        ovphysx = OvPhysxCfg()
-       physx = PhysxAutoCfg(
-           isaacsim_physx=isaacsim_physx,
-           ovphysx=ovphysx,
-       )
-       default = isaacsim_physx
+       default = ovphysx
        newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
 
 
@@ -292,8 +261,7 @@ They select a backend key, then locate its implementation by module path:
    backend requires setting this class attribute on its manager.
 2. The factory module path determines the backend module path. For example,
    ``isaaclab.assets.articulation`` maps to
-   ``isaaclab_isaacsim.assets.articulation``,
-   ``isaaclab_newton.assets.articulation``, or
+   ``isaaclab_newton.assets.articulation`` or
    ``isaaclab_ov.assets.articulation``. The OvPhysX backend key uses the shared
    ``isaaclab_ov`` integration package.
 3. The factory lazily imports the backend module and caches the implementation
@@ -301,15 +269,15 @@ They select a backend key, then locate its implementation by module path:
 
 .. code-block:: text
 
-    User code: Articulation(cfg)
+    User code: Articulation(cfg, sim)
         │
         ▼
     FactoryBase.__new__()
         │
-        ├─ _get_backend()       → "physx", "newton", or "ovphysx"
+        ├─ _get_backend()       → "newton" or "ovphysx"
         │    (reads SimulationContext.backend_manager)
         │
-        ├─ _get_module_name()   → "isaaclab_isaacsim.assets.articulation"
+        ├─ _get_module_name()   → "isaaclab_newton.assets.articulation"
         │    (OvPhysX maps to the shared isaaclab_ov package)
         │
         ├─ importlib.import_module()
@@ -345,7 +313,7 @@ configurations and applies launch options. Scene construction and updates follow
    state write does not require a new physics step. Matching native formats are borrowed;
    consumers reuse conversions for an unchanged publication.
 
-Camera-backed views and recordings borrow a camera's output; the camera owns its render product
+Camera-backed views and recordings borrow a camera's output; the camera owns its render products
 and buffers, while the simulation owns the renderer. Closing a window leaves its borrowed camera
 alive. Native GL perspective views instead render published scene state directly. Teleop and XR
 retain bound host Fabric matrices for pose reads; they do not copy poses through GPU buffers.
@@ -479,8 +447,7 @@ Native engine access boundary
 The portable interfaces define the stable API boundary. Advanced code can use
 each engine's native low-level data API, but those APIs intentionally keep their
 own ownership and synchronization semantics. See the backend guides for
-:ref:`PhysX typed views <physx-native-access>`,
-:ref:`Newton model and state arrays <newton-native-access>`, and
+:ref:`Newton model and state arrays <newton-native-access>` and
 :ref:`OvPhysX tensor bindings <ovphysx-native-access>`.
 
 Design principles

@@ -10,21 +10,18 @@ Imports the shared contract tests and provides the USD-specific
 prim ordering, and xformOp standardization.
 """
 
-from isaaclab.test.utils import launch_test_simulation, resolve_test_sim_device
+import pytest
+import torch
+import warp as wp
+from frame_view_contract_utils import *  # noqa: F401, F403
+from frame_view_contract_utils import CHILD_OFFSET, ViewBundle
 
-launch_test_simulation()
+from pxr import Gf, UsdGeom
 
-import pytest  # noqa: E402
-import torch  # noqa: E402
-import warp as wp  # noqa: E402
-from frame_view_contract_utils import *  # noqa: F401, F403, E402
-from frame_view_contract_utils import CHILD_OFFSET, ViewBundle  # noqa: E402
-
-from pxr import Gf, UsdGeom  # noqa: E402
-
-import isaaclab.sim as sim_utils  # noqa: E402
-from isaaclab.sim.views import UsdFrameView as FrameView  # noqa: E402
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR  # noqa: E402
+import isaaclab.sim as sim_utils
+from isaaclab.sim.views import UsdFrameView as FrameView
+from isaaclab.test.utils import resolve_test_sim_device
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 pytestmark = [pytest.mark.integration, pytest.mark.isaacsim_ci]
 PARENT_POS = (0.0, 0.0, 1.0)
@@ -38,7 +35,8 @@ def test_setup_teardown():
     sim_utils.create_new_stage()
     yield
     sim_utils.clear_stage()
-    sim_utils.SimulationContext.clear_instance()
+    for sim in sim_utils.SimulationContext.open_simulations():
+        sim.close()
 
 
 # ------------------------------------------------------------------

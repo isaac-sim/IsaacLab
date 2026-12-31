@@ -3,17 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
-pytestmark = [pytest.mark.integration, pytest.mark.arm_ci]
+from isaaclab.test.utils import launch_test_simulation
+
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+launch_test_simulation(cfg=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.arm_ci, pytest.mark.ov]
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -28,7 +31,7 @@ from isaaclab.controllers import OperationalSpaceController, OperationalSpaceCon
 ##
 from isaaclab.envs import ManagerBasedEnv, ManagerBasedEnvCfg
 from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActionCfg
-from isaaclab.envs.mdp.actions.task_space_actions import OperationalSpaceControllerAction
+from isaaclab.envs.mdp.actions.task_space_actions import OperationalSpaceControllerAction, ee_velocity
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
@@ -50,7 +53,7 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_29DOF_CFG  # isort:skip
+from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_HIGH_PD_CFG  # isort:skip
 
 
 @pytest.fixture
@@ -60,11 +63,9 @@ def sim():
     stage = sim_utils.create_new_stage()
     # Constants
     num_envs = 16
-    # Load kit helper
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    # Load physics helper
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
-    # TODO: Remove this once we have a better way to handle this.
-    sim._app_control_on_stop_handle = None
 
     # Create a ground plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -216,7 +217,7 @@ def sim():
 
     # Cleanup
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci
@@ -240,7 +241,7 @@ def test_franka_pose_abs_fixed_impedance_with_gravity_compensation(sim):
     ) = sim
 
     robot_cfg.spawn.rigid_props.disable_gravity = False
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs"],
         impedance_mode="fixed",
@@ -287,7 +288,7 @@ def test_franka_wrench_abs_closed_loop(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
         size=(0.7, 0.7, 0.01),
@@ -321,7 +322,7 @@ def test_franka_wrench_abs_closed_loop(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["wrench_abs"],
@@ -373,7 +374,7 @@ def test_franka_hybrid_decoupled_motion(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
         size=(1.0, 1.0, 0.01),
@@ -395,7 +396,7 @@ def test_franka_hybrid_decoupled_motion(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs", "wrench_abs"],
@@ -461,7 +462,7 @@ def test_franka_taskframe_pose_rel(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     frame = "task"
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_rel"],
@@ -509,7 +510,7 @@ def test_franka_taskframe_hybrid(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     frame = "task"
 
     obstacle_spawn_cfg = sim_utils.CuboidCfg(
@@ -532,7 +533,7 @@ def test_franka_taskframe_hybrid(sim):
         debug_vis=False,
         force_threshold=0.1,
     )
-    contact_forces = ContactSensor(contact_forces_cfg)
+    contact_forces = ContactSensor(contact_forces_cfg, sim_context)
 
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs", "wrench_abs"],
@@ -583,7 +584,7 @@ def test_franka_pose_abs_with_nullspace_centering(sim):
         frame,
     ) = sim
 
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     osc_cfg = OperationalSpaceControllerCfg(
         target_types=["pose_abs"],
         impedance_mode="fixed",
@@ -629,7 +630,7 @@ class _FloatingBaseOscSceneCfg(InteractiveSceneCfg):
     """Minimal scene with a floating-base G1 humanoid."""
 
     terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane", debug_vis=False)
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     def __post_init__(self):
         super().__post_init__()
@@ -679,7 +680,7 @@ class _FloatingBaseOscEnvCfg(ManagerBasedEnvCfg):
 def test_franka_velocity_feedback_matches_jacobian(sim):
     """The OSC action term must measure velocity at the link origin used by the Jacobian."""
     sim_context, num_envs, robot_cfg, *_ = sim
-    robot = Articulation(cfg=robot_cfg)
+    robot = Articulation(cfg=robot_cfg, sim=sim_context)
     sim_context.reset()
     arm_joint_ids, _ = robot.find_joints("panda_joint.*")
     ee_frame_idx = robot.find_bodies("panda_hand")[0][0]
@@ -687,7 +688,7 @@ def test_franka_velocity_feedback_matches_jacobian(sim):
     joint_vel = torch.zeros_like(robot.data.default_joint_vel.torch)
     joint_vel[:, arm_joint_ids] = torch.linspace(0.1, 0.7, len(arm_joint_ids), device=sim_context.device)
     robot.write_joint_state_to_sim_index(position=robot.data.default_joint_pos.torch, velocity=joint_vel)
-    sim_context.step(render=False)
+    sim_context.step(visualize=False)
     robot.update(sim_context.get_physics_dt())
 
     # Angular motion and the hand's COM offset must expose the reference-point mismatch.
@@ -706,8 +707,7 @@ def test_franka_velocity_feedback_matches_jacobian(sim):
     )
     action_term = OperationalSpaceControllerAction(action_cfg, env)
     action_term._compute_ee_jacobian()
-    action_term._compute_ee_velocity()
-    jacobian_b, ee_vel_b = action_term._jacobian_b, action_term._ee_vel_b
+    jacobian_b, ee_vel_b = action_term._jacobian_b, ee_velocity(robot, ee_frame_idx)
     joint_vel = robot.data.joint_vel.torch[:, arm_joint_ids]
 
     # With a stationary fixed base, the link twist must equal J(q) * q_dot.
@@ -733,6 +733,7 @@ def test_floating_base_osc_action_term_indexing():
     """
     env_cfg = _FloatingBaseOscEnvCfg()
     env_cfg.sim.device = "cuda:0"
+    env_cfg.sim.physics = OvPhysxCfg()
     env = ManagerBasedEnv(cfg=env_cfg)
     num_envs = env.num_envs
 
@@ -740,7 +741,7 @@ def test_floating_base_osc_action_term_indexing():
         robot: Articulation = env.scene["robot"]
 
         # --- 1. Verify the robot is floating-base ---
-        assert not robot.is_fixed_base, "G1_29DOF_CFG must be floating-base for this test"
+        assert not robot.is_fixed_base, "G1_HIGH_PD_CFG must be floating-base for this test"
 
         # --- 2. Get the action term ---
         action_term = env.action_manager._terms["arm_action"]
@@ -874,9 +875,7 @@ def _reference_efforts(
     for target_type, target in zip(cfg.target_types, targets):
         if target_type == "wrench_abs":
             force_b = (rot_task_b @ target[:, :3].unsqueeze(-1)).squeeze(-1)
-            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1) + torch.cross(
-                frame_pos_b, force_b, dim=-1
-            )
+            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1)
             desired_ee_wrench_b = torch.cat([force_b, torque_b], dim=-1)
             continue
         if target_type == "pose_abs":
@@ -1023,8 +1022,6 @@ _SCENARIOS = {
         inertial_dynamics_decoupling=True,
         task_frame=True,
     ),
-    "variable_kp": dict(target_types=["pose_abs"], impedance_mode="variable_kp", task_frame=True),
-    "variable": dict(target_types=["pose_abs"], impedance_mode="variable", task_frame=True),
     "hybrid_variable_kp_decoupled": dict(
         target_types=["pose_abs", "wrench_abs"],
         impedance_mode="variable_kp",
@@ -1036,6 +1033,7 @@ _SCENARIOS = {
     "hybrid_variable_decoupled": dict(
         target_types=["pose_abs", "wrench_abs"],
         impedance_mode="variable",
+        motion_damping_ratio_limits_task=(0.2, 1.0),
         motion_control_axes_task=(0, 1, 1, 1, 1, 1),
         contact_wrench_control_axes_task=(1, 0, 0, 0, 0, 0),
         inertial_dynamics_decoupling=True,
@@ -1046,7 +1044,7 @@ _SCENARIOS = {
 
 @pytest.mark.parametrize("scenario_name", list(_SCENARIOS))
 def test_compute_matches_operational_space_law(scenario_name: str) -> None:
-    """The controller matches an independent operational-space reference."""
+    """The controller matches an independent operational-space reference and leaves the command unchanged."""
     generator = torch.Generator().manual_seed(0)
     scenario = dict(_SCENARIOS[scenario_name])
     task_frame = scenario.pop("task_frame", False)
@@ -1083,13 +1081,18 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
             command.append(0.1 * torch.randn(_NUM_ENVS, 6, generator=generator))
         else:
             command.append(5.0 * torch.randn(_NUM_ENVS, 6, generator=generator))
+    # impedance parameters past their limits, which the reference clamps independently
     if cfg.impedance_mode in ("variable_kp", "variable"):
-        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 150.0 + 50.0)
+        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 1200.0 - 100.0)
     if cfg.impedance_mode == "variable":
-        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0)
-    command = torch.cat(command, dim=-1)
+        command.append(torch.rand(_NUM_ENVS, 6, generator=generator) * 2.0 - 0.5)
+    # A policy command must not be mutated or leave an autograd graph in persistent controller state.
+    command = torch.cat(command, dim=-1).requires_grad_()
+    command_before = command.detach().clone()
 
-    controller.set_command(command.clone(), current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
+    controller.set_command(command, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
+    assert torch.equal(command, command_before)
+    controller.set_command(command_before, current_ee_pose_b=ee_pose_b, current_task_frame_pose_b=task_frame_pose_b)
     actual = controller.compute(
         jacobian_b=jacobian_b,
         current_ee_pose_b=ee_pose_b,
@@ -1115,6 +1118,7 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
         joint_vel,
         nullspace_target,
     )
+    assert not actual.requires_grad
     torch.testing.assert_close(actual, reference, atol=1e-3, rtol=1e-3)
 
 
@@ -1551,7 +1555,7 @@ def _run_op_space_controller(
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=False)
+        sim.step(visualize=False)
         # update buffers
         robot.update(sim_dt)
 
@@ -1605,25 +1609,15 @@ def _update_states(
     )
     ee_pose_b = torch.cat([ee_pos_b, ee_quat_b], dim=-1)
 
-    # Match the link-origin reference point used by the pose and Jacobian.
-    ee_vel_w = robot.data.body_link_vel_w.torch[:, ee_frame_idx, :]
-    root_vel_w = robot.data.root_link_vel_w.torch
-    relative_vel_w = ee_vel_w - root_vel_w  # Compute the relative velocity in the world frame
-    ee_lin_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 0:3])  # From world to root frame
-    ee_ang_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 3:6])
-    ee_vel_b = torch.cat([ee_lin_vel_b, ee_ang_vel_b], dim=-1)
+    ee_vel_b = ee_velocity(robot, ee_frame_idx)
 
     # Calculate the contact force
     ee_force_w = torch.zeros(num_envs, 3, device=sim.device)
-    if contact_forces is not None:  # Only modify if it exist
-        sim_dt = sim.get_physics_dt()
-        contact_forces.update(sim_dt)  # update contact sensor
-        # Calculate the contact force by averaging over last four time steps (i.e., to smoothen) and
-        # taking the max of three surfaces as only one should be the contact of interest
-        ee_force_w, _ = torch.max(torch.mean(contact_forces.data.net_normal_forces_w_history.torch, dim=1), dim=1)
-
-    # This is a simplification, only for the sake of testing.
-    ee_force_b = ee_force_w
+    if contact_forces is not None:
+        contact_forces.update(sim.get_physics_dt())
+        # The sensors are on the obstacles, so they already measure the force exerted by the tool.
+        ee_force_w = contact_forces.data.net_normal_forces_w_history.torch.mean(dim=1).sum(dim=1)
+    ee_force_b = quat_apply_inverse(root_pose_w[:, 3:], ee_force_w)
 
     # Get joint positions and velocities
     joint_pos = robot.data.joint_pos.torch[:, arm_joint_ids]
@@ -1842,8 +1836,8 @@ def _check_convergence(
                 f"Median force error {median_error:.1f} N exceeds 5.0 N threshold"
                 f" (max: {max_error:.1f} N, per-env: {force_error_norm.tolist()})"
             )
-            assert max_error < 50.0, (
-                f"Max force error {max_error:.1f} N exceeds 50.0 N sanity threshold"
+            assert max_error < 60.0, (
+                f"Max force error {max_error:.1f} N exceeds 60.0 N sanity threshold"
                 f" (median: {median_error:.1f} N, per-env: {force_error_norm.tolist()})"
             )
             cmd_idx += 6

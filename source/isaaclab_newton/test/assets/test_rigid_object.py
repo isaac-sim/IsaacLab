@@ -11,9 +11,9 @@
 Every environment holds a rigid-object cube and a three-cube collection, all locally spawned shapes. The cube
 also stands beside the collection as an unrelated rigid body, so the collection view must select exactly its
 configured bodies. Scene gravity is off; a test that needs gravity applies it to every world for its own duration.
-Configurations that fail initialization, VBD state publication, and the single-instance cases build their own
-scenes. Only one simulation context can be alive, so those tests come first and fail if selected after a
-shared-scene test.
+Configurations that fail initialization, VBD state publication, the single-instance cases, and the MJWarp and Kamino
+external-wrench response build their own scenes. Only one simulation context can be alive, so those tests come first
+and fail if selected after a shared-scene test.
 """
 
 from isaaclab_newton.physics import NewtonCfg
@@ -35,7 +35,7 @@ import torch
 import warp as wp
 from isaaclab_newton.assets import RigidObject, RigidObjectCollection
 from isaaclab_newton.cloner import newton_builder_world_hook
-from isaaclab_newton.physics import VBDSolverCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, VBDSolverCfg
 from newton import ModelFlags
 from newton_test_utils import env_origins, local_usd, newton_sim_cfg, spawn_assets, world_gravity
 
@@ -59,19 +59,19 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 _GRAVITY = (0.0, 0.0, -9.81)
 
 
-def _cube_cfg(height: float = 1.0) -> RigidObjectCfg:
-    """Return a dynamic unit-mass cube with a collider."""
+def _cube_cfg(height: float = 1.0, *, mass: float = 1.0) -> RigidObjectCfg:
+    """Return a dynamic cube with a collider."""
     return RigidObjectCfg(
         prim_path="/World/Env_[^/]*/Object",
         spawn=sim_utils.CuboidCfg(
             size=(0.2, 0.2, 0.2),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-            mass_props=sim_utils.MassCfg(mass=1.0),
+            mass_props=sim_utils.MassCfg(mass=mass),
             collision_props=sim_utils.UsdPhysicsCollisionCfg(),
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -3.0, height)),
@@ -132,7 +132,7 @@ def test_vbd_root_state_tracks_integrated_body(device: str, state_owner: str) ->
         ),
     )
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        cube_object = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube_object = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
 
         initial_height = cube_object.data.root_link_pose_w.torch[0, 2].item()
@@ -164,7 +164,7 @@ def test_heading_tracks_a_spin_between_substeps_and_across_outer_graph_replays(d
     """Derived data read by a state-force callback or after an outer graph replay follows the integrated state."""
     num_substeps, yaw_rate = 3, 0.5
     with build_simulation_context(sim_cfg=newton_sim_cfg(device, num_substeps=num_substeps)) as sim:
-        cube = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
         velocity = torch.zeros_like(cube.data.default_root_vel.torch)
         velocity[:, 5] = yaw_rate
@@ -225,9 +225,9 @@ def test_initialization_rejects_non_rigid_body_prims(api: str) -> None:
                 builder.add_shape_sphere(body, radius=0.01)
 
             with newton_builder_world_hook(add_nested_body):
-                cube_object = spawn_assets({"cube": cube_cfg}, num_envs=1)["cube"]
+                cube_object = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
         else:
-            cube_object = spawn_assets({"cube": cube_cfg}, num_envs=1)["cube"]
+            cube_object = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(cube_object) < 10
@@ -241,7 +241,7 @@ def test_initialization_rejects_non_rigid_body_prims(api: str) -> None:
 def test_single_instance_initialization_and_root_state_write(device: str) -> None:
     """A single rigid object initializes with singleton buffers and reads a root state write back without a step."""
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        cube_object = spawn_assets({"cube": _cube_cfg()}, num_envs=1)["cube"]
+        cube_object = spawn_assets(sim, {"cube": _cube_cfg()}, num_envs=1)["cube"]
         sim.reset()
         assert cube_object.is_initialized
         assert cube_object.num_instances == 1
@@ -268,7 +268,7 @@ def test_single_instance_initialization_and_root_state_write(device: str) -> Non
 def test_collection_initialization_with_no_rigid_body() -> None:
     """Test that initialization fails when no rigid body is found at the provided prim path."""
     with build_simulation_context(sim_cfg=newton_sim_cfg("cpu")) as sim:
-        object_collection = spawn_assets({"collection": _collection_cfg(2, rigid=False)}, num_envs=1)["collection"]
+        object_collection = spawn_assets(sim, {"collection": _collection_cfg(2, rigid=False)}, num_envs=1)["collection"]
 
         # Check that the framework doesn't hold excessive strong references.
         assert sys.getrefcount(object_collection) < 10
@@ -281,7 +281,7 @@ def test_collection_initialization_with_no_rigid_body() -> None:
 def test_collection_single_instance_initialization(device: str) -> None:
     """A singleton collection keeps working after repeated hard resets without accumulating callbacks."""
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        object_collection = spawn_assets({"collection": _collection_cfg(1)}, num_envs=1)["collection"]
+        object_collection = spawn_assets(sim, {"collection": _collection_cfg(1)}, num_envs=1)["collection"]
         sim.reset()
         assert object_collection.is_initialized
         assert object_collection.num_instances == 1
@@ -305,7 +305,7 @@ def test_collection_single_instance_initialization(device: str) -> None:
             velocity[..., 0] = 0.5
             object_collection.write_body_pose_to_sim_index(body_poses=pose)
             object_collection.write_body_velocity_to_sim_index(body_velocities=velocity)
-            sim.step(render=False)
+            sim.step(visualize=False)
             object_collection.update(sim.cfg.dt)
             pose[..., 0] += 0.5 * sim.cfg.dt
             torch.testing.assert_close(object_collection.data.body_link_pose_w.torch, pose)
@@ -340,12 +340,56 @@ def test_files_with_differently_nested_bodies_share_one_view(tmp_path: Path) -> 
     scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=1.0)
     scene_cfg.object = RigidObjectCfg(prim_path="{ENV_REGEX_NS}/Object", spawn=spawn_cfg)
     with build_simulation_context(sim_cfg=newton_sim_cfg("cpu")) as sim:
-        rigid_object = InteractiveScene(scene_cfg)["object"]
+        rigid_object = InteractiveScene(scene_cfg, sim)["object"]
         sim.reset()
         assert rigid_object.num_instances == 2
         assert rigid_object.body_names == ["Object"]
         # sequential cloning gives environment i the i-th file, so each row carries its own file's body
         assert rigid_object.data.body_mass.torch.flatten().tolist() == pytest.approx(masses)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+@pytest.mark.parametrize("solver_cfg_cls", [None, KaminoPADMMSolverCfg], ids=["mjwarp", "kamino"])
+def test_external_wrench_matches_newton_euler(device: str, solver_cfg_cls: type[KaminoPADMMSolverCfg] | None) -> None:
+    """A wrench at the COM of a free cube gives ``a = F / m`` and ``alpha = tau / I``.
+
+    The cube starts yawed by 90 degrees, so body X points along world Y. Starting from rest in each frame,
+    one step gives the linear and angular velocity changes directly from the accelerations.
+    """
+    mass, size = 2.0, 0.2
+    inertia = mass * size**2 / 6.0  # solid cube about any axis through its center [kg m^2]
+    force_in, torque_in = 4.0, 0.01  # [N], [N m]
+    cube_cfg = _cube_cfg(mass=mass)
+    cube_cfg.init_state.rot = (0.0, 0.0, 2.0**-0.5, 2.0**-0.5)
+    solver_cfg = solver_cfg_cls() if solver_cfg_cls is not None else None
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, solver_cfg=solver_cfg)) as sim:
+        cube = spawn_assets(sim, {"cube": cube_cfg}, num_envs=1)["cube"]
+        sim.reset()
+
+        forces = torch.tensor([[[force_in, 0.0, 0.0]]], device=device)
+        torques = torch.tensor([[[torque_in, 0.0, 0.0]]], device=device)
+        dt = sim.get_physics_dt()
+        for is_global, axis in ((True, (1.0, 0.0, 0.0)), (False, (0.0, 1.0, 0.0))):
+            cube.write_root_pose_to_sim_index(root_pose=cube.data.default_root_pose.torch)
+            cube.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(cube.data.default_root_vel.torch))
+            cube.reset()
+            positions = cube.data.body_com_pos_w.torch if is_global else None
+            cube.permanent_wrench_composer.set_forces_and_torques_index(
+                forces=forces, torques=torques, positions=positions, is_global=is_global
+            )
+            cube.write_data_to_sim()
+            sim.step()
+            cube.update(sim.cfg.dt)
+
+            axis_w = torch.tensor(axis, device=device)
+            for name, velocity, acceleration in (
+                ("linear", cube.data.root_com_lin_vel_w, force_in / mass),
+                ("angular", cube.data.root_com_ang_vel_w, torque_in / inertia),
+            ):
+                label = f"{name} velocity, {'world' if is_global else 'body'}-frame wrench"
+                torch.testing.assert_close(
+                    velocity.torch[0], axis_w * acceleration * dt, atol=5e-6, rtol=1e-3, msg=lambda m: f"{label}: {m}"
+                )
 
 
 ##
@@ -399,12 +443,13 @@ def shared_scene(request: pytest.FixtureRequest) -> Iterator[_Scene]:
     device = request.param
     with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
         assets = spawn_assets(
+            sim,
             {
                 "cube": _cube_cfg(),
                 "collection": _collection_cfg(
                     _NUM_CUBES, object_paths=("Object_0", "RobotLeft/Body", "RobotRight/Body")
                 ),
-            }
+            },
         )
         sim.reset()
         yield _Scene(
@@ -850,7 +895,7 @@ def test_body_link_pose_w_fresh_after_root_pose_write(scene: _Scene) -> None:
     cube_object = scene.cube
     num_cubes = cube_object.num_instances
 
-    # Step once so that _sim_timestamp > 0 and caches are primed.
+    # Step once to prime the caches.
     scene.step()
 
     for writer in ("link_pose_to_sim_index", "link_pose_to_sim_mask", "com_pose_to_sim_index", "com_pose_to_sim_mask"):
@@ -1015,8 +1060,9 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         gravity[..., 2] = -9.81
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)
 
-        # An environment update may span multiple physics steps under Newton decimation.
-        scene.sim.step()
+        # Skipping an asset update must not average in the earlier zero-gravity step.
+        with world_gravity((0.0, 0.0, 0.0)):
+            scene.sim.step()
         scene.sim.step()
         object_collection.update(2 * scene.sim.cfg.dt)
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)
@@ -1044,6 +1090,29 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         expected_per_env = torch.nn.functional.normalize(new_gravity, dim=-1)
         expected = expected_per_env.unsqueeze(1).expand(-1, num_cubes, -1).contiguous()
         torch.testing.assert_close(object_collection.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_velocity_write_restarts_body_acceleration(scene: _Scene) -> None:
+    """A sideways velocity push and a stop both leave gravity as the sole acceleration."""
+    cube, collection = scene.cube, scene.collection
+    env_ids = torch.tensor([1], device=scene.device)
+    with world_gravity(_GRAVITY):
+        scene.step(5)
+        velocity = cube.data.root_vel_w.torch[env_ids]
+        velocity[:, 0] += 2.0
+        cube.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
+        collection.write_body_com_velocity_to_sim_index(
+            body_velocities=torch.zeros(1, 1, 6, device=scene.device),
+            env_ids=env_ids,
+            body_ids=torch.tensor([1], device=scene.device),
+        )
+        scene.step()
+    torch.testing.assert_close(cube.data.root_vel_w.torch[env_ids, 0], velocity[:, 0])
+    for asset in (cube, collection):
+        acceleration = asset.data.body_com_acc_w.torch
+        expected = torch.zeros_like(acceleration)
+        expected[..., 2] = -9.81
+        torch.testing.assert_close(acceleration, expected, atol=1e-4, rtol=1e-5)
 
 
 def test_object_state_properties(scene: _Scene) -> None:

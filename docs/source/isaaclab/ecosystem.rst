@@ -16,8 +16,7 @@ runtimes. Choose the combination your task needs. See
 Modular Multi-Backend Physics and Rendering
 -------------------------------------------
 
-Isaac Lab supports two physics backends, with PhysX support available through either a Kit-based
-Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementation.
+Isaac Lab supports two physics backends: Newton and OvPhysX, a standalone PhysX implementation.
 
 .. list-table::
    :header-rows: 1
@@ -33,13 +32,9 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
        paths
      - Task and feature coverage varies by solver, and changing solvers can require retuning
    * - **OvPhysX**
-     - Kit-less PhysX workflows
-     - PhysX SDK available through a standalone runtime and can pair with kit-less OVRTX rendering
-     - Cannot be mixed together with Isaac Sim workflows
-   * - **Isaac Sim PhysX**
-     - Isaac Sim workflows that require full Kit integration
-     - PhysX SDK through Isaac Sim and Kit
-     - Requires the larger Isaac Sim and Kit runtime
+     - PhysX workflows
+     - PhysX SDK available through a standalone runtime and can pair with OVRTX rendering
+     - Requires the optional ``ovphysx`` runtime
 
 .. raw:: html
 
@@ -48,7 +43,7 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
    </video>
 
 Additionally, Isaac Lab provides multiple rendering options through the Newton Tiled Camera sensor and
-RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isaac Sim RTX.
+RTX, available as a standalone library OvRTX.
 
 .. list-table::
    :header-rows: 1
@@ -68,12 +63,8 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
      - Provides higher throughput minimal mode; supports photo-real rendering and can be combined
        with Newton or OvPhysX without requiring Isaac Sim
      - Requires the optional ``ovrtx`` runtime; may require higher VRAM for high fidelity rendering
-   * - **Isaac RTX**
-     - Isaac Sim-based workflows that require full RTX fidelity and the broadest sensor-output coverage
-     - Provides higher throughput minimal mode and photo-real rendering integrated with PhysX, Kit, and the Isaac Sim toolchain
-     - Requires the larger Isaac Sim and Kit runtime
 
-.. grid:: 1 1 3 3
+.. grid:: 1 1 2 2
    :gutter: 2
 
    .. grid-item-card:: Newton Tiled Camera
@@ -91,14 +82,6 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
          :width: 100%
 
       Kit-less RTX materials, lighting, and camera outputs.
-
-   .. grid-item-card:: Isaac RTX
-
-      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_isaac_rtx.webp
-         :alt: Material spheres rendered with Isaac RTX in Isaac Sim
-         :width: 100%
-
-      Full RTX fidelity and camera-output coverage in Isaac Sim.
 
 See :ref:`renderer-visual-comparison` for the complete output gallery.
 
@@ -140,16 +123,6 @@ for more examples.
       The SO-101 tutorial trains a state teacher and distills it into a wrist-camera policy for
       vial placement. See the :doc:`SO-101 tutorial </source/isaaclab/tutorial>`.
 
-   .. grid-item-card:: Robot cable manipulation
-
-      .. raw:: html
-
-         <video autoplay loop muted playsinline preload="metadata" aria-label="A Rizon robot uses a Sharpa hand to manipulate an RJ45 cable" style="width:100%;">
-           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/demos/rizon_sharpa_rj45_gb300.mp4" type="video/mp4">
-         </video>
-
-      A Rizon robot and Sharpa hand demonstrate contact-rich manipulation of an RJ45 cable.
-
    .. grid-item-card:: Robot teapot manipulation
 
       .. raw:: html
@@ -171,7 +144,7 @@ learning applications on top of a simulator. An analogous example is `RoboSuite`
 built on top of `MuJoCo`_ for fixed-base manipulation. Other examples include
 `MuJoCo Playground`_ (built on `MJX`_) and Isaac Gym (built on `PhysX`_).
 
-Isaac Lab's shared interfaces cover the Newton, Kit-based PhysX, and OvPhysX backends without
+Isaac Lab's shared interfaces cover the Newton and OvPhysX backends without
 requiring environment code to import backend-specific modules directly.
 
 The framework addresses a recurring problem with standalone task implementations: because each
@@ -209,24 +182,22 @@ Concretely, Isaac Lab offers:
 
 * **Two authoring patterns** — manager-based for modular research and direct for rapid
   prototyping — with a shared :class:`~isaaclab.scene.InteractiveScene` and sensor stack.
-* **Multi-backend simulation** — select Newton, Kit-based PhysX or OvPhysX from the command
-  line when the task provides the corresponding preset. Additionally, choose from Newton rendering sensor,
-  Kit-based RTX, or OvRTX for rendering pipelines.
+* **Multi-backend simulation** — select Newton or OvPhysX from the command
+  line when the task provides the corresponding preset. Additionally, choose from Newton rendering sensor
+  or OvRTX for rendering pipelines.
 * **Rich sensor suite** — cameras, ray-casters, contact sensors, IMU,
   frame transformers, joint-wrench sensors, and visuo-tactile sensors.
 * **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners
   and a dataset-generation pipeline for human demonstrations. Use
   `AutoData <https://isaac-sim.github.io/AutoData/main/>`__ for new data generation workflows.
-* **Teleoperation and XR** — ``isaaclab_teleop`` supports OpenXR, CloudXR, gamepads,
-  spacemouses, and Haply devices with retargeters for manipulators and humanoids.
+* **Teleoperation and XR** — ``isaaclab_teleop`` connects keyboards, SpaceMice, gamepads, XR
+  headsets (through OVXR and CloudXR), gloves, and leader arms to Isaac Lab through Isaac Capture,
+  with retargeters for manipulators and humanoids. Haply devices have a separate integration.
 * **Hydra configuration management** — hierarchical configs with command-line overrides and a
   preset system for multi-backend environment variants.
 * **RL library integrations** — wrappers for RSL-RL, skrl, Stable Baselines 3, and RL Games
   ship in ``isaaclab_rl``. Additionally, integration of RLinf provides RL post-training capabilities
   for fine-tuning large foundation models.
-* **Kit-less deployment** — run policies and simulations using the Newton backend without a
-  full Isaac Sim installation. URDF and MJCF command-line conversion can also run kit-less
-  when the standalone ``isaacsim-asset-isolated`` importer wheel is installed.
 
 
 Applications built on Isaac Lab
