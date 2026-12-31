@@ -1206,18 +1206,14 @@ def test_quat_from_matrix_invalid_returns_nan(device, diagonal):
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_create_rotation_matrix_from_view_standard(device):
-    """Off-axis and along-up float64 eyes give a float64 orthonormal frame whose z-axis points back to the eye."""
-    eyes = torch.tensor([[3.0, 0.0, 4.0], [0.0, 0.0, 5.0]], device=device, dtype=torch.float64)
-    targets = torch.zeros(2, 3, device=device, dtype=torch.float64)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert R.dtype == torch.float64
-    identity = torch.eye(3, device=device, dtype=torch.float64).expand(2, 3, 3)
-    torch.testing.assert_close(R @ R.transpose(-1, -2), identity, atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(torch.linalg.det(R), torch.ones(2, device=device, dtype=R.dtype), atol=1e-5, rtol=1e-5)
-    # z_axis is back-of-camera in OpenGL convention: points from target to eye
-    expected_z = torch.tensor([[0.6, 0.0, 0.8], [0.0, 0.0, 1.0]], device=device, dtype=R.dtype)
-    torch.testing.assert_close(R[:, :, 2], expected_z, atol=1e-5, rtol=1e-5)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float64])
+def test_create_rotation_matrix_from_view_standard(device, dtype):
+    """The camera's right, up and back axes form a rotation usable as a quaternion at the input precision."""
+    eyes = torch.tensor([[1, 1, 1], [0, 0, 5]], device=device, dtype=dtype)
+    R = math_utils.create_rotation_matrix_from_view(eyes, torch.zeros_like(eyes), device=device)
+    axes = eyes.new_tensor([[[-1, 1, 0], [-1, -1, 2], [1, 1, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]]])
+    torch.testing.assert_close(R.transpose(1, 2), torch.nn.functional.normalize(axes, dim=-1))
+    assert torch.isfinite(math_utils.quat_from_matrix(R)).all()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

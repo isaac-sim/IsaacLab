@@ -1732,7 +1732,7 @@ def create_rotation_matrix_from_view(
     right = torch.linalg.cross(up[None], z_axis)
     near_up = torch.linalg.vector_norm(right, dim=-1, keepdim=True) < eps
     x_axis = normalize(torch.where(near_up, torch.linalg.cross(world_x[None], z_axis), right), eps)
-    y_axis = torch.linalg.cross(z_axis, x_axis)
+    y_axis = normalize(torch.linalg.cross(z_axis, x_axis), eps)
     rotation = torch.stack((x_axis, y_axis, z_axis), dim=-1)
     valid = torch.isfinite(distance) & (distance >= eps)
     return torch.where(valid.unsqueeze(-1), rotation, torch.nan)
