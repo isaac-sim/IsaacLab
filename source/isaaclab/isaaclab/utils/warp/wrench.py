@@ -18,6 +18,26 @@ import warp as wp
 
 
 @wp.func
+def world_wrench_at_com(force_at_com: wp.vec3f, torque: wp.vec3f, point_force: wp.vec3f, com: wp.vec3f):
+    """Shift the moment of world-space point forces from the world origin to the COM."""
+    return force_at_com + point_force, torque - wp.cross(com, point_force)
+
+
+@wp.func
+def pack_body_wrench_to_world(
+    force_b: wp.vec3f,
+    torque_b: wp.vec3f,
+    body_rot_w: wp.quatf,
+) -> wp.spatial_vectorf:
+    """Rotate a body-frame COM wrench into world frame and pack it."""
+    return wp.spatial_vector(
+        wp.quat_rotate(body_rot_w, force_b),
+        wp.quat_rotate(body_rot_w, torque_b),
+        wp.float32,
+    )
+
+
+@wp.func
 def _set_wrench(
     forces: wp.array2d(dtype=wp.vec3f),
     torques: wp.array2d(dtype=wp.vec3f),
@@ -188,9 +208,11 @@ def compose_wrench_to_body_frame(
     Dispatched with ``dim=(num_envs, num_bodies)``.
     """
     tid_env, tid_body = wp.tid()
-    total_force_w = global_force_w[tid_env, tid_body] + global_force_at_com_w[tid_env, tid_body]
-    corrected_torque_w = global_torque_w[tid_env, tid_body] - wp.cross(
-        com_pos_w[tid_env, tid_body], global_force_w[tid_env, tid_body]
+    total_force_w, corrected_torque_w = world_wrench_at_com(
+        global_force_at_com_w[tid_env, tid_body],
+        global_torque_w[tid_env, tid_body],
+        global_force_w[tid_env, tid_body],
+        com_pos_w[tid_env, tid_body],
     )
     out_force_b[tid_env, tid_body] = (
         wp.quat_rotate_inv(link_quat_w[tid_env, tid_body], total_force_w) + local_force_b[tid_env, tid_body]

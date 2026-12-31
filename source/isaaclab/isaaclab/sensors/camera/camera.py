@@ -252,21 +252,22 @@ class Camera(SensorBase):
         # Resolve the camera prim path and spawn it, redirecting to a child if prim_path is a physics body.
         spawn = self.cfg.spawn
         if spawn is not None:
-            probe_path = spawn.spawn_path or self.cfg.prim_path
-            probe_matches = sim_utils.resolve_matching_prims_from_source(probe_path, raise_if_no_matches=False)
-            source_prim, _source_destination_expr = probe_matches[0] if probe_matches else (None, None)
-            if source_prim is not None and (
-                source_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or source_prim.HasAPI(UsdPhysics.RigidBodyAPI)
-            ):
-                logger.info(f" Spawning camera at '{self.cfg.prim_path}/camera'.")
-                self.cfg.prim_path = f"{self.cfg.prim_path}/camera"
-                spawn.spawn_path = f"{probe_path}/camera"
+            with sim_utils.use_stage(self.stage):
+                probe_path = spawn.spawn_path or self.cfg.prim_path
+                probe_matches = sim_utils.resolve_matching_prims_from_source(probe_path, raise_if_no_matches=False)
+                source_prim, _source_destination_expr = probe_matches[0] if probe_matches else (None, None)
+                if source_prim is not None and (
+                    source_prim.HasAPI(UsdPhysics.ArticulationRootAPI) or source_prim.HasAPI(UsdPhysics.RigidBodyAPI)
+                ):
+                    logger.info(f" Spawning camera at '{self.cfg.prim_path}/camera'.")
+                    self.cfg.prim_path = f"{self.cfg.prim_path}/camera"
+                    spawn.spawn_path = f"{probe_path}/camera"
 
-            spawn_target = spawn.spawn_path or self.cfg.prim_path
-            if sim_utils.find_first_matching_prim(spawn_target) is None:
-                spawn.func(spawn_target, spawn, translation=self.cfg.offset.pos, orientation=rot_offset)
-            if not sim_utils.find_matching_prims(spawn_target):
-                raise RuntimeError(f"Could not find prim with path {spawn_target!r}.")
+                spawn_target = spawn.spawn_path or self.cfg.prim_path
+                if sim_utils.find_first_matching_prim(spawn_target) is None:
+                    spawn.func(spawn_target, spawn, translation=self.cfg.offset.pos, orientation=rot_offset)
+                if not sim_utils.find_matching_prims(spawn_target):
+                    raise RuntimeError(f"Could not find prim with path {spawn_target!r}.")
 
         if self.cfg.isp_cfg is not None:
             from isaaclab_ppisp import PpispProcessorCfg, resolve_and_normalize

@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from pxr import Usd
+
 from ...utils.backend_utils import FactoryBase
 from .base_frame_view import BaseFrameView
 from .usd_frame_view import UsdFrameView
@@ -38,10 +40,12 @@ class FrameView(FactoryBase, BaseFrameView):
     }
 
     @classmethod
-    def _get_backend(cls, *args, **kwargs) -> str:
+    def _get_backend(cls, *args, stage: Usd.Stage | None = None, **kwargs) -> str:
         from ..simulation_context import SimulationContext  # noqa: PLC0415
 
-        ctx = SimulationContext.instance()
+        if stage is None:
+            stage = next((arg for arg in args if isinstance(arg, Usd.Stage)), None)
+        ctx = SimulationContext.from_stage(stage)
         if ctx is None:
             return "usd"
         return ctx.backend_manager.backend_name

@@ -71,7 +71,7 @@ class TerrainImporter:
         validate(cfg)
         # store inputs
         self.cfg = cfg
-        self.device = sim_utils.SimulationContext.instance().device  # type: ignore
+        self.device = sim_utils.SimulationContext.from_stage().device  # type: ignore
 
         # create buffers for the terrains
         self.terrain_prim_paths = []

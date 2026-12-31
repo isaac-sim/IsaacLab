@@ -22,6 +22,8 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import (
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
+from pxr import Usd
+
 from isaaclab.app import launch_simulation, validate_launch
 from isaaclab.cloner import ReplicateContext
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
@@ -308,6 +310,7 @@ def test_reset_initializes_visualizers_before_playing_timeline():
 
     view = Mock(spec=ImageView, invalidate=Mock(side_effect=lambda: events.append("invalidate_image")))
     ctx._backend_registry = [(object(), view)]
+    ctx.stage = Usd.Stage.CreateInMemory()
     ctx.cfg = SimpleNamespace(physics=object())
     ctx._visualizers = [
         SimpleNamespace(cfg=SimpleNamespace(visualizer_type="newton"), reset=lambda soft: events.append("viewer_reset"))
@@ -400,7 +403,7 @@ def web_backend(monkeypatch):
         stage=None,
         get_scene_data_provider=Mock(return_value=_DummyViserSceneDataProvider()),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     return sim
 
 
@@ -570,15 +573,14 @@ class _FailingInitVisualizer(_FakeVisualizer):
 def test_visualizer_construction_precedes_initialization_and_happens_once(monkeypatch, fail_construct):
     import isaaclab.sim.simulation_context as context_module
 
-    seen = []
+    seen, built = [], []
     monkeypatch.setattr(VisualizerBackendCfg, "cloning_contexts", (object,))
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
     cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
-    cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
+    cfg.backend.class_type = lambda actual: seen.append(actual) or built.append(_FakeVisualizer(actual)) or built[-1]
     physics_cfg = PhysicsCfg(class_type=Mock())
-    monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
+    monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend, sim: _FakeProvider())
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
-    monkeypatch.setattr(SimulationContext, "_instance", None)
     cfgs = [cfg]
     if fail_construct:
         cfgs.append(
@@ -591,9 +593,11 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     if fail_construct:
         with pytest.raises(RuntimeError, match="construction failed"):
             SimulationContext(sim_cfg)
-        ctx = SimulationContext.instance()
-    else:
-        ctx = SimulationContext(sim_cfg)
+        # The failed constructor closes the simulation and what it had built.
+        assert SimulationContext.open_simulations() == ()
+        assert [visualizer.close_calls for visualizer in built] == [1]
+        return
+    ctx = SimulationContext(sim_cfg)
 
     cfg = ctx.cfg.visualizer_cfgs[0]
     assert seen == [cfg]
@@ -604,66 +608,65 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     assert ctx.requires_usd_stage
 
     visualizer = ctx._pending_visualizers[0]
-    if not fail_construct:
-        from pxr import Usd, UsdGeom
+    from pxr import Usd, UsdGeom
 
-        stage = Usd.Stage.CreateInMemory()
-        ctx._clone_plan = SimpleNamespace(env_template="/Scenes/world_{}")
-        ctx._scene_data_provider._num_envs = 4
-        camera = SimpleNamespace(
-            cfg=SimpleNamespace(prim_path="/Scenes/world_[^/]+/Camera", data_types=["rgb"]),
-            num_instances=4,
-            _view=SimpleNamespace(
-                prims=[UsdGeom.Camera.Define(stage, f"/Scenes/world_{i}/Camera").GetPrim() for i in range(4)]
-            ),
-        )
-        ctx._scene_data_provider.get_camera_sensors = Mock(return_value={"camera": camera})
-        source = SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")
-        perspective = PerspectiveCameraCfg(eye=(1.0, 2.0, 3.0))
-        cfg.cameras, cfg.streaming_view = [source, perspective], True
-        ctx.initialize_visualizers()
-        ctx.initialize_visualizers()
-        assert [view.camera for view in visualizer._image_views] == [camera]
-        assert cfg.cameras == [source, perspective]
-        assert source.prim_path == "{ENV_REGEX_NS}/Camera"
-        assert not {"_clone_plan", "_scene_stage", "_get_backend", "_camera_choices", "_streaming_frame"}.intersection(
-            vars(visualizer)
-        )
-        ctx._scene_data_provider.get_camera_sensors.assert_called_once_with()
-        assert visualizer._sim is ctx
-        assert seen == [cfg]
-        assert ctx._visualizers == [visualizer]
+    stage = Usd.Stage.CreateInMemory()
+    ctx._clone_plan = SimpleNamespace(env_template="/Scenes/world_{}")
+    ctx._scene_data_provider._num_envs = 4
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Scenes/world_[^/]+/Camera", data_types=["rgb"]),
+        num_instances=4,
+        _view=SimpleNamespace(
+            prims=[UsdGeom.Camera.Define(stage, f"/Scenes/world_{i}/Camera").GetPrim() for i in range(4)]
+        ),
+    )
+    ctx._scene_data_provider.get_camera_sensors = Mock(return_value={"camera": camera})
+    source = SceneCameraCfg(prim_path="{ENV_REGEX_NS}/Camera")
+    perspective = PerspectiveCameraCfg(eye=(1.0, 2.0, 3.0))
+    cfg.cameras, cfg.streaming_view = [source, perspective], True
+    ctx.initialize_visualizers()
+    ctx.initialize_visualizers()
+    assert [view.camera for view in visualizer._image_views] == [camera]
+    assert cfg.cameras == [source, perspective]
+    assert source.prim_path == "{ENV_REGEX_NS}/Camera"
+    assert not {"_clone_plan", "_scene_stage", "_get_backend", "_camera_choices", "_streaming_frame"}.intersection(
+        vars(visualizer)
+    )
+    ctx._scene_data_provider.get_camera_sensors.assert_called_once_with()
+    assert visualizer._sim is ctx
+    assert seen == [cfg]
+    assert ctx._visualizers == [visualizer]
 
-        # Automatic choices show a sensor's own channel when it lacks the requested one; explicit references fail
-        # before viewer initialization.
-        for path, channel, expected, error in (
-            (None, "rgb", [camera], None),
-            (None, "depth", [camera], None),
-            ("/Missing/Camera", "rgb", None, (ValueError, "No scene Camera matches")),
-            ("{ENV_REGEX_NS}/Camera", "depth", None, (KeyError, "No sensor output")),
-            (None, "optical_flow", None, (ValueError, "optical_flow")),
-            ("/Scenes/world_2/Camera", "rgb", [camera], None),
-            ("/Scenes/world_.*/Camera", "rgb", [camera], None),
-            ("/Scenes/*/Camera", "rgb", [camera], None),
-        ):
-            cfg.cameras = [SceneCameraCfg(prim_path=path)] if path is not None else None
-            cfg.streaming_gt_types = (channel,)
-            pending = _FakeVisualizer(cfg)
-            ctx._pending_visualizers = [pending]
-            if error is not None:
-                with pytest.raises(error[0], match=error[1]):
-                    ctx.initialize_visualizers()
-                assert not pending.is_initialized
-                assert pending not in ctx.visualizers
-            else:
+    # Automatic choices show a sensor's own channel when it lacks the requested one; explicit references fail
+    # before viewer initialization.
+    for path, channel, expected, error in (
+        (None, "rgb", [camera], None),
+        (None, "depth", [camera], None),
+        ("/Missing/Camera", "rgb", None, (ValueError, "No scene Camera matches")),
+        ("{ENV_REGEX_NS}/Camera", "depth", None, (KeyError, "No sensor output")),
+        (None, "optical_flow", None, (ValueError, "optical_flow")),
+        ("/Scenes/world_2/Camera", "rgb", [camera], None),
+        ("/Scenes/world_.*/Camera", "rgb", [camera], None),
+        ("/Scenes/*/Camera", "rgb", [camera], None),
+    ):
+        cfg.cameras = [SceneCameraCfg(prim_path=path)] if path is not None else None
+        cfg.streaming_gt_types = (channel,)
+        pending = _FakeVisualizer(cfg)
+        ctx._pending_visualizers = [pending]
+        if error is not None:
+            with pytest.raises(error[0], match=error[1]):
                 ctx.initialize_visualizers()
-                assert [view.camera for view in pending._image_views] == expected
-        cfg.cameras, cfg.streaming_sensor_prim_path = None, "/Scenes/world_2/Camera"
-        ctx._pending_visualizers = [_FakeVisualizer(cfg)]
-        ctx.initialize_visualizers()
-        assert ctx._visualizers[-1]._image_views[0].camera is camera
+            assert not pending.is_initialized
+            assert pending not in ctx.visualizers
+        else:
+            ctx.initialize_visualizers()
+            assert [view.camera for view in pending._image_views] == expected
+    cfg.cameras, cfg.streaming_sensor_prim_path = None, "/Scenes/world_2/Camera"
+    ctx._pending_visualizers = [_FakeVisualizer(cfg)]
+    ctx.initialize_visualizers()
+    assert ctx._visualizers[-1]._image_views[0].camera is camera
     assert visualizer.close_calls == 0
-    SimulationContext.clear_instance()
+    ctx.close()
     assert visualizer.close_calls == 1
 
 

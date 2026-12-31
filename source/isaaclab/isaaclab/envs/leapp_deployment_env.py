@@ -418,5 +418,5 @@ class LeappDeploymentEnv:
             if self.event_manager is not None:
                 del self.event_manager
             del self.scene
-            self.sim.clear_instance()
+            self.sim.close()
             self._is_closed = True

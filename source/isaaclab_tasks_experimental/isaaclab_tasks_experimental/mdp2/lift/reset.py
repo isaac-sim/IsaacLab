@@ -173,7 +173,7 @@ def _collision_meshes(root_prim: Usd.Prim, frame_of: Callable[[Usd.Prim], tuple[
         return UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
 
     meshes: dict = {}
-    for prim in sim_utils.get_all_matching_child_prims(root_prim.GetPath(), collides):
+    for prim in sim_utils.get_all_matching_child_prims(root_prim.GetPath(), collides, stage=root_prim.GetStage()):
         frame = frame_of(prim)
         if frame is None:
             continue
@@ -202,14 +202,14 @@ def _robot_meshes(robot: Articulation, body_ids: torch.Tensor) -> dict:
             node = node.GetParent()
         return (body_id_of[node.GetName()], node) if node.IsValid() else None
 
-    return _collision_meshes(sim_utils.find_matching_prims(robot.cfg.prim_path)[0], body_frame)
+    return _collision_meshes(sim_utils.find_matching_prims(robot.cfg.prim_path, robot.stage)[0], body_frame)
 
 
 def _object_meshes(target: RigidObject) -> tuple[list, np.ndarray]:
     """Return the collision mesh of each object that a scene spawned, and the index of each world's mesh."""
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    stage = target.stage
+    plan = sim_utils.SimulationContext.from_stage(stage).get_clone_plan()
     source_paths = cloner.path.get_asset_prototype_paths(plan)
-    stage = sim_utils.get_current_stage()
 
     meshes, world_mesh = [], np.zeros(target.num_instances, dtype=np.int32)
     for index in cloner.path.get_asset_prototypes(plan, target.cfg.prim_path):
@@ -481,7 +481,7 @@ def _init_grasps(ctx: TermContext, *, grasps: tuple, **params) -> None:
     if len(by_geometry) != len(grasps):
         raise ValueError("reset_to_grasp needs one pre-grasp per object geometry.")
     asset = ctx.entity("object_pose_w")
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    plan = sim_utils.SimulationContext.from_stage(asset.stage).get_clone_plan()
     openings, orientations = ctx.state["opening"], ctx.state["orientation"]
     assigned = torch.zeros_like(openings, dtype=torch.bool)
     for index in cloner.path.get_asset_prototypes(plan, asset.cfg.prim_path):
