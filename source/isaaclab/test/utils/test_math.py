@@ -1181,13 +1181,15 @@ def test_create_rotation_matrix_from_view_lookat_along_up_axis(device, eye, up_a
 
 @pytest.mark.parametrize("device", test_devices())
 def test_create_rotation_matrix_from_view_batched_partial_failure(device):
-    """Mixed batch with one degenerate row (eyes == targets) should produce an all-NaN row and a valid rotation."""
-    eyes = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 5.0]], device=device)
-    targets = torch.tensor([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert torch.isnan(R[0]).all()
-    torch.testing.assert_close(R[1] @ R[1].T, torch.eye(3, device=device), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(torch.linalg.det(R[1]), torch.tensor(1.0, device=device), atol=1e-5, rtol=1e-5)
+    """Undefined views leave the valid camera and its gradient with respect to a shared target intact."""
+    eyes = torch.tensor([[0.0, 0.0, 0.0], [torch.nan, 0.0, 0.0], [0.0, 0.0, 5.0]], device=device)
+    target = torch.zeros(1, 3, device=device, requires_grad=True)
+    rotations = math_utils.create_rotation_matrix_from_view(eyes, target, device=device)
+    assert torch.isnan(rotations[:2]).all()
+    rotation = rotations[2]
+    torch.testing.assert_close(rotation @ rotation.T, torch.eye(3, device=device), atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(torch.linalg.det(rotation), torch.tensor(1.0, device=device), atol=1e-5, rtol=1e-5)
+    assert torch.isfinite(torch.autograd.grad(rotation.sum(), target)[0]).all()
 
 
 @pytest.mark.parametrize("device", test_devices())
@@ -1216,15 +1218,6 @@ def test_create_rotation_matrix_from_view_standard(device):
     # z_axis is back-of-camera in OpenGL convention: points from target to eye
     expected_z = torch.tensor([[0.6, 0.0, 0.8], [0.0, 0.0, 1.0]], device=device, dtype=R.dtype)
     torch.testing.assert_close(R[:, :, 2], expected_z, atol=1e-5, rtol=1e-5)
-
-
-@pytest.mark.parametrize("device", test_devices())
-def test_create_rotation_matrix_from_view_non_finite_returns_nan(device):
-    """Non-finite input (NaN or Inf in eyes/targets) should produce NaN rows."""
-    eyes = torch.tensor([[float("nan"), 0.0, 0.0]], device=device)
-    targets = torch.tensor([[0.0, 0.0, 0.0]], device=device)
-    R = math_utils.create_rotation_matrix_from_view(eyes, targets, up_axis="Z", device=device)
-    assert torch.isnan(R).all()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

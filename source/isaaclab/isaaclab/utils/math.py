@@ -1699,7 +1699,7 @@ def create_rotation_matrix_from_view(
 
     Returns:
         ``(N, 3, 3)`` batched rotation matrices. Rows with an undefined forward
-        direction (``eyes == targets`` or non-finite input) are filled with NaN.
+        direction (distance below ``1e-5`` or non-finite input) are filled with NaN.
         Callers detect per-row failure with ``torch.isnan(R).any(dim=(-2, -1))``
         and total failure with ``.all()``.
 
@@ -1718,32 +1718,24 @@ def create_rotation_matrix_from_view(
     """
     if up_axis not in ("Y", "Z"):
         raise ValueError(f"Invalid up axis: {up_axis}. Valid options are 'Y' and 'Z'.")
-    up = (0.0, 1.0, 0.0) if up_axis == "Y" else (0.0, 0.0, 1.0)
-    forward = targets - eyes
-    # reference axes take the input precision; torch.cross does not promote mixed dtypes
-    up_axis_vec = torch.tensor(up, device=device, dtype=forward.dtype).repeat(eyes.shape[0], 1)
 
-    # 1e-5 matches the torch.nn.functional.normalize eps below: smaller magnitudes produce a sub-unit z_axis
-    undefined_forward = (torch.linalg.norm(forward, dim=1, keepdim=True) < 1e-5) | ~torch.isfinite(forward).all(
-        dim=1, keepdim=True
-    )
+    eps = 1e-5
+    back = eyes - targets
+    # Keep undefined views out of the gradients of a shared eye or target.
+    back = torch.where(torch.isfinite(back).all(dim=-1, keepdim=True), back, 0.0)
+    distance = torch.linalg.vector_norm(back, dim=-1, keepdim=True)
+    z_axis = back / distance.clamp_min(eps)
 
-    # get rotation matrix in opengl format (-Z forward, +Y up)
-    z_axis = -torch.nn.functional.normalize(forward, eps=1e-5)
-    right = torch.cross(up_axis_vec, z_axis, dim=1)
-    x_axis = torch.nn.functional.normalize(right, eps=1e-5)
-    y_axis = torch.nn.functional.normalize(torch.cross(z_axis, x_axis, dim=1), eps=1e-5)
-    is_close = torch.linalg.norm(right, dim=1, keepdim=True) < 1e-5
-    if is_close.any():
-        # alt-up substitution when up_axis_vec is parallel to z_axis; both x and y must be recomputed.
-        # World X is non-parallel to z whenever the symptom fires for the supported up_axis values.
-        alt_up = torch.tensor((1.0, 0.0, 0.0), device=device, dtype=forward.dtype).repeat(eyes.shape[0], 1)
-        replacement_x = torch.nn.functional.normalize(torch.cross(alt_up, z_axis, dim=1), eps=1e-5)
-        replacement_y = torch.nn.functional.normalize(torch.cross(z_axis, replacement_x, dim=1), eps=1e-5)
-        x_axis = torch.where(is_close, replacement_x, x_axis)
-        y_axis = torch.where(is_close, replacement_y, y_axis)
-    R = torch.cat((x_axis[:, None, :], y_axis[:, None, :], z_axis[:, None, :]), dim=1).transpose(1, 2)
-    return torch.where(undefined_forward.unsqueeze(-1), torch.full_like(R, float("nan")), R)
+    # World X gives a stable reference when the view is nearly parallel to either supported up axis.
+    world_x, world_y, world_z = torch.eye(3, dtype=z_axis.dtype, device=device)
+    up = world_y if up_axis == "Y" else world_z
+    right = torch.linalg.cross(up[None], z_axis)
+    near_up = torch.linalg.vector_norm(right, dim=-1, keepdim=True) < eps
+    x_axis = normalize(torch.where(near_up, torch.linalg.cross(world_x[None], z_axis), right), eps)
+    y_axis = torch.linalg.cross(z_axis, x_axis)
+    rotation = torch.stack((x_axis, y_axis, z_axis), dim=-1)
+    valid = torch.isfinite(distance) & (distance >= eps)
+    return torch.where(valid.unsqueeze(-1), rotation, torch.nan)
 
 
 def make_pose(pos: torch.Tensor, rot: torch.Tensor) -> torch.Tensor:
