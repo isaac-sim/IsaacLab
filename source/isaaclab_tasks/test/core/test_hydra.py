@@ -23,6 +23,7 @@ from isaaclab_tasks.utils.hydra import (
     collect_presets,
     preset,
     resolve_presets,
+    variant_presets,
 )
 
 # =============================================================================
@@ -1063,6 +1064,30 @@ def test_preset_factory_requires_default():
     """preset() raises ValueError when 'default' is not provided."""
     with pytest.raises(ValueError, match="default"):
         preset(high=1.0, low=-1.0)
+
+
+_SOLVER_VARIANTS = {
+    "cpu": {"Fast": "Disabled", "Exact": "Enabled"},
+    "gpu": {"Fast": "Enabled", "Exact": "Disabled"},
+}
+
+
+def test_variant_presets_spreads_groups_over_variant_sets():
+    """variant_presets() returns one preset per variant set, keyed by the selected group."""
+    presets = variant_presets(_SOLVER_VARIANTS, default="cpu", fast="gpu")
+    assert set(presets) == {"Fast", "Exact"}
+    assert (presets["Fast"].default, presets["Fast"].fast) == ("Disabled", "Enabled")
+    assert (presets["Exact"].default, presets["Exact"].fast) == ("Enabled", "Disabled")
+
+
+def test_variant_presets_requires_default():
+    with pytest.raises(ValueError, match="default"):
+        variant_presets(_SOLVER_VARIANTS, fast="gpu")
+
+
+def test_variant_presets_rejects_mismatched_variant_sets():
+    with pytest.raises(ValueError, match="different variant sets"):
+        variant_presets({**_SOLVER_VARIANTS, "partial": {"Fast": "Enabled"}}, default="cpu", fast="partial")
 
 
 # =============================================================================

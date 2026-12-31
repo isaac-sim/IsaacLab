@@ -200,7 +200,12 @@ def test_reach_diffik_physx_configures_teleop_physics():
     assert not cfg.scene.robot.spawn.make_uninstanceable
     assert cfg.scene.robot.spawn.collision_props is None
     assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "physx", "Colliders": "primitives"}
+    assert cfg.scene.robot.spawn.variants == {
+        "PhysX": "Enabled",
+        "MuJoCo": "Disabled",
+        "Newton": "Disabled",
+        "Colliders": "primitives",
+    }
 
 
 def test_reach_diffik_abs_normalizes_position_actions_to_command_workspace():
@@ -226,7 +231,12 @@ def test_reach_newton_ik_configures_gravity_compensation():
     mujoco_props = next(props for props in rigid_props if isinstance(props, MujocoRigidBodyCfg))
     assert mujoco_props.gravcomp == pytest.approx(1.0)
     assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "mujoco", "Colliders": "primitives"}
+    assert cfg.scene.robot.spawn.variants == {
+        "PhysX": "Disabled",
+        "MuJoCo": "Enabled",
+        "Newton": "Enabled",
+        "Colliders": "primitives",
+    }
 
     # Native SE(3) command convention: one relative 6-DoF pose objective.
     pose_objectives = [

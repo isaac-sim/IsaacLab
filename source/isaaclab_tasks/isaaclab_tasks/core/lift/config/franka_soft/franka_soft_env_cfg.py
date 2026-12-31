@@ -41,10 +41,10 @@ from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg, variant_presets
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 from ... import mdp
 
@@ -184,7 +184,13 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
     """Scene for the Franka deformable environment, also the base of the cloth and cable scenes."""
 
     robot: ArticulationCfg = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.variants.update(
+        variant_presets(
+            FRANKA_PANDA_SOLVER_VARIANTS,
+            default="mujoco",
+            ovphysx="physx",
+        )
+    )
 
     # end-effector frame for reward shaping
     ee_frame: FrameTransformerCfg = FrameTransformerCfg(

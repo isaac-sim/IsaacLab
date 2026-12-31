@@ -13,6 +13,8 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.utils import preset, resolve_presets
 
+from isaaclab_assets.robots.franka import FRANKA_PANDA_SOLVER_VARIANTS
+
 from ..franka_reach_env_cfg import FrankaReachEnvCfg
 
 
@@ -44,7 +46,8 @@ _TASK = resolve_presets(FrankaReachEnvCfg(), selected=("newton_mjwarp",))
 
 _SCENE = replace(_TASK.scene, table=None)
 # The physics variant of the robot asset follows the solver that is recorded.
-_SCENE.robot.spawn.variants["Physics"] = _DECLARED.scene.robot.spawn.variants["Physics"]
+for _variant_set in FRANKA_PANDA_SOLVER_VARIANTS["physx"]:
+    _SCENE.robot.spawn.variants[_variant_set] = _DECLARED.scene.robot.spawn.variants[_variant_set]
 
 
 @configclass

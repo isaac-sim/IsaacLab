@@ -12,9 +12,9 @@ from isaaclab.assets import ArticulationCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import variant_presets
 
-from isaaclab_assets.robots import FRANKA_PANDA_CFG
+from isaaclab_assets.robots import FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 from ... import lift_env_cfg as shared
 from ... import mdp as lift
@@ -39,7 +39,10 @@ FRANKA_ROBOT_CFG = replace(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=replace(
         FRANKA_PANDA_CFG.spawn,
-        variants={**FRANKA_PANDA_CFG.spawn.variants, "Physics": preset(default="mujoco", ovphysx="physx")},
+        variants={
+            **FRANKA_PANDA_CFG.spawn.variants,
+            **variant_presets(FRANKA_PANDA_SOLVER_VARIANTS, default="mujoco", ovphysx="physx"),
+        },
         activate_contact_sensors=True,
     ),
     init_state=replace(FRANKA_PANDA_CFG.init_state, rot=(0.0, 0.0, 1.0, 0.0)),

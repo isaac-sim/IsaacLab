@@ -266,6 +266,38 @@ def preset(**options) -> PresetCfg:
     return cls()
 
 
+def variant_presets(selections: Mapping[str, Mapping[str, str]], **options: str) -> dict[str, PresetCfg]:
+    """Spread named groups of variant selections over one :func:`preset` per variant set.
+
+    Variant sets are selected independently, so a choice that spans several sets, such as the SimReady
+    ``PhysX``, ``MuJoCo`` and ``Newton`` runtime switches, needs one preset per set. ``options`` names, per
+    preset, the group of ``selections`` to use; every group must select every set it shares with the others.
+
+    Example::
+
+        robot.spawn.variants.update(variant_presets(FRANKA_PANDA_SOLVER_VARIANTS, default="mujoco", ovphysx="physx"))
+
+    Args:
+        selections: Groups of variant selections, each mapping a variant set to its selected variant.
+        **options: Preset alternatives mapped to a key of ``selections``.  Must include ``default``.
+
+    Returns:
+        One preset per variant set, keyed by the variant set name.
+
+    Raises:
+        ValueError: If ``default`` is not provided or the chosen groups select different variant sets.
+    """
+    if "default" not in options:
+        raise ValueError("variant_presets() requires a 'default' keyword argument.")
+    variant_sets = set(selections[options["default"]])
+    if any(set(selections[group]) != variant_sets for group in options.values()):
+        raise ValueError(f"Variant selection groups {sorted(set(options.values()))} select different variant sets.")
+    return {
+        variant_set: preset(**{name: selections[group][variant_set] for name, group in options.items()})
+        for variant_set in selections[options["default"]]
+    }
+
+
 def _preset_fields(preset_obj) -> dict:
     """Extract all alternatives from a :class:`PresetCfg`, class attrs over instance.
 

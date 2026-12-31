@@ -55,7 +55,7 @@ from isaaclab.utils.math import (
 )
 
 from isaaclab_assets.robots.cartpole import CARTPOLE_CFG
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
 from isaaclab_assets.robots.shadow_hand import SHADOW_HAND_NEWTON_CFG, SHADOW_HAND_PHYSX_CFG
 
@@ -839,7 +839,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         cfg = FrankaCableRenderingSceneCfg(num_envs=4, env_spacing=3.0)
         cfg.table.spawn.physics_material = sim_utils.RigidBodyMaterialCfg(static_friction=0.01, dynamic_friction=0.01)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
-        cfg.robot.spawn.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.variants.update(FRANKA_PANDA_SOLVER_VARIANTS["mujoco"])
         return RenderingSceneSpec(
             cfg,
             physics_cfg=physics_cfg,
@@ -911,7 +911,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         # Match the former golden harness override so neighboring task markers stay outside every camera view.
         cfg = scene_cfg_type(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
         cfg.deformable = deformable.copy()
-        cfg.robot.spawn.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.variants.update(FRANKA_PANDA_SOLVER_VARIANTS["mujoco"])
         if scene == "franka_cloth":
             cfg.robot.actuators["panda_hand"].stiffness = 2000.0
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)

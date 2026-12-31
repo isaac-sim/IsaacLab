@@ -15,9 +15,9 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MeshCapsuleCfg, MeshCuboidCfg, MeshSphereCfg, SimReadyUsdFileCfg
 from isaaclab.utils import clone, configclass, replace
 
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import preset, variant_presets
 
-from isaaclab_assets.robots import FRANKA_MINIMAL_CFG, FRANKA_PANDA_CFG
+from isaaclab_assets.robots import FRANKA_MINIMAL_CFG, FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 from ... import lift_env_cfg as lift
 from ... import mdp
@@ -107,7 +107,13 @@ class FrankaSceneCfg(lift.SceneCfg):
 
     def __post_init__(self):
         super().__post_init__()
-        self.robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+        self.robot.spawn.variants.update(
+            variant_presets(
+                FRANKA_PANDA_SOLVER_VARIANTS,
+                default="mujoco",
+                ovphysx="physx",
+            )
+        )
         self.robot.spawn.variants["Colliders"] = preset(
             default=FRANKA_PANDA_CFG.spawn.variants["Colliders"],
             minimal=FRANKA_MINIMAL_CFG.spawn.variants["Colliders"],

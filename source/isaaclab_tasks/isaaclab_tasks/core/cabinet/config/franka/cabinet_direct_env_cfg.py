@@ -10,9 +10,13 @@ from __future__ import annotations
 from isaaclab.envs.mdp.actions import EMAJointPositionToLimitsActionCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import preset, variant_presets
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+from isaaclab_assets.robots.franka import (
+    FRANKA_PANDA_ARM_DRIVE_STIFFNESS,
+    FRANKA_PANDA_CFG,
+    FRANKA_PANDA_SOLVER_VARIANTS,
+)
 
 from ...cabinet_direct_env_cfg import CabinetDirectEnvCfg, CabinetDirectSceneCfg
 
@@ -22,7 +26,14 @@ class FrankaCabinetDirectSceneCfg(CabinetDirectSceneCfg):
     """Direct-workflow cabinet scene configured for the Franka robot."""
 
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.variants.update(
+        variant_presets(
+            FRANKA_PANDA_SOLVER_VARIANTS,
+            default="mujoco",
+            ovphysx="physx",
+            newton_steel="physx_newton",
+        )
+    )
 
 
 @configclass
@@ -56,5 +67,9 @@ class FrankaCabinetDirectEnvCfg(CabinetDirectEnvCfg):
         self.scene.robot.soft_joint_pos_limit_factor = 0.9
         self.scene.robot.init_state.joint_pos["panda_joint2"] = -1.1
         self.scene.robot.actuators["panda_arm"].damping = 80.0
+        # Steel reads the joint drives, which the Newton payload stiffens for standalone use; keep the shared gains.
+        self.scene.robot.actuators["panda_arm"].stiffness = preset(
+            default=None, newton_steel=dict(FRANKA_PANDA_ARM_DRIVE_STIFFNESS)
+        )
         # MJWarp does not enforce this limit; the velocity-limit reward penalizes excess speed.
         self.scene.robot.actuators["panda_arm"].joint_velocity_limit = 0.3
