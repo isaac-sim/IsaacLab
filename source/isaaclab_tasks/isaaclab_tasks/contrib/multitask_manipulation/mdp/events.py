@@ -15,11 +15,12 @@ from isaaclab.managers import SceneEntityCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
-    from isaaclab.envs import ManagerBasedEnv
+
+    from ..multitask_env import MultitaskManipulationEnv
 
 
 def _reset_articulation(
-    env: ManagerBasedEnv,
+    env: MultitaskManipulationEnv,
     env_ids: torch.Tensor | slice,
     cfg: SceneEntityCfg,
     *,
@@ -27,7 +28,7 @@ def _reset_articulation(
     joint_scale: tuple[float, float] | None = None,
 ) -> None:
     """Reset the root, joints and actuator targets for the same selected instances."""
-    ids, selected_env_ids = env.scene.selection[cfg.name].select(env_ids)
+    ids, selected_env_ids = env.selections[cfg.name].select(env_ids)
     if ids.numel() == 0:
         return
     asset: Articulation = env.scene[cfg.name]
@@ -56,7 +57,7 @@ def _reset_articulation(
 
 
 def reset_multitask_scene(
-    env: ManagerBasedEnv,
+    env: MultitaskManipulationEnv,
     env_ids: torch.Tensor | slice,
     lift_robot_cfg: SceneEntityCfg,
     lift_object_cfg: SceneEntityCfg,
@@ -71,7 +72,7 @@ def reset_multitask_scene(
     _reset_articulation(env, env_ids, reach_robot_cfg, joint_scale=(0.75, 1.25))
 
     lift_object: RigidObject = env.scene[lift_object_cfg.name]
-    object_ids, object_env_ids = env.scene.selection[lift_object_cfg.name].select(env_ids)
+    object_ids, object_env_ids = env.selections[lift_object_cfg.name].select(env_ids)
     if object_ids.numel() == 0:
         return
     object_pose = lift_object.data.default_root_pose.torch[object_ids]

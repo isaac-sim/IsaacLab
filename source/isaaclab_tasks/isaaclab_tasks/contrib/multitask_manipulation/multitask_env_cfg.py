@@ -35,7 +35,6 @@ from isaaclab_tasks.core.cabinet.config.franka.joint_pos_env_cfg import FrankaCa
 from isaaclab_tasks.core.reach.config.ur_10.joint_pos_env_cfg import UR10ReachEnvCfg
 
 from . import mdp
-from .selection_utils import MultitaskScene
 
 _LIFT_ROBOT = "robot"
 _LIFT_OBJECT = "object"
@@ -89,7 +88,6 @@ def _make_scene_cfg() -> InteractiveSceneCfg:
     reach_scene = UR10ReachEnvCfg().scene
     reach_scene.table = None
     add_scene(scene, reach_scene, asset_skip=_skip_global_asset)
-    scene.class_type = MultitaskScene
     scene.num_envs = 4096
     scene.env_spacing = 2.0
     scene.plane = clone(PLANE_CFG)
@@ -439,6 +437,8 @@ class CurriculumCfg:
 @configclass
 class MultitaskManipulationEnvCfg(ManagerBasedRLEnvCfg):
     """Manager-based heterogeneous manipulation training environment."""
+
+    class_type: type | str = "{DIR}.multitask_env:MultitaskManipulationEnv"
 
     scene: InteractiveSceneCfg = _make_scene_cfg()
     observations: ObservationsCfg = ObservationsCfg()

@@ -18,8 +18,8 @@ from isaaclab.utils import index_fill_
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
-    from isaaclab.envs import ManagerBasedEnv
 
+    from ..multitask_env import MultitaskManipulationEnv
     from .actions_cfg import SelectedBinaryJointPositionActionCfg, SelectedJointPositionActionCfg
 
 
@@ -30,7 +30,7 @@ class _SelectedJointAction(ActionTerm):
     _asset: Articulation
 
     def __init__(
-        self, cfg: SelectedBinaryJointPositionActionCfg | SelectedJointPositionActionCfg, env: ManagerBasedEnv
+        self, cfg: SelectedBinaryJointPositionActionCfg | SelectedJointPositionActionCfg, env: MultitaskManipulationEnv
     ) -> None:
         super().__init__(cfg, env)
         joint_ids, self._joint_names = self._asset.find_joints(cfg.joint_names, preserve_order=True, as_proxy=True)
@@ -59,7 +59,7 @@ class SelectedJointPositionAction(_SelectedJointAction):
     cfg: SelectedJointPositionActionCfg
     _asset: Articulation
 
-    def __init__(self, cfg: SelectedJointPositionActionCfg, env: ManagerBasedEnv) -> None:
+    def __init__(self, cfg: SelectedJointPositionActionCfg, env: MultitaskManipulationEnv) -> None:
         super().__init__(cfg, env)
         self._joint_limit_margin = cfg.joint_limit_margin
         if self._joint_limit_margin is not None:
@@ -78,7 +78,7 @@ class SelectedJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Scale global actions and align them with the articulation physics view."""
         self._raw_actions[:] = actions
-        env_ids = self._env.scene.selection[self.cfg.asset_name].env_ids
+        env_ids = self._env.selections[self.cfg.asset_name].env_ids
         self._processed_actions = actions[env_ids] * self.cfg.scale
         if not self.cfg.relative:
             self._processed_actions += self._asset.data.default_joint_pos.torch[:, self._joint_ids]
@@ -103,7 +103,7 @@ class SelectedBinaryJointPositionAction(_SelectedJointAction):
     cfg: SelectedBinaryJointPositionActionCfg
     _asset: Articulation
 
-    def __init__(self, cfg: SelectedBinaryJointPositionActionCfg, env: ManagerBasedEnv) -> None:
+    def __init__(self, cfg: SelectedBinaryJointPositionActionCfg, env: MultitaskManipulationEnv) -> None:
         super().__init__(cfg, env)
         self._processed_actions = torch.zeros(self._asset.num_instances, self._num_joints, device=self.device)
         self._open_command = torch.full((self._num_joints,), cfg.open_command, device=self.device)
@@ -117,7 +117,7 @@ class SelectedBinaryJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Choose open or closed targets from the sign of selected actions."""
         self._raw_actions[:] = actions
-        env_ids = self._env.scene.selection[self.cfg.asset_name].env_ids
+        env_ids = self._env.selections[self.cfg.asset_name].env_ids
         self._processed_actions = torch.where(actions[env_ids] < 0.0, self._close_command, self._open_command)
 
     def apply_actions(self) -> None:

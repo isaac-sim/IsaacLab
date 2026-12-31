@@ -19,10 +19,11 @@ from .utils import offset_body_pose
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
-    from isaaclab.envs import ManagerBasedRLEnv
+
+    from ..multitask_env import MultitaskManipulationEnv
 
 
-def _action_slice(env: ManagerBasedRLEnv, term_names: tuple[str, ...]) -> slice:
+def _action_slice(env: MultitaskManipulationEnv, term_names: tuple[str, ...]) -> slice:
     """Return the cached contiguous global action slice occupied by action terms."""
     cache = env.__dict__.setdefault("_multitask_action_slices", {})
     if term_names not in cache:
@@ -36,7 +37,7 @@ def _action_slice(env: ManagerBasedRLEnv, term_names: tuple[str, ...]) -> slice:
 
 
 def _lift_goal_error(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     object_cfg: SceneEntityCfg,
     command_name: str,
@@ -44,8 +45,8 @@ def _lift_goal_error(
     """Return lift global IDs and object-to-goal position error [m]."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_ids = env.scene.selection[robot_cfg.name].in_order_of[object_cfg.name]
-    env_ids = env.scene.selection[object_cfg.name].env_ids
+    env_ids = env.selections[object_cfg.name].env_ids
+    robot_ids = env.selections[robot_cfg.name].instance_ids[env_ids]
     command = env.command_manager.get_command(command_name)[env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
         robot.data.root_pos_w.torch[robot_ids], robot.data.root_quat_w.torch[robot_ids], command[:, :3]
@@ -55,7 +56,7 @@ def _lift_goal_error(
 
 
 def lift_ee_object_distance(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     object_cfg: SceneEntityCfg,
     std: float,
@@ -63,24 +64,26 @@ def lift_ee_object_distance(
     """Reward the lift OpenArm for bringing its TCP close to the object."""
     tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
     object_asset: RigidObject = env.scene[object_cfg.name]
-    object_ids = env.scene.selection[object_cfg.name].in_order_of[robot_cfg.name]
+    env_ids = env.selections[robot_cfg.name].env_ids
+    object_ids = env.selections[object_cfg.name].instance_ids[env_ids]
     distance = torch.linalg.norm(object_asset.data.root_pos_w.torch[object_ids] - tcp_pos_w, dim=-1)
     reward = 1.0 - torch.tanh(distance / std)
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
-def lift_object_height(env: ManagerBasedRLEnv, object_cfg: SceneEntityCfg, minimum_height: float) -> torch.Tensor:
+def lift_object_height(
+    env: MultitaskManipulationEnv, object_cfg: SceneEntityCfg, minimum_height: float
+) -> torch.Tensor:
     """Reward lift environments whose object rises above an environment-frame height [m]."""
     object_asset: RigidObject = env.scene[object_cfg.name]
-    env_ids = env.scene.selection[object_cfg.name].env_ids
+    env_ids = env.selections[object_cfg.name].env_ids
     height = object_asset.data.root_pos_w.torch[:, 2] - env.scene.env_origins[env_ids, 2]
     reward = (height > minimum_height).float()
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def lift_goal_tracking(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     object_cfg: SceneEntityCfg,
     command_name: str,
@@ -98,14 +101,14 @@ def lift_goal_tracking(
 class _LiftSuccessTerm(ManagerTermBase):
     """Maintain and log sticky success state for lift reward terms."""
 
-    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv) -> None:
+    def __init__(self, cfg: RewardTermCfg, env: MultitaskManipulationEnv) -> None:
         super().__init__(cfg, env)
         self.succeeded = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear success for reset lift environments."""
         object_cfg: SceneEntityCfg = self.cfg.params["object_cfg"]
-        _, selected = self._env.scene.selection[object_cfg.name].select(env_ids)
+        _, selected = self._env.selections[object_cfg.name].select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -118,7 +121,7 @@ class LiftGoalTracking(_LiftSuccessTerm):
 
     def __call__(
         self,
-        env: ManagerBasedRLEnv,
+        env: MultitaskManipulationEnv,
         robot_cfg: SceneEntityCfg,
         object_cfg: SceneEntityCfg,
         command_name: str,
@@ -141,7 +144,7 @@ class LiftSuccess(_LiftSuccessTerm):
 
     def __call__(
         self,
-        env: ManagerBasedRLEnv,
+        env: MultitaskManipulationEnv,
         robot_cfg: SceneEntityCfg,
         object_cfg: SceneEntityCfg,
         command_name: str,
@@ -156,7 +159,7 @@ class LiftSuccess(_LiftSuccessTerm):
 
 
 def _cabinet_frames(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
 ) -> tuple[torch.Tensor, ...]:
@@ -165,12 +168,13 @@ def _cabinet_frames(
     handle_pos, handle_quat = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
     left_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=1)
     right_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=2)
-    cabinet_ids = env.scene.selection[cabinet_cfg.name].in_order_of[robot_cfg.name]
+    env_ids = env.selections[robot_cfg.name].env_ids
+    cabinet_ids = env.selections[cabinet_cfg.name].instance_ids[env_ids]
     return ee_pos, ee_quat, handle_pos[cabinet_ids], handle_quat[cabinet_ids], left_pos, right_pos
 
 
 def cabinet_approach_ee_handle(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
     threshold: float,
@@ -181,12 +185,12 @@ def cabinet_approach_ee_handle(
     reward = torch.square(1.0 / (1.0 + distance**2))
     reward = torch.where(distance <= threshold, 2.0 * reward, reward)
     reward.nan_to_num_(posinf=0.0, neginf=0.0)
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def cabinet_align_ee_handle(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
@@ -198,12 +202,12 @@ def cabinet_align_ee_handle(
     align_x = torch.sum(ee_rot[..., 0] * -handle_rot[..., 1], dim=-1)
     reward = 0.5 * (torch.sign(align_z) * align_z**2 + torch.sign(align_x) * align_x**2)
     reward.nan_to_num_(posinf=0.0, neginf=0.0)
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def _cabinet_grasp_alignment(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -214,19 +218,19 @@ def _cabinet_grasp_alignment(
 
 
 def cabinet_align_grasp(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
     """Reward cabinet environments when the fingers straddle the drawer handle."""
     graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
     reward = graspable.float()
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def cabinet_approach_gripper(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
     offset: float,
@@ -236,12 +240,12 @@ def cabinet_approach_gripper(
     distances = torch.abs(fingertips[..., 2] - handle_pos[:, None, 2])
     reward = graspable * torch.sum(offset - distances, dim=-1)
     reward.nan_to_num_(posinf=0.0, neginf=0.0)
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 def cabinet_grasp_handle(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
     threshold: float,
@@ -255,14 +259,14 @@ def cabinet_grasp_handle(
         open_joint_pos - robot.data.joint_pos.torch[:, robot_cfg.joint_ids], dim=-1
     )
     reward.nan_to_num_(posinf=0.0, neginf=0.0)
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
 class CabinetOpenDrawerBonus(ManagerTermBase):
     """Reward drawer opening and log cabinet-task success statistics."""
 
-    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv) -> None:
+    def __init__(self, cfg: RewardTermCfg, env: MultitaskManipulationEnv) -> None:
         super().__init__(cfg, env)
         self.succeeded = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
         self.best_drawer_pos = torch.zeros(env.num_envs, device=env.device)
@@ -270,7 +274,7 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear episode statistics for reset cabinet environments."""
         cabinet_cfg: SceneEntityCfg = self.cfg.params["cabinet_cfg"]
-        _, selected = self._env.scene.selection[cabinet_cfg.name].select(env_ids)
+        _, selected = self._env.selections[cabinet_cfg.name].select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -281,7 +285,7 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
 
     def __call__(
         self,
-        env: ManagerBasedRLEnv,
+        env: MultitaskManipulationEnv,
         robot_cfg: SceneEntityCfg,
         cabinet_cfg: SceneEntityCfg,
         success_threshold: float,
@@ -293,8 +297,8 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
         drawer_pos = torch.nan_to_num(drawer_pos, nan=0.0, posinf=0.0, neginf=0.0)
         drawer_pos = torch.maximum(torch.minimum(drawer_pos, drawer_limits[:, 1]), drawer_limits[:, 0])
         graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-        drawer_pos = drawer_pos[env.scene.selection[cabinet_cfg.name].in_order_of[robot_cfg.name]]
-        env_ids = env.scene.selection[robot_cfg.name].env_ids
+        env_ids = env.selections[robot_cfg.name].env_ids
+        drawer_pos = drawer_pos[env.selections[cabinet_cfg.name].instance_ids[env_ids]]
         self.succeeded[env_ids] |= drawer_pos > success_threshold
         self.best_drawer_pos[env_ids] = torch.maximum(self.best_drawer_pos[env_ids], drawer_pos)
         reward = (graspable.float() + 1.0) * drawer_pos
@@ -302,7 +306,7 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
 
 
 def cabinet_multi_stage_open(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     robot_cfg: SceneEntityCfg,
     cabinet_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
@@ -310,18 +314,18 @@ def cabinet_multi_stage_open(
     cabinet: Articulation = env.scene[cabinet_cfg.name]
     drawer_pos = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids][:, 0]
     graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
-    graspable = graspable[env.scene.selection[robot_cfg.name].in_order_of[cabinet_cfg.name]]
+    env_ids = env.selections[cabinet_cfg.name].env_ids
+    graspable = graspable[env.selections[robot_cfg.name].instance_ids[env_ids]]
     reward = (drawer_pos > 0.01) * 0.5
     reward += (drawer_pos > 0.2) * graspable
     reward += (drawer_pos > 0.3) * graspable
-    env_ids = env.scene.selection[cabinet_cfg.name].env_ids
     return reward.new_zeros(env.num_envs).index_copy_(0, env_ids, reward)
 
 
-def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
+def reach_position_error(env: MultitaskManipulationEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
     """Return UR10 end-effector position error [m] in reach environments."""
     robot: Articulation = env.scene[robot_cfg.name]
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     command = env.command_manager.get_command(command_name)[env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
         robot.data.root_pos_w.torch, robot.data.root_quat_w.torch, command[:, :3]
@@ -330,10 +334,12 @@ def reach_position_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, comm
     return error.new_zeros(env.num_envs).index_copy_(0, env_ids, error)
 
 
-def reach_orientation_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, command_name: str) -> torch.Tensor:
+def reach_orientation_error(
+    env: MultitaskManipulationEnv, robot_cfg: SceneEntityCfg, command_name: str
+) -> torch.Tensor:
     """Return UR10 end-effector orientation error [rad] in reach environments."""
     robot: Articulation = env.scene[robot_cfg.name]
-    env_ids = env.scene.selection[robot_cfg.name].env_ids
+    env_ids = env.selections[robot_cfg.name].env_ids
     command = env.command_manager.get_command(command_name)[env_ids]
     goal_quat_w = math_utils.quat_mul(robot.data.root_quat_w.torch, command[:, 3:7])
     error = math_utils.quat_error_magnitude(robot.data.body_quat_w.torch[:, robot_cfg.body_ids][:, 0], goal_quat_w)
@@ -341,29 +347,29 @@ def reach_orientation_error(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, c
 
 
 def selected_action_l2(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     task_asset_cfg: SceneEntityCfg,
     action_term_names: tuple[str, ...],
 ) -> torch.Tensor:
     """Penalize one task action head in environments containing that task asset."""
     selected_slice = _action_slice(env, action_term_names)
     penalty = torch.sum(torch.square(env.action_manager.action[:, selected_slice]), dim=-1)
-    return penalty * env.scene.selection[task_asset_cfg.name].env_mask
+    return penalty * env.selections[task_asset_cfg.name].env_mask
 
 
 def selected_action_rate_l2(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     task_asset_cfg: SceneEntityCfg,
     action_term_names: tuple[str, ...],
 ) -> torch.Tensor:
     """Penalize changes in one task action head where that task asset exists."""
     selected_slice = _action_slice(env, action_term_names)
     delta = env.action_manager.action[:, selected_slice] - env.action_manager.prev_action[:, selected_slice]
-    return torch.sum(torch.square(delta), dim=-1) * env.scene.selection[task_asset_cfg.name].env_mask
+    return torch.sum(torch.square(delta), dim=-1) * env.selections[task_asset_cfg.name].env_mask
 
 
 def selected_joint_vel_l2(
-    env: ManagerBasedRLEnv,
+    env: MultitaskManipulationEnv,
     asset_cfg: SceneEntityCfg,
     max_velocity: float | None = None,
 ) -> torch.Tensor:
@@ -379,5 +385,5 @@ def selected_joint_vel_l2(
     if max_velocity is not None:
         joint_vel = joint_vel.clamp(-max_velocity, max_velocity)
     values = torch.sum(torch.square(joint_vel), dim=-1)
-    env_ids = env.scene.selection[asset_cfg.name].env_ids
+    env_ids = env.selections[asset_cfg.name].env_ids
     return values.new_zeros(env.num_envs).index_copy_(0, env_ids, values)
