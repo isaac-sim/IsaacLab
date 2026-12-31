@@ -175,7 +175,13 @@ def run(argv: list[str]) -> None:
 
             report_activity("Building policy")
             if "pbt" in agent_cfg and agent_cfg["pbt"]["enabled"]:
-                runner = Runner(MultiObserver([IsaacAlgoObserver(), PbtAlgoObserver(agent_cfg, args_cli)]))
+                # imported here because the module sets the Warp configuration of a training process
+                from ..multigpu import WORKER_SCRIPT
+
+                # sys.argv holds only the Hydra overrides by now, so a restart needs the full arguments
+                launch_args = [WORKER_SCRIPT, "--rl_library", "rl_games", *argv]
+                pbt_observer = PbtAlgoObserver(agent_cfg, args_cli, launch_args)
+                runner = Runner(MultiObserver([IsaacAlgoObserver(), pbt_observer]))
             else:
                 runner = Runner(IsaacAlgoObserver())
             report_activity(None)

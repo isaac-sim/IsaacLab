@@ -46,7 +46,10 @@ class EnvArgs:
         self.num_envs = args_cli.num_envs
 
     def get_args_list(self) -> list[str]:
-        return [f"--task={self.task}", f"--seed={self.seed}", f"--num_envs={self.num_envs}"]
+        args = [f"--task={self.task}", f"--seed={self.seed}"]
+        if self.num_envs is not None:
+            args.append(f"--num_envs={self.num_envs}")
+        return args
 
 
 class RenderingArgs:

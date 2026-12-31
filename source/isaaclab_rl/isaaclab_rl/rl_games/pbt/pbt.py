@@ -25,16 +25,18 @@ _UNINITIALIZED_VALUE = float(-1e9)
 class PbtAlgoObserver(AlgoObserver):
     """rl_games observer that implements Population-Based Training for a single policy process."""
 
-    def __init__(self, params, args_cli):
+    def __init__(self, params, args_cli, launch_args=None):
         """Initialize observer, print the mutation table, and allocate the restart flag.
 
         Args:
             params (dict): Full agent/task params (Hydra style).
             args_cli: Parsed CLI args used to reconstruct a restart command.
+            launch_args (list[str] | None): Script and arguments that a restart runs again. Defaults to ``sys.argv``.
         """
         super().__init__()
         self.printer = pbt_utils.PbtTablePrinter()
         self.dir = params["pbt"]["directory"]
+        self.launch_args = launch_args
 
         self.rendering_args = pbt_utils.RenderingArgs(args_cli)
         self.wandb_args = pbt_utils.WandbArgs(args_cli)
@@ -173,7 +175,7 @@ class PbtAlgoObserver(AlgoObserver):
             - On distributed runs, assigns a fresh master port and forwards
               distributed args to ``torch.distributed.run``.
         """
-        cli_args = sys.argv
+        cli_args = self.launch_args or sys.argv
         print(f"previous command line args: {cli_args}")
 
         SKIP = ["checkpoint"]
