@@ -89,6 +89,7 @@ class OVRTXVisualMaterialWriter:
         del env_ids
         selected = self._buffers if material_offsets is None else material_offsets
         self._dirty_channels.update(selected)
+        self._renderer_ref()._scene_writes += 1
         wp.record_event(self._event)
 
     def publish(self) -> None:

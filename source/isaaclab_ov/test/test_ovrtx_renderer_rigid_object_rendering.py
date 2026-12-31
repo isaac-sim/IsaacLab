@@ -318,3 +318,87 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
             sim.register_interactive_scene(None)
             scene["camera"]._invalidate_initialize_callback(None)
             scene["other_camera"]._invalidate_initialize_callback(None)
+
+
+@pytest.mark.parametrize("stage_mode", ["renderer", "ovstage", "shared"])
+def test_mounted_and_fixed_cameras_share_one_step_while_the_body_falls(monkeypatch, tmp_path, stage_mode):
+    """One native step per physics step gives both cameras the current pose of the falling body."""
+    import ovrtx
+    import torch
+    from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
+    from isaaclab.utils import configclass, instantiate, replace
+
+    if stage_mode != "ovstage" and requires_ovstage():
+        pytest.skip("OVRTX 1.0 requires its own attached OVStage")
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(stage_mode != "renderer")))
+    monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(stage_mode == "shared")))
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        body = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Body",
+            spawn=sim_utils.CuboidCfg(
+                size=(1.0, 1.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+                mass_props=sim_utils.MassCfg(mass=1.0),
+            ),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 4.0)),
+        )
+        floor = replace(
+            body,
+            prim_path="{ENV_REGEX_NS}/Floor",
+            spawn=replace(
+                body.spawn,
+                size=(3.0, 3.0, 1.0),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            ),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, -0.5)),
+        )
+        fixed = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/Fixed",
+            height=32,
+            width=32,
+            data_types=["depth"],
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 20.0)),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 6.0), rot=(0.0, 0.0, 0.0, 1.0), convention="opengl"),
+            renderer_cfg=OVRTXRendererCfg(temp_usd_dir=str(tmp_path)),
+        )
+        # Below the body, looking at the floor.
+        mounted = replace(
+            fixed,
+            prim_path="{ENV_REGEX_NS}/Body/Mounted",
+            offset=replace(fixed.offset, pos=(0.0, 0.0, -0.6)),
+        )
+
+    steps = []
+    native_step = ovrtx.Renderer.step
+    monkeypatch.setattr(ovrtx.Renderer, "step", lambda *args, **kwargs: steps.append(1) or native_step(*args, **kwargs))
+    cfg = SimulationCfg(device="cuda:0", dt=1 / 60, gravity=(0.0, 0.0, -10.0), physics=OvPhysxCfg())
+    with build_simulation_context(sim_cfg=cfg) as sim:
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=5.0), sim)
+        sim.register_interactive_scene(scene)
+        try:
+            sim.reset()
+            scene.reset()
+            heights = []
+            for _ in range(20):
+                sim.step(visualize=False)
+                scene.update(cfg.dt)
+                steps.clear()
+                fixed = scene["fixed"].data.output["depth"].torch[:, 16, 16, 0]
+                mounted = scene["mounted"].data.output["depth"].torch[:, 16, 16, 0]
+                assert len(steps) == 1
+                height = scene["body"].data.root_link_pos_w.torch[:, 2]
+                torch.testing.assert_close(fixed, 6.0 - height - 0.5, atol=0.01, rtol=0.0)
+                torch.testing.assert_close(mounted, height - 0.6, atol=0.01, rtol=0.0)
+                heights.append(height.clone())
+            assert (heights[0] - heights[-1] > 0.4).all(), "The body must fall for the camera to follow"
+        finally:
+            sim.register_interactive_scene(None)
+            for name in ("fixed", "mounted"):
+                scene[name]._invalidate_initialize_callback(None)
