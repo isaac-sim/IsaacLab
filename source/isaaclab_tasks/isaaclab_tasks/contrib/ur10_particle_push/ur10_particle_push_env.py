@@ -24,7 +24,6 @@ from isaaclab_newton.controllers.ik import (
 
 from pxr import UsdGeom
 
-import isaaclab.sim as sim_utils
 from isaaclab import cloner
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.markers import VisualizationMarkers
@@ -367,7 +366,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
             raise ValueError(
                 f"Reset paddle quaternions have shape {tuple(paddle_quaternion.shape)}; expected {(pose_count, 4)}."
             )
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = self.sim.get_clone_plan()
         asset_ids = cloner.path.get_asset_prototypes(plan, self._robot.cfg.prim_path)
         sources = cloner.path.get_asset_prototype_paths(plan)
         source_path = next(sources[index] for index in asset_ids if sources[index] is not None)

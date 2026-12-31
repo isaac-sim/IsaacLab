@@ -84,7 +84,9 @@ def _make_multi_env_stage(num_envs: int, env_template: str = "/World/envs/env_{}
 def _simulation(monkeypatch):
     sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {})
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
+        SimulationContext,
+        "from_stage",
+        lambda stage=None: SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp),
     )
 
 
@@ -92,7 +94,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     from isaaclab_ov.renderers import OVRTXBackendCfg
     from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
 
-    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
+    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.from_stage())
     renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
     vars(renderer.backend).update(
         clone_copies=[],

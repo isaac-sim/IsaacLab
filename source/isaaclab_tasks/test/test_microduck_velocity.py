@@ -18,7 +18,6 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 
 import isaaclab_tasks  # noqa: F401
@@ -87,7 +86,6 @@ def test_microduck_deploy_interface_and_friction_reset(device):
             assert all(torch.isfinite(value).all() for value in obs.values())
     finally:
         env.close()
-        SimulationContext.clear_instance()
 
 
 def test_microduck_foot_height_on_steps():
@@ -151,7 +149,6 @@ def test_microduck_rough_terrain_contact_and_foot_rays(device):
         assert ((heights > 0.01) & (heights < 0.04)).all()
     finally:
         env.close()
-        SimulationContext.clear_instance()
 
 
 @pytest.mark.integration
@@ -221,4 +218,3 @@ def test_microduck_backlash_preset_reads_output_side_encoders(device):
         torch.testing.assert_close(effort, torch.zeros_like(effort))
     finally:
         env.close()
-        SimulationContext.clear_instance()

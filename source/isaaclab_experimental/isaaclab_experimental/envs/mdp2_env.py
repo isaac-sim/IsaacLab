@@ -13,20 +13,26 @@ import functools
 import math
 from collections import deque
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, ClassVar, Literal
 
 import gymnasium as gym
 import numpy as np
 import torch
 import warp as wp
+from isaaclab_newton.physics import NewtonCfg
+from isaaclab_newton.physics.newton_backend import CAPTURE_LOCK
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
-from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
+from pxr import UsdGeom
+
+from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn, batch_startup_gc
 from isaaclab.envs.utils.video_recorder import VideoRecorder
 from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import Camera, CameraCfg, SensorBase
 from isaaclab.sim import SimulationContext
+from isaaclab.sim.utils import stage as stage_utils
 from isaaclab.sim.utils import use_stage
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.warp import ProxyArray
@@ -40,6 +46,16 @@ from isaaclab_experimental.mdp2.plan import Call
 from .mdp2_env_cfg import MDP2EnvCfg, MDP2RLEnvCfg, ResetStep, Stage, Step
 from .mdp2_scene_data import InteractiveSceneData
 from .mdp2_verify import verify_capture
+
+_SCENE_STATE = (
+    "root_link_pose_w",
+    "root_com_vel_w",
+    "joint_pos",
+    "joint_vel",
+    "joint_pos_target",
+    "joint_effort_target",
+)
+"""The asset fields that :meth:`MDP2Env.recompose` carries over."""
 
 
 class MDP2Env:
@@ -62,6 +78,7 @@ class MDP2Env:
     final_observations: bool = False  # Whether evaluate writes the observations of the worlds that ended
     _budgeted: bool = False  # Whether an episode budget, rather than the ended episodes, decides the worlds to reset
 
+    @batch_startup_gc()
     def __init__(self, cfg: MDP2EnvCfg) -> None:
         _check_step(cfg)
         if cfg.verify_capture:
@@ -109,7 +126,10 @@ class MDP2Env:
         self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
         self._external: list[mdp2.ExternalWorker] = []  # The workers of the task's external terms
         self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
-        self._build(cfg.task)
+        self._edit: tuple[MDP2EnvCfg, Literal["step", "reset"]] | None = None  # The config to switch to, and where
+        self._next: Future[MDP2Env] | None = None  # The environment that a worker builds from it
+        with use_stage(sim.stage):
+            self._build(cfg.task)
         self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
@@ -213,6 +233,8 @@ class MDP2Env:
         ``options={"episode_number": k}`` numbers them from ``k``, so that the worlds rerun episodes ``k``, ``k + 1``,
         ... of a run with the same seed.
         """
+        if self._edit is not None and self._edit[1] == "reset":
+            self._switch()
         number = (options or {}).get("episode_number")
         if number is not None and not self.mdp.episode_streams:
             raise ValueError("Resetting to an episode number needs MDP2EnvCfg.episode_streams.")
@@ -225,10 +247,11 @@ class MDP2Env:
                 self.state.next_episode_number.torch.zero_()
         if number is not None:
             self.state.next_episode_number.torch.fill_(number)
-        for _, work in self._reset_work(self._all_envs):
-            work()
-        self._render()
-        mdp2.observe(self.mdp, self.state, self.transition.observations, self._all_envs)
+        with CAPTURE_LOCK:
+            for _, work in self._reset_work(self._all_envs):
+                work()
+            self._render()
+            mdp2.observe(self.mdp, self.state, self.transition.observations, self._all_envs)
         return self.observations, self.extras
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
@@ -247,15 +270,44 @@ class MDP2Env:
         Startup events run once, when the environment is created: those that the new task adds do not run.
         With an episode budget, the new task starts a new evaluation, so it truncates the episodes.
         """
+        if self._edit is not None:
+            raise RuntimeError("The environment switches to a recomposed config, which replaces the task.")
         if not truncate and self._budgeted:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
-        self._build(task, previous=(self.mdp, self.state))
+        with use_stage(self.sim.stage):  # Terms read prims when they initialize
+            self._build(task, previous=(self.mdp, self.state))
         self.cfg.task = task
         self._bind()
         if truncate:
             self.reset()
+
+    def recompose(self, cfg: MDP2EnvCfg, at: Literal["step", "reset"] = "reset") -> None:
+        """Switch to an environment of another config, such as with an object and a reward added, and keep running.
+
+        A worker thread builds the environment while this one steps, once its steps are captured. With ``at="step"``,
+        the first step that finds it built switches to it and goes on with the episodes, which needs actions of the
+        same width and the same terrain. With ``at="reset"``, the next :meth:`reset` switches to it, and waits for it.
+        Either raises the errors of the build or the switch, and this environment then keeps running.
+
+        The root and joint states carry over by entity and joint name, and the state of the uses that both tasks have
+        as in :meth:`update_task`, which is faster where only the task changes. An entity whose ``init_state`` changed
+        starts from the new one. Startup events run. Get spaces, views and buffers again after the switch, when
+        :attr:`cfg` is the new config; do not change the config before it.
+        Until then, only :meth:`step` and :meth:`reset` may launch Warp work beside the build.
+        Both need Newton physics without a viewer or video recorders, and the same number of worlds.
+        """
+        if self._edit is not None:
+            raise RuntimeError("The environment already switches to another config.")
+        for physics in (self.cfg.sim.physics, cfg.sim.physics):
+            if not (physics is None or isinstance(physics, NewtonCfg)):
+                raise ValueError("Recomposing needs Newton physics: only it runs several simulations in a process.")
+        if self.sim.needs_visualization_step or self.video_recorders or cfg.video_recorders:
+            raise ValueError("Recomposing needs an environment without a viewer or video recorders.")
+        if cfg.scene.num_envs != self.num_envs:
+            raise ValueError(f"Expected a scene of {self.num_envs} worlds, got {cfg.scene.num_envs}.")
+        self._edit = cfg, at
 
     def _bind(self) -> None:
         """Bind what an environment derives from the MDP, after it was built."""
@@ -288,8 +340,11 @@ class MDP2Env:
         mdp2.restore(self.mdp, self.state, saved)
         self.common_step_counter = int(self.state.arrays[mdp2.steps].torch[0])
 
-    def close(self) -> None:
+    def close(self, *, collect: bool = True) -> None:
+        """Release the simulation. Without ``collect``, Python collects the garbage later."""
         if not self._is_closed:
+            if self._next is not None and self._next.exception() is None:  # Waits for the build
+                self._next.result().close()
             # The captured steps reference scene buffers and solver hooks.
             self._runs = self._step_graph = None
             for worker in self._external:
@@ -299,20 +354,104 @@ class MDP2Env:
             self.sim.stop()
             self.scene.close()
             del self.state, self.transition, self.scene_data, self.scene
-            self.sim.close()
+            self.sim.close(collect=collect)
             self._is_closed = True
+
+    def _build_next(self) -> Future[MDP2Env]:
+        """Build the environment of the recomposed config on a worker, whose thread has a current stage of its own."""
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdp2")
+        self._next = executor.submit(type(self), self._edit[0])
+        executor.shutdown(wait=False)
+        return self._next
+
+    @torch.inference_mode(False)
+    def _switch(self) -> None:
+        """Take over what the environment of the recomposed config built, or raise and stay as is."""
+        (_, at), build = self._edit, self._next or self._build_next()
+        try:
+            new = build.result()
+        finally:
+            self._edit = self._next = None
+        old = copy.copy(self)
+        try:
+            wp.synchronize_device(self.device)  # The last step may still replay the graphs that closing releases
+            self._carry_over(new, at)
+            new._posted = self._posted
+            self.__dict__.update(new.__dict__)  # Attributes that others set, such as Gym's spec, stay
+            # The step's work and the external workers call back into this environment, not the one that built them.
+            self._external = mdp2.external_workers(self.mdp, self.state, idle=self._idle, post=self.post)
+            self._work = self._step_work()
+        except Exception:
+            self.__dict__ = old.__dict__
+            new.close()
+            raise
+        old.close(collect=False)  # A collection takes longer than the rest of the switch
+        if stage_utils.get_current_stage() is None:  # The old stage was the current one
+            stage_utils._context.stage = self.sim.stage
+
+    def _carry_over(self, new: MDP2Env, at: Literal["step", "reset"]) -> None:
+        """Write the state of the scene and the MDP to another environment."""
+        if at == "step" and (self._budgeted or new._budgeted):
+            raise ValueError("With an episode budget, a new config starts a new evaluation: recompose it at a reset.")
+        if at == "step" and new.actions.torch.shape != self.actions.torch.shape:
+            raise ValueError("The new config changes the width of the actions: recompose it at a reset.")
+        old_data, new_data = self.scene_data, new.scene_data
+        # On the generated terrain that both scenes have, worlds stay on their ground; on a grid, they move with it.
+        old_ground, ground = _generated_terrain(self.scene), _generated_terrain(new.scene)
+        old_origins, new_origins = (data.data("scene", "env_origins").torch for data in (old_data, new_data))
+        if ground is not None and np.array_equal(ground, old_ground):
+            new_origins.copy_(old_origins)
+        elif at == "step" and (ground is not None or old_ground is not None):
+            raise ValueError(
+                "The new config generates another terrain: recompose it at a reset, or keep its config and seed."
+            )
+        # Assets spawn on the grid of the clone plan, also where a generated terrain has the origins elsewhere.
+        spawn_origins = torch.as_tensor(new.sim.get_clone_plan().positions, device=new_origins.device)
+        old_assets = {**self.scene.articulations, **self.scene.rigid_objects}
+        written = []
+        for name, asset in {**new.scene.articulations, **new.scene.rigid_objects}.items():
+            # An asset that the new config starts elsewhere starts there.
+            carried = name in old_assets and old_assets[name].cfg.init_state == asset.cfg.init_state
+            for field in _SCENE_STATE if carried else ():
+                if field not in new_data.schema.entities[name].fields:
+                    continue
+                old_value, value = old_data.data(name, field).torch, new_data.data(name, field).torch
+                if field.startswith("joint"):
+                    old_joints, joints = old_assets[name].joint_names, asset.joint_names
+                    shared = [joint for joint in joints if joint in old_joints]
+                    ids = [joints.index(joint) for joint in shared]
+                    value[:, ids] = old_value[:, [old_joints.index(joint) for joint in shared]]
+                else:
+                    value.copy_(old_value)
+            origins = old_origins if carried else spawn_origins
+            new_data.data(name, "root_link_pose_w").torch[:, :3] += new_origins - origins
+            written += [mdp2.FieldSelector(name, field) for field in _SCENE_STATE]
+        if new.sim.cfg.gravity == self.sim.cfg.gravity:
+            new_data.data("scene", "gravity_w").torch.copy_(old_data.data("scene", "gravity_w").torch)
+            written.append(mdp2.FieldSelector("scene", "gravity_w"))
+        new_data.commit(new._all_envs.warp, written)
+        mdp2.migrate(self.mdp, self.state, new.mdp, new.state, new_scene=True)
+        new.common_step_counter = self.common_step_counter
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
         self._begin_step(action)
-        self._run_step()
-        self._end_step()
+        with CAPTURE_LOCK:  # The worker of a recomposed config may capture its sensors
+            self._run_step()
+            self._end_step()
 
     def _begin_step(self, action: torch.Tensor) -> None:
         """Take the actions of a control step, on the host."""
         # The posted functions run first: one that updates the task changes the actions that the step takes.
         while self._posted:
             self._posted.popleft()(self)
+        if self._edit is not None:
+            if self._next is None:
+                # Only once this step is captured: a capture would record what the worker launches meanwhile.
+                if self._runs is not None or (self._stepped and not self._capturable):
+                    self._build_next()
+            elif self._edit[1] == "step" and self._next.done():
+                self._switch()
         if action.shape != self.actions.torch.shape:
             raise ValueError(f"Expected actions of shape {tuple(self.actions.torch.shape)}, got {tuple(action.shape)}.")
         self.actions.torch.copy_(action)
@@ -483,6 +622,14 @@ class MDP2Env:
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the assets and sensors of the masked worlds, before the MDP's reset events."""
         self.scene_data.reset(mask.warp)
+
+
+def _generated_terrain(scene: InteractiveScene) -> np.ndarray | None:
+    """Return the vertices [m] of a scene's generated terrain, or None if it has none."""
+    if scene.terrain is None or scene.terrain.cfg.terrain_type != "generator":
+        return None
+    mesh = UsdGeom.Mesh(scene.sim.stage.GetPrimAtPath(f"{scene.terrain.terrain_prim_paths[0]}/mesh"))
+    return np.asarray(mesh.GetPointsAttr().Get())
 
 
 def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:
@@ -788,6 +935,12 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             self.extras,
         )
 
+    def _carry_over(self, new: MDP2RLEnv, at: Literal["step", "reset"]) -> None:
+        super()._carry_over(new, at)
+        for row, name in enumerate(new._summed):
+            if name in self._summed:
+                new._episode_rewards[row] = self._episode_rewards[self._summed.index(name)]
+
     def _end_step(self) -> None:
         super()._end_step()
         self._log_steps += 1  # The steps that read_logs averages over, also of a group that MDP2SplitEnv steps
@@ -806,22 +959,19 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         if not self._images or self.common_step_counter - self._image_step < self.cfg.image_interval:
             return {}
         self._image_step = self.common_step_counter
-        return {tag: image() for tag, image in self._images.items()}
+        images = {}
+        for tag, (camera, image_view) in self._images.items():
+            if camera not in self._cameras:  # The step does not render it
+                camera.update(self.step_dt, force_recompute=True)
+            images[tag] = wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
+        return images
 
-    def _camera_image(self, view: ImageViewCfg) -> Callable[[], torch.Tensor]:
-        """Return the function that composes the tiles of a scene camera's worlds. A camera that the step does not
-        render renders when it is read."""
+    def _camera_image(self, view: ImageViewCfg) -> tuple[Camera, Any]:
+        """Return a scene camera and the image view that composes the tiles of its worlds."""
         camera = self.scene.sensors.get(view.source) if isinstance(view.source, str) else None
         if not isinstance(camera, Camera):
             raise ValueError(f"Image views read scene cameras; {view.source!r} is not one.")
-        image_view = self.sim.get_or_create_backend(view, camera=camera)
-
-        def read() -> torch.Tensor:
-            if camera not in self._cameras:
-                camera.update(self.step_dt, force_recompute=True)
-            return wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
-
-        return read
+        return camera, self.sim.get_or_create_backend(view, camera=camera)
 
     @property
     def episodes_completed(self) -> int:

@@ -86,7 +86,7 @@ def teardown(sim: sim_utils.SimulationContext):
     # stop simulation
     sim.stop()
     # clear the stage
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.fixture
@@ -330,6 +330,8 @@ def test_camera_init_intrinsic_matrix(setup_sim):
         camera_1.data.intrinsic_matrices.torch[0],
         camera_2.data.intrinsic_matrices.torch[0],
     )
+    # the fixture only closes the first simulation
+    teardown(sim)
 
 
 @pytest.mark.isaacsim_ci

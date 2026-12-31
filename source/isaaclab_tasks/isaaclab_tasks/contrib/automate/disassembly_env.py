@@ -17,7 +17,6 @@ from isaaclab.utils.math import (
     combine_frame_transforms,
     euler_xyz_from_quat,
     quat_conjugate,
-    quat_from_angle_axis,
     quat_from_euler_xyz,
     quat_mul,
 )
@@ -128,8 +127,6 @@ class DisassemblyEnv(DirectRLEnv):
         self.plug_grasp_quat_local = torch.roll(self.plug_grasps[: self.num_envs, 3:], -1, 1)
 
         # Computer body indices.
-        self.left_finger_body_idx = self._robot.body_names.index("panda_leftfinger")
-        self.right_finger_body_idx = self._robot.body_names.index("panda_rightfinger")
         self.fingertip_body_idx = self._robot.body_names.index("panda_fingertip_centered")
 
         # Tensors for finite-differencing.
@@ -177,14 +174,10 @@ class DisassemblyEnv(DirectRLEnv):
             self._robot.data.body_pos_w.torch[:, self.fingertip_body_idx] - self.scene.env_origins
         )
         self.fingertip_midpoint_quat = self._robot.data.body_quat_w.torch[:, self.fingertip_body_idx]
-        self.fingertip_midpoint_linvel = self._robot.data.body_lin_vel_w.torch[:, self.fingertip_body_idx]
-        self.fingertip_midpoint_angvel = self._robot.data.body_ang_vel_w.torch[:, self.fingertip_body_idx]
-
+        self.fingertip_midpoint_linvel = self._robot.data.body_link_lin_vel_w.torch[:, self.fingertip_body_idx]
+        self.fingertip_midpoint_angvel = self._robot.data.body_link_ang_vel_w.torch[:, self.fingertip_body_idx]
         jacobians = self._robot.data.body_link_jacobian_w.torch
-
-        self.left_finger_jacobian = jacobians[:, self.left_finger_body_idx - 1, 0:6, 0:7]
-        self.right_finger_jacobian = jacobians[:, self.right_finger_body_idx - 1, 0:6, 0:7]
-        self.fingertip_midpoint_jacobian = (self.left_finger_jacobian + self.right_finger_jacobian) * 0.5
+        self.fingertip_midpoint_jacobian = jacobians[:, self.fingertip_body_idx - 1, :, :7]
         self.arm_mass_matrix = self._robot.data.mass_matrix.torch[:, 0:7, 0:7]
         self.joint_pos = self._robot.data.joint_pos.torch.clone()
         self.joint_vel = self._robot.data.joint_vel.torch.clone()
@@ -276,38 +269,9 @@ class DisassemblyEnv(DirectRLEnv):
 
     def move_gripper_in_place(self, ctrl_target_gripper_dof_pos):
         """Keep gripper in current position as gripper closes."""
-        actions = torch.zeros((self.num_envs, 6), device=self.device)
-        ctrl_target_gripper_dof_pos = 0.0
-
-        # Interpret actions as target pos displacements and set pos target
-        pos_actions = actions[:, 0:3] * self.pos_threshold
-        self.ctrl_target_fingertip_midpoint_pos = self.fingertip_midpoint_pos + pos_actions
-
-        # Interpret actions as target rot (axis-angle) displacements
-        rot_actions = actions[:, 3:6]
-
-        # Convert to quat and set rot target
-        angle = torch.linalg.norm(rot_actions, ord=2, dim=-1)
-        axis = rot_actions / angle.unsqueeze(-1)
-
-        rot_actions_quat = quat_from_angle_axis(angle, axis)
-
-        rot_actions_quat = torch.where(
-            angle.unsqueeze(-1).repeat(1, 4) > 1.0e-6,
-            rot_actions_quat,
-            torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).repeat(self.num_envs, 1),
-        )
-        self.ctrl_target_fingertip_midpoint_quat = quat_mul(rot_actions_quat, self.fingertip_midpoint_quat)
-
-        target_euler_xyz = torch.stack(euler_xyz_from_quat(self.ctrl_target_fingertip_midpoint_quat), dim=1)
-        target_euler_xyz[:, 0] = 3.14159
-        target_euler_xyz[:, 1] = 0.0
-
-        self.ctrl_target_fingertip_midpoint_quat = quat_from_euler_xyz(
-            roll=target_euler_xyz[:, 0], pitch=target_euler_xyz[:, 1], yaw=target_euler_xyz[:, 2]
-        )
-
-        self.ctrl_target_gripper_dof_pos = ctrl_target_gripper_dof_pos
+        self.ctrl_target_fingertip_midpoint_pos = self.fingertip_midpoint_pos
+        self.ctrl_target_fingertip_midpoint_quat = factory_utils.upright_fingertip_quat(self.fingertip_midpoint_quat)
+        self.ctrl_target_gripper_dof_pos = 0.0
         self.generate_ctrl_signals()
 
     def _apply_action(self):
@@ -321,15 +285,7 @@ class DisassemblyEnv(DirectRLEnv):
         if self.last_update_timestamp < self._robot._data._sim_timestamp:
             self._compute_intermediate_values(dt=self.physics_dt)
 
-        # Interpret actions as target pos displacements and set pos target
-        pos_actions = self.actions[:, 0:3] * self.pos_threshold
-
-        # Interpret actions as target rot (axis-angle) displacements
-        rot_actions = self.actions[:, 3:6]
-        if self.cfg_task.unidirectional_rot:
-            rot_actions[:, 2] = -(rot_actions[:, 2] + 1.0) * 0.5  # [-1, 0]
-        rot_actions = rot_actions * self.rot_threshold
-
+        pos_actions = self.actions[:, :3] * self.pos_threshold
         self.ctrl_target_fingertip_midpoint_pos = self.fingertip_midpoint_pos + pos_actions
         # To speed up learning, never allow the policy to move more than 5cm away from the base.
         delta_pos = self.ctrl_target_fingertip_midpoint_pos - self.fixed_pos_action_frame
@@ -338,24 +294,8 @@ class DisassemblyEnv(DirectRLEnv):
         )
         self.ctrl_target_fingertip_midpoint_pos = self.fixed_pos_action_frame + pos_error_clipped
 
-        # Convert to quat and set rot target
-        angle = torch.linalg.norm(rot_actions, ord=2, dim=-1)
-        axis = rot_actions / angle.unsqueeze(-1)
-
-        rot_actions_quat = quat_from_angle_axis(angle, axis)
-        rot_actions_quat = torch.where(
-            angle.unsqueeze(-1).repeat(1, 4) > 1e-6,
-            rot_actions_quat,
-            torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).repeat(self.num_envs, 1),
-        )
-        self.ctrl_target_fingertip_midpoint_quat = quat_mul(rot_actions_quat, self.fingertip_midpoint_quat)
-
-        target_euler_xyz = torch.stack(euler_xyz_from_quat(self.ctrl_target_fingertip_midpoint_quat), dim=1)
-        target_euler_xyz[:, 0] = 3.14159  # Restrict actions to be upright.
-        target_euler_xyz[:, 1] = 0.0
-
-        self.ctrl_target_fingertip_midpoint_quat = quat_from_euler_xyz(
-            roll=target_euler_xyz[:, 0], pitch=target_euler_xyz[:, 1], yaw=target_euler_xyz[:, 2]
+        self.ctrl_target_fingertip_midpoint_quat = factory_utils.fingertip_target_quat(
+            self.fingertip_midpoint_quat, self.actions[:, 3:6], self.rot_threshold, self.cfg_task.unidirectional_rot
         )
 
         self.ctrl_target_gripper_dof_pos = 0.0

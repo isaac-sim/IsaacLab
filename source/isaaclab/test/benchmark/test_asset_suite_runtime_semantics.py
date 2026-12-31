@@ -18,6 +18,7 @@ import warp as wp
 from isaaclab_newton.benchmark.assets import runtime as newton_runtime
 from isaaclab_ov.benchmark.assets import runtime as ovphysx_runtime
 
+from isaaclab.benchmark.asset_suites import AssetBenchmarkRequest, get_asset_benchmark_adapter
 from isaaclab.benchmark.method_benchmark import MethodBenchmarkRunnerConfig
 
 pytestmark = pytest.mark.benchmark
@@ -47,92 +48,27 @@ _CONFIG = MethodBenchmarkRunnerConfig(
 )
 
 
-class _RecordingView:
-    def __init__(self) -> None:
-        self.calls: dict[str, tuple[int, ...]] = {}
-        self._attributes: dict[str, object] = {}
+@pytest.mark.parametrize(("component", "num_bodies"), [("rigid_object", 1), ("rigid_object_collection", 3)])
+def test_newton_rigid_body_refresh(component, num_bodies, tmp_path) -> None:
+    """Refreshing benchmark inputs must also invalidate the cached center-of-mass pose."""
+    config = replace(_CONFIG, num_bodies=num_bodies, num_joints=0)
+    adapter = get_asset_benchmark_adapter("newton_mjwarp", component)
+    request = AssetBenchmarkRequest(config, adapter.physics_variant, "json", tmp_path)
 
-    def _record(self, name: str, value) -> None:
-        self.calls[name] = tuple(value.shape)
-        self._attributes[name] = value.numpy()
+    with adapter.open_targets(request, config, config) as targets:
+        data = targets.data_target
+        names = ("body_link_pose_w", "body_com_vel_w", "body_com_pos_b", "body_mass", "body_inertia", "body_com_pose_w")
+        before = {name: getattr(data, name).torch.clone() for name in names}
 
-    def set_mock_transforms(self, value) -> None:
-        self._record("transforms", value)
+        targets.refresh_data(config)
 
-    def set_mock_velocities(self, value) -> None:
-        self._record("velocities", value)
-
-    def set_mock_accelerations(self, value) -> None:
-        self._record("accelerations", value)
-
-    def set_mock_coms(self, value) -> None:
-        self._record("coms", value)
-
-    def set_mock_root_transforms(self, value) -> None:
-        self._record("root_transforms", value)
-
-    def set_mock_root_velocities(self, value) -> None:
-        self._record("root_velocities", value)
-
-    def set_mock_link_transforms(self, value) -> None:
-        self._record("link_transforms", value)
-
-    def set_mock_link_velocities(self, value) -> None:
-        self._record("link_velocities", value)
-
-    def set_mock_inertias(self, value) -> None:
-        self._record("inertias", value)
-
-    def set_mock_masses(self, value) -> None:
-        self._record("masses", value)
-
-
-def test_newton_rigid_object_refresh_regenerates_kinematics_and_mass_properties(monkeypatch) -> None:
-    """Newton rigid-object preparation should refresh sources with consistent root/body kinematics."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0, _backend_manager=SimpleNamespace(backend=SimpleNamespace(timestamp=0)))
-    monkeypatch.setattr(newton_runtime, "np", np, raising=False)
-    monkeypatch.setattr(newton_runtime, "wp", wp, raising=False)
-    refresh = getattr(newton_runtime, "_refresh_rigid_object_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "root_transforms": (2, 1),
-        "root_velocities": (2, 1),
-        "link_transforms": (2, 1, 3),
-        "link_velocities": (2, 1, 3),
-        "coms": (2, 1, 3),
-        "inertias": (2, 1, 3),
-        "masses": (2, 1, 3),
-    }
-    assert data._sim_timestamp == 1.0
-    np.testing.assert_array_equal(view._attributes["root_transforms"], view._attributes["link_transforms"][:, :, 0])
-    np.testing.assert_array_equal(view._attributes["root_velocities"], view._attributes["link_velocities"][:, :, 0])
-    assert data._backend_manager.backend.timestamp == 1
-
-
-def test_newton_collection_refresh_regenerates_kinematics_and_mass_properties(monkeypatch) -> None:
-    """Newton collection preparation should refresh every source buffer."""
-    view = _RecordingView()
-    data = SimpleNamespace(_sim_timestamp=0.0, _backend_manager=SimpleNamespace(backend=SimpleNamespace(timestamp=0)))
-    monkeypatch.setattr(newton_runtime, "np", np, raising=False)
-    monkeypatch.setattr(newton_runtime, "wp", wp, raising=False)
-    refresh = getattr(newton_runtime, "_refresh_collection_data", None)
-
-    assert refresh is not None
-    refresh(view, data, _CONFIG)
-
-    assert view.calls == {
-        "root_transforms": (2, 3),
-        "root_velocities": (2, 3),
-        "coms": (2, 3, 1),
-        "masses": (2, 3, 1),
-        "inertias": (2, 3, 1),
-    }
-    assert data._sim_timestamp == 1.0
-    assert data._backend_manager.backend.timestamp == 1
+        for name, previous in before.items():
+            current = getattr(data, name).torch
+            assert current.shape[:2] == (config.num_instances, num_bodies)
+            assert not torch.equal(current, previous), name
+        if component == "rigid_object":
+            torch.testing.assert_close(data.root_link_pose_w.torch, data.body_link_pose_w.torch[:, 0])
+            torch.testing.assert_close(data.root_com_vel_w.torch, data.body_com_vel_w.torch[:, 0])
 
 
 @pytest.mark.ov
@@ -144,7 +80,6 @@ def test_ovphysx_data_targets_are_independent_and_properties_preflight_when_avai
     from isaaclab_ov.benchmark.assets import runtime as ovphysx_runtime
 
     from isaaclab.benchmark.asset_suites import (
-        get_asset_benchmark_adapter,
         get_asset_benchmark_suite,
         resolve_property_benchmarks,
     )
@@ -183,8 +118,6 @@ def test_ovphysx_data_targets_are_independent_and_properties_preflight_when_avai
 
 def test_newton_articulation_open_targets_constructs_real_method_and_data_targets(monkeypatch) -> None:
     """Both Newton targets should retain model dimensions for lazily allocated dynamics quantities."""
-    from isaaclab.benchmark.asset_suites import get_asset_benchmark_adapter
-
     _hide_app_launcher(monkeypatch)
     adapter = get_asset_benchmark_adapter("newton_mjwarp", "articulation")
     request = SimpleNamespace(launcher_args=None, check_shapes=True)
