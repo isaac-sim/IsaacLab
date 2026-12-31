@@ -107,7 +107,7 @@ def _resting_on(
     for i in range(body_ids.shape[0]):
         force += normal_force_matrix_w[world, body_ids[i], filter_index]
     magnitude = wp.length(force)
-    supported = magnitude >= min_force and force[2] >= min_cos * magnitude
+    supported = force[2] > 0.0 and magnitude >= min_force and force[2] >= min_cos * magnitude
     still = wp.length(wp.spatial_top(root_com_vel_w[world])) < max_speed
     return wp.where(supported and still, 1.0, 0.0)
 
@@ -117,7 +117,7 @@ def _resting_on_torch(
 ) -> torch.Tensor:
     force = normal_force_matrix_w[:, body_ids.long(), filter_index].sum(dim=1)
     magnitude = force.norm(dim=-1)
-    supported = (magnitude >= min_force) & (force[:, 2] >= min_cos * magnitude)
+    supported = (force[:, 2] > 0.0) & (magnitude >= min_force) & (force[:, 2] >= min_cos * magnitude)
     still = root_com_vel_w[:, :3].norm(dim=-1) < max_speed
     return (supported & still).float()
 
@@ -131,19 +131,20 @@ def resting_on(
     min_cos: float,
     max_speed: float,
     *,
+    normal_force_matrix_w: FieldSelector | None = None,
     record: bool | str = False,
 ) -> Quantity:
-    """One where a destination supports an object that is at rest.
-
-    Arena's ``object_on_destination``. Hold it with a milestone's ``hold``.
+    """One when the destination supports the object and its speed is below ``max_speed`` [m/s].
 
     Args:
         bodies: The object's bodies in its contact sensor, which filters the contacts with the destination.
         root_com_vel_w: Root center of mass velocity of the object in the world frame.
         filter_index: Index of the destination among the sensor's filters.
-        min_force: Least contact force [N] from the destination.
+        min_force: Least contact force [N] from the destination, summed over the bodies. It must also point upward.
         min_cos: Least cosine of the angle between that force and up.
         max_speed: Speed [m/s] that the object must stay below.
+        normal_force_matrix_w: Forces to use, or None for the sensor's normal forces. Its ``force_matrix_w`` includes
+            friction, such as for an object at rest on the sloped side of a bowl.
         record: Whether to log the value at the end of each episode, or the tag to log it under.
     """
 
