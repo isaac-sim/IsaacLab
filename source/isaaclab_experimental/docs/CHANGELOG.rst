@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.2.4 (2026-12-30)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed floating-point rounding shifting aligned MDP2 and Warp environment episode limits by one step.
+
+
 5.2.3 (2026-12-29)
 ~~~~~~~~~~~~~~~~~~
 

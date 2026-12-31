@@ -708,9 +708,10 @@ Object Ownership
 
 A scene is the only strong owner of its entities, so dropping an entity frees it at once, together with its buffers
 and everything it registered. Strong references point from owner to owned. Objects receive the simulation they belong
-to as a constructor argument, such as ``InteractiveScene(cfg, sim)`` or ``Articulation(cfg, sim)``, rather than
-looking up ``SimulationContext.instance()``; the scene passes its own simulation to every entity it builds. A helper
-keeps the data it reads, or a :func:`weakref.proxy` of its owner when it adapts the owner's methods. Registrations
+to as a constructor argument, such as ``InteractiveScene(cfg, sim)`` or ``Articulation(cfg, sim)``. Use that simulation
+and its stage even when another stage is current. USD functions that receive only a stage can find its owner with
+:meth:`SimulationContext.from_stage(stage) <isaaclab.sim.SimulationContext.from_stage>`. A standalone stage has no owner.
+A helper keeps the data it reads, or a :func:`weakref.proxy` of its owner when it adapts the owner's methods. Registrations
 name their owner explicitly (``owner=self``, or the articulation for a hook an actuator control registers on its
 behalf): registries hold the owner weakly, mark its registrations when it is freed, and end them at the next safe
 point, never inside a garbage-collection callback. :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` ends them

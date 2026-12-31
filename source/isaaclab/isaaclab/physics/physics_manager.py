@@ -115,10 +115,10 @@ class OwnedCallback:
 
 
 def _active_manager(cls: type[PhysicsManager]) -> PhysicsManager | None:
-    """Return the active simulation's manager if it is an instance of *cls*."""
+    """Return the manager of the current stage's simulation if it is an instance of *cls*."""
     from ..sim.simulation_context import SimulationContext  # noqa: PLC0415
 
-    manager = getattr(SimulationContext.instance(), "backend_manager", None)
+    manager = getattr(SimulationContext.from_stage(), "backend_manager", None)
     return manager if isinstance(manager, cls) else None
 
 
@@ -134,7 +134,7 @@ class _PhysicsManagerMeta(ABCMeta):
     """Forward deprecated class-level runtime access to the active simulation's manager.
 
     Runtime methods and state are per instance. Class-level calls such as ``NewtonManager.forward()`` keep
-    working with a :class:`DeprecationWarning` by binding to ``SimulationContext.instance().backend_manager``.
+    working with a :class:`DeprecationWarning` by binding to ``SimulationContext.from_stage().backend_manager``.
     Instance access and explicit unbound calls with any manager (``Manager.method(manager, ...)``) are unaffected.
     """
 

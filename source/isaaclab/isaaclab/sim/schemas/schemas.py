@@ -356,10 +356,10 @@ def apply_articulation_root_properties(
     if fix_root_link:
         from .. import SimulationContext
 
-        sim = SimulationContext.instance()
+        sim = SimulationContext.from_stage(stage)
         if sim is None:
             raise RuntimeError(
-                f"Cannot fix articulation roots matched by '{prim_path_expr}' without an active simulation."
+                f"Cannot fix articulation roots matched by '{prim_path_expr}': their stage has no simulation."
             )
 
     # aggregate per-target, per-fragment results so a reported failure is not masked
@@ -781,10 +781,10 @@ def _apply_deformable_body_properties(
         # Keep this import local to avoid the SimulationContext -> schemas import cycle.
         from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
-        sim = SimulationContext.instance()
+        sim = SimulationContext.from_stage(stage)
         if sim is None:
             raise RuntimeError(
-                f"Cannot create deformable bodies matched by '{prim_path_expr}' without an active simulation."
+                f"Cannot create deformable bodies matched by '{prim_path_expr}': their stage has no simulation."
             )
         for prim in creation_candidates:
             sim_mesh_prim_path = f"{prim.GetPath().pathString}/{sim_mesh_name}"
@@ -849,7 +849,7 @@ def apply_volume_deformable_properties(
         True if every target and fragment succeeded and no matched prim was skipped.
 
     Raises:
-        RuntimeError: If creation is requested without an active simulation.
+        RuntimeError: If creation is requested on a stage that has no simulation.
     """
     return _apply_deformable_body_properties(
         prim_path_expr, fragments, "volume", create_if_missing, stage, sim_mesh_name, tetrahedralization_edge_length_fac
@@ -883,7 +883,7 @@ def apply_surface_deformable_properties(
         True if every target and fragment succeeded and no matched prim was skipped.
 
     Raises:
-        RuntimeError: If creation is requested without an active simulation.
+        RuntimeError: If creation is requested on a stage that has no simulation.
     """
     return _apply_deformable_body_properties(
         prim_path_expr, fragments, "surface", create_if_missing, stage, sim_mesh_name, 0.1

@@ -172,9 +172,6 @@ class SubTaskConstraintType(enum.IntEnum):
     SEQUENTIAL = 0
     COORDINATION = 1
 
-    _SEQUENTIAL_FORMER = 2
-    _SEQUENTIAL_LATTER = 3
-
 
 class SubTaskConstraintCoordinationScheme(enum.IntEnum):
     """Enum for coordination schemes."""
@@ -212,104 +209,13 @@ class SubTaskConstraintConfig:
     """Scheme to use for coordinating subtasks."""
 
     coordination_scheme_pos_noise_scale: float = 0.0
-    """Scale of position noise to apply during coordination."""
+    """Half-width of uniform noise per translation axis in meters, sampled once for the pair."""
 
     coordination_scheme_rot_noise_scale: float = 0.0
-    """Scale of rotation noise to apply during coordination."""
+    """Half-width of uniform noise per fixed XYZ Euler angle in radians, sampled once for the pair."""
 
     coordination_synchronize_start: bool = False
-    """Whether subtasks should start at the same time."""
-
-    def generate_runtime_subtask_constraints(self):
-        """
-        Populate expanded task constraints dictionary based on the task constraint config.
-        The task constraint config contains the configurations set by the user. While the
-        task_constraints_dict contains flags used to implement the constraint logic in this class.
-
-        The task_constraint_configs may include the following types:
-        - "sequential"
-        - "coordination"
-
-        For a "sequential" constraint:
-            - Data from task_constraint_configs is added to task_constraints_dict as "sequential former"
-              task constraint.
-            - The opposite constraint, of type "sequential latter", is also added to task_constraints_dict.
-            - Additionally, a ("fulfilled", Bool) key-value pair is added to task_constraints_dict.
-            - This is used to check if the precondition (i.e., the sequential former task) has been met.
-            - Until the "fulfilled" flag in "sequential latter" is set by "sequential former",
-                the "sequential latter" subtask will remain paused.
-
-        For a "coordination" constraint:
-            - Data from task_constraint_configs is added to task_constraints_dict.
-            - The opposite constraint, of type "coordination", is also added to task_constraints_dict.
-            - The number of synchronous steps is set to the minimum of subtask_len and concurrent_subtask_len.
-            - This ensures both concurrent tasks end at the same time step.
-            - A "selected_src_demo_ind" and "transform" field are used to ensure the transforms used by
-              both subtasks are the same.
-        """
-        task_constraints_dict = {}
-        if self.constraint_type == SubTaskConstraintType.SEQUENTIAL:
-            constrained_task_spec_key, constrained_subtask_ind = self.eef_subtask_constraint_tuple[1]
-            assert isinstance(constrained_subtask_ind, int)
-            pre_condition_task_spec_key, pre_condition_subtask_ind = self.eef_subtask_constraint_tuple[0]
-            assert isinstance(pre_condition_subtask_ind, int)
-            assert (
-                constrained_task_spec_key,
-                constrained_subtask_ind,
-            ) not in task_constraints_dict, "only one constraint per subtask allowed"
-            task_constraints_dict[(constrained_task_spec_key, constrained_subtask_ind)] = dict(
-                type=SubTaskConstraintType._SEQUENTIAL_LATTER,
-                pre_condition_task_spec_key=pre_condition_task_spec_key,
-                pre_condition_subtask_ind=pre_condition_subtask_ind,
-                min_time_diff=self.sequential_min_time_diff,
-                fulfilled=False,
-            )
-            task_constraints_dict[(pre_condition_task_spec_key, pre_condition_subtask_ind)] = dict(
-                type=SubTaskConstraintType._SEQUENTIAL_FORMER,
-                constrained_task_spec_key=constrained_task_spec_key,
-                constrained_subtask_ind=constrained_subtask_ind,
-            )
-        elif self.constraint_type == SubTaskConstraintType.COORDINATION:
-            constrained_task_spec_key, constrained_subtask_ind = self.eef_subtask_constraint_tuple[0]
-            assert isinstance(constrained_subtask_ind, int)
-            concurrent_task_spec_key, concurrent_subtask_ind = self.eef_subtask_constraint_tuple[1]
-            assert isinstance(concurrent_subtask_ind, int)
-            if self.coordination_scheme is None:
-                raise ValueError("Coordination scheme must be specified.")
-            assert (
-                constrained_task_spec_key,
-                constrained_subtask_ind,
-            ) not in task_constraints_dict, "only one constraint per subtask allowed"
-            task_constraints_dict[(constrained_task_spec_key, constrained_subtask_ind)] = dict(
-                concurrent_task_spec_key=concurrent_task_spec_key,
-                concurrent_subtask_ind=concurrent_subtask_ind,
-                type=SubTaskConstraintType.COORDINATION,
-                fulfilled=False,
-                finished=False,
-                selected_src_demo_ind=None,
-                coordination_scheme=self.coordination_scheme,
-                coordination_scheme_pos_noise_scale=self.coordination_scheme_pos_noise_scale,
-                coordination_scheme_rot_noise_scale=self.coordination_scheme_rot_noise_scale,
-                coordination_synchronize_start=self.coordination_synchronize_start,
-                synchronous_steps=None,  # to be calculated at runtime
-            )
-            task_constraints_dict[(concurrent_task_spec_key, concurrent_subtask_ind)] = dict(
-                concurrent_task_spec_key=constrained_task_spec_key,
-                concurrent_subtask_ind=constrained_subtask_ind,
-                type=SubTaskConstraintType.COORDINATION,
-                fulfilled=False,
-                finished=False,
-                selected_src_demo_ind=None,
-                coordination_scheme=self.coordination_scheme,
-                coordination_scheme_pos_noise_scale=self.coordination_scheme_pos_noise_scale,
-                coordination_scheme_rot_noise_scale=self.coordination_scheme_rot_noise_scale,
-                coordination_synchronize_start=self.coordination_synchronize_start,
-                synchronous_steps=None,  # to be calculated at runtime
-            )
-        else:
-            raise ValueError("Constraint type not supported.")
-
-        return task_constraints_dict
+    """Wait for both subtasks to start. Their shared source segment always finishes together."""
 
 
 @configclass
@@ -328,8 +234,35 @@ class MimicEnvCfg:
     # Keys are end-effector names.
     subtask_configs: dict[str, list[SubTaskConfig]] = {}
 
-    # List of configurations for subtask constraints
     task_constraint_configs: list[SubTaskConstraintConfig] = []
+    """Pairs of subtasks to sequence or coordinate. Each subtask can belong to one pair."""
 
     # Optional recorder configuration
     mimic_recorder_config: RecorderManagerBaseCfg | None = None
+
+    def validate_config(self) -> None:
+        """Reject constraints that cannot be scheduled."""
+        if self.datagen_config.use_navigation_controller and "body" not in self.subtask_configs:
+            raise ValueError("Navigation requires a body end effector.")
+        seen = set()
+        for constraint in self.task_constraint_configs:
+            first, second = constraint.eef_subtask_constraint_tuple
+            if constraint.constraint_type not in (SubTaskConstraintType.SEQUENTIAL, SubTaskConstraintType.COORDINATION):
+                raise ValueError(f"Unsupported subtask constraint type: {constraint.constraint_type}")
+            for name, index in (first, second):
+                if name not in self.subtask_configs or not 0 <= index < len(self.subtask_configs[name]):
+                    raise ValueError(f"Unknown subtask: {(name, index)}")
+                if (name, index) in seen:
+                    raise ValueError(f"Only one constraint per subtask is allowed: {(name, index)}")
+                seen.add((name, index))
+            if constraint.constraint_type == SubTaskConstraintType.COORDINATION:
+                if first[0] == second[0]:
+                    raise ValueError("Coordinated subtasks require different end effectors.")
+                if constraint.coordination_scheme not in tuple(SubTaskConstraintCoordinationScheme):
+                    raise ValueError(f"Unsupported coordination scheme: {constraint.coordination_scheme}")
+                if constraint.coordination_scheme != SubTaskConstraintCoordinationScheme.REPLAY and not any(
+                    self.subtask_configs[name][index].object_ref for name, index in (first, second)
+                ):
+                    raise ValueError("Transforming coordinated subtasks requires an object reference.")
+            elif first[0] == second[0] and first[1] >= second[1]:
+                raise ValueError("Sequential subtasks on the same arm must follow trajectory order.")

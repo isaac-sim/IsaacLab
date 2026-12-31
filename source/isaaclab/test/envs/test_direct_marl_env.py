@@ -32,11 +32,11 @@ def test_initialization_and_close(device):
 
     try:
         assert not env._is_closed
-        assert sim_utils.SimulationContext.instance() is env.sim
+        assert sim_utils.SimulationContext.from_stage() is env.sim
         assert env.num_agents == 2
         assert env.state_space.shape == (7,)
     finally:
         env.close()
 
     assert env._is_closed
-    assert sim_utils.SimulationContext.instance() is None
+    assert sim_utils.SimulationContext.from_stage() is None

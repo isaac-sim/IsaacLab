@@ -46,7 +46,7 @@ def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAd
         get_physics_step_count=lambda: 0,
     )
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(SimulationContext, "instance", lambda: manager._sim)
+        patch.setattr(SimulationContext, "from_stage", lambda stage=None: manager._sim)
         manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), dt=1.0 / 60.0)
     manager.initialize_solver()
     return manager

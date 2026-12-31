@@ -13,8 +13,14 @@ import pytest
 import torch
 from PIL import Image
 
-from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render import GelsightRender
+from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render import GelsightRender, compute_penetration_depth
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSightRenderCfg
+
+
+def test_compute_penetration_depth_saturates_at_one() -> None:
+    depth = np.array([[-0.001, 0.001, 0.005]])
+    image = compute_penetration_depth(depth, resolution=2)
+    np.testing.assert_allclose(image, [[0.0, 0.0, 0.3, 0.3, 1.0, 1.0]] * 2)
 
 
 def test_gelsight_render_custom_path_missing_file():

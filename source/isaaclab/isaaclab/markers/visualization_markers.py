@@ -106,6 +106,7 @@ class VisualizationMarkers:
         self.prim_path = cfg.prim_path
         self._is_visible = True
         self._backend = None
+        self._sim = sim_utils.SimulationContext.from_stage()
         self._ensure_backend()
 
     def __str__(self) -> str:
@@ -235,7 +236,9 @@ class VisualizationMarkers:
     def _ensure_backend(self) -> None:
         if self._backend is not None:
             return
-        sim = sim_utils.SimulationContext.instance()
+        if self._sim is None:  # The markers were created before their simulation
+            self._sim = sim_utils.SimulationContext.from_stage()
+        sim = self._sim
         if sim is None or not (
             sim.vis_marker_registry.has_consumers
             or any(viz.supports_markers() and viz.cfg.enable_markers for viz in sim.visualizers)

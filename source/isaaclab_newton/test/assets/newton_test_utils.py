@@ -147,7 +147,7 @@ def world_gravity(gravity: Vec3) -> Iterator[None]:
     Args:
         gravity: Gravity applied to every world [m/s^2].
     """
-    backend_manager = SimulationContext.instance().backend_manager
+    backend_manager = SimulationContext.from_stage().backend_manager
     model = backend_manager.backend.model
     world_gravity_view = wp.to_torch(model.gravity[: model.world_count])
     previous = world_gravity_view.clone()

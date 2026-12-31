@@ -30,7 +30,7 @@ def _material_backend(material_paths: list[str], monkeypatch):
     stage = Usd.Stage.CreateInMemory()
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     cfg = NewtonBackendCfg(physics_cfg=object(), device="cpu")
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics_cfg))
     for index, material_path in enumerate(material_paths):
