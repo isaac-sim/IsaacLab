@@ -12,17 +12,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import deprecated
 
-from isaaclab.utils import configclass, to_dict
+from isaaclab.utils import configclass
 
 from .newton_manager_cfg import NewtonSolverCfg
 
 if TYPE_CHECKING:
     from newton.solvers import SolverKamino
-
-
-def _cfg_to_dict(cfg: Any) -> dict[str, Any]:
-    """Return a configclass mapping with a type-checker-friendly interface."""
-    return to_dict(cfg)
 
 
 @configclass
@@ -298,62 +293,33 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     This field is applied by :meth:`build` and is not forwarded to Newton.
     """
 
-    def _get_dynamics_solver_config(self) -> tuple[Literal["padmm", "scc"], dict[str, Any]]:
-        """Return the selected Newton solver name and its configuration keyword arguments."""
-        raise NotImplementedError
-
     def to_solver_config(self) -> SolverKamino.Config:
-        """Build a :class:`SolverKamino.Config` from this configuration.
-
-        Returns:
-            A ``SolverKamino.Config`` instance ready for solver construction.
-        """
-        from newton._src.solvers.kamino.config import (
-            ConstrainedDynamicsConfig,
-            ConstraintStabilizationConfig,
-            ForwardKinematicsSolverConfig,
-            MaterialManagerConfig,
-            PADMMSolverConfig,
-            SCCSolverConfig,
-        )
+        """Build the selected solver's settings. Newton supplies inactive defaults and validates the result."""
+        from newton._src.solvers.kamino import config as kamino
         from newton.solvers import SolverKamino
 
-        # Kamino Manager will set the automatic value before calling this method.
-        # This is a fallback to true if that mechanism was bypassed.
-        use_fk_solver = self.use_fk_solver
-        if use_fk_solver is None:
-            use_fk_solver = True
+        from .newton_solver import solver_kwargs
 
-        # Initialize all solver configs with default values.
-        solver_config_types = {
-            "padmm": PADMMSolverConfig,
-            "scc": SCCSolverConfig,
-        }
-        solver_configs = {name: config_type() for name, config_type in solver_config_types.items()}
+        if isinstance(self, KaminoSCCSolverCfg):
+            solver, solver_type = "scc", kamino.SCCSolverConfig
+        else:
+            solver, solver_type = "padmm", kamino.PADMMSolverConfig
 
-        # Overwrite the selected dynamics solver's config with the user-provided config.
-        dynamics_solver, active_solver_kwargs = self._get_dynamics_solver_config()
-        solver_configs[dynamics_solver] = solver_config_types[dynamics_solver](**active_solver_kwargs)
+        # Only the selected solver has Isaac Lab overrides. Newton constructs the other defaults.
+        settings = vars(self).copy()
+        settings[solver] = settings.pop("dynamics_solver_cfg")
+        values = solver_kwargs(SolverKamino.Config, settings)
+        if self.use_fk_solver is None:
+            # Standalone conversion has no model to inspect for loop-closing joints.
+            values["use_fk_solver"] = True
+        values["fk"] = kamino.ForwardKinematicsSolverConfig(**values["fk"])
+        values["constraints"] = kamino.ConstraintStabilizationConfig(**values["constraints"])
+        values["materials"] = kamino.MaterialManagerConfig(**values["materials"])
+        if self.dynamics is not None:
+            values["dynamics"] = kamino.ConstrainedDynamicsConfig(**values["dynamics"])
 
-        # Build the final solver config.
-        config = SolverKamino.Config(
-            dynamics_solver=dynamics_solver,
-            integrator=self.integrator,
-            use_fk_solver=use_fk_solver,
-            sparse_jacobian=self.sparse_jacobian,
-            sparse_dynamics=self.sparse_dynamics,
-            rotation_correction=self.rotation_correction,
-            angular_velocity_damping=self.angular_velocity_damping,
-            collect_solver_info=self.collect_solver_info,
-            compute_solution_metrics=self.compute_solution_metrics,
-            fk=ForwardKinematicsSolverConfig(**_cfg_to_dict(self.fk)),
-            constraints=ConstraintStabilizationConfig(**_cfg_to_dict(self.constraints)),
-            dynamics=None if self.dynamics is None else ConstrainedDynamicsConfig(**_cfg_to_dict(self.dynamics)),
-            materials=MaterialManagerConfig(**_cfg_to_dict(self.materials)),
-            **solver_configs,
-        )
-        config.validate()
-        return config
+        values[solver] = solver_type(**values[solver])
+        return SolverKamino.Config(dynamics_solver=solver, **values)
 
 
 @configclass
@@ -363,10 +329,6 @@ class KaminoPADMMSolverCfg(_KaminoSolverCfgBase):
     dynamics_solver_cfg: KaminoPADMMCfg = field(default_factory=KaminoPADMMCfg)
     """P-ADMM forward-dynamics solver parameters."""
 
-    def _get_dynamics_solver_config(self) -> tuple[Literal["padmm"], dict[str, Any]]:
-        """Return P-ADMM and its configuration keyword arguments."""
-        return "padmm", _cfg_to_dict(self.dynamics_solver_cfg)
-
 
 @configclass
 class KaminoSCCSolverCfg(_KaminoSolverCfgBase):
@@ -374,10 +336,6 @@ class KaminoSCCSolverCfg(_KaminoSolverCfgBase):
 
     dynamics_solver_cfg: KaminoSCCCfg = field(default_factory=KaminoSCCCfg)
     """SCC forward-dynamics solver parameters."""
-
-    def _get_dynamics_solver_config(self) -> tuple[Literal["scc"], dict[str, Any]]:
-        """Return SCC (formerly DVI) and its configuration keyword arguments."""
-        return "scc", _cfg_to_dict(self.dynamics_solver_cfg)
 
 
 class KaminoDVISolverCfg(KaminoSCCSolverCfg):
