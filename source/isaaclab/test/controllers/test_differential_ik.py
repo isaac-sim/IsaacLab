@@ -459,7 +459,7 @@ def sim():
 
     # Cleanup
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 def test_franka_ik_pose_abs(sim):

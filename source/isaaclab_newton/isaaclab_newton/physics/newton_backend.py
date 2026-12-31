@@ -11,6 +11,7 @@ import contextlib
 import logging
 import math
 import re
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cache, partial
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 import warp as wp
 from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State, StateFlags
+from newton.geometry import HydroelasticSDF
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
@@ -47,8 +49,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+CAPTURE_LOCK = threading.RLock()
+"""Held while :func:`capture_graph` records: Warp's current stream is that of the process, so what another thread
+launches meanwhile would join the graph. Threads that step beside one that builds a scene hold it while they launch."""
+
 SiteEntry = tuple[int, None] | tuple[None, list[list[int]]]
 """Resolved site: ``(global_shape_index, None)`` for a global site, or ``(None, per_world_indices)``."""
+
+
+@wp.kernel(enable_backward=False)
+def _body_acceleration(
+    start: wp.array(dtype=wp.spatial_vectorf),
+    end: wp.array(dtype=wp.spatial_vectorf),
+    inv_dt: float,
+    acceleration: wp.array(dtype=wp.spatial_vectorf),
+):
+    body = wp.tid()
+    acceleration[body] = (end[body] - start[body]) * inv_dt
 
 
 @cache
@@ -130,6 +147,18 @@ class NewtonCloneRecord:
     """Shape batches the scene data backend publishes as geometry."""
     initial_body_variants: tuple[tuple[int, int], ...] = ()
     """Initial ``(body, variant)`` selections resolved by the clone composition root."""
+
+
+def collision_pipeline_args(cfg: NewtonCollisionPipelineCfg | None) -> dict[str, Any]:
+    """Build Newton pipeline arguments, preserving Warp pressure functions and their data."""
+    if cfg is None:
+        return {"broad_phase": "explicit"}
+
+    args = vars(cfg).copy()
+    del args["sdf_all_shapes"]  # Applied to the builder before model finalization.
+    if cfg.sdf_hydroelastic_config is not None:
+        args["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**vars(cfg.sdf_hydroelastic_config))
+    return args
 
 
 def _configure_sdf_all_shapes(builder: ModelBuilder, cfg: NewtonCollisionPipelineCfg.SDFAllShapesCfg) -> list[int]:
@@ -369,11 +398,14 @@ class NewtonBackend:
         Args:
             cfg: Physics settings and device. :class:`NewtonCfg` physics makes this a simulation backend; any other
                 physics makes it render-only.
-            builder: Builder to finalize. Defaults to the simulation's shared builder for ``cfg.physics_cfg``.
+            builder: Builder to finalize. Defaults to the shared builder for ``cfg.physics_cfg`` of the current
+                stage's simulation.
             dt: Duration of one physics step [s]. Required for a simulation backend.
         """
         if builder is None:
-            builder = SimulationContext.instance().get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics_cfg))
+            builder = SimulationContext.from_stage().get_or_create_backend(
+                NewtonBuilderCfg(physics_cfg=cfg.physics_cfg)
+            )
         physics_cfg = cfg.physics_cfg
         sdf_cfg = (
             physics_cfg.collision_cfg.sdf_all_shapes
@@ -438,6 +470,13 @@ class NewtonBackend:
         """Warp determinism mode of the solver and collision pipeline."""
         self.state_1: State = self.model.state()
         """Next state written by the solver."""
+        # Only the velocity derivative is needed. A separate State gives ArticulationView the same
+        # body layout as the solver without adding transient measurements to the exported model.
+        self.state_derivative = State()
+        self.start_body_qd = None
+        if self.state_0.body_count:
+            self.start_body_qd = wp.empty_like(self.state_0.body_qd)
+            self.state_derivative.body_qd = wp.zeros_like(self.state_0.body_qd)
         self.control = self.model.control()
         """Joint targets and applied forces read by the solver."""
         self.solver: SolverBase | None = None
@@ -522,7 +561,8 @@ class NewtonBackend:
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
             self.local_wrenches = None
-            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
+            self.state_derivative = self.start_body_qd = self.staged_body_f = None
+            self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
             self.graphs = {}
@@ -553,10 +593,14 @@ class NewtonBackend:
                 f"Newton deterministic mode {mode.name} is not supported by {type(solver_cfg).__name__}, which"
                 f" supports at most {max_mode.name}. Request a weaker mode or select a solver that supports it."
             )
-        if self.cfg.collision_cfg is not None and (contact_max := self.cfg.collision_cfg.rigid_contact_max) is not None:
+        collision_cfg = self.cfg.collision_cfg
+        if collision_cfg is not None and collision_cfg.rigid_contact_max is not None:
             # Solver scratch and the collision pipeline must agree on the explicit contact capacity.
-            self.model.rigid_contact_max = contact_max
-        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, self._collision_args())
+            self.model.rigid_contact_max = collision_cfg.rigid_contact_max
+        collision_args = collision_pipeline_args(collision_cfg)
+        # Newton's collision pipeline supports at most run-to-run determinism.
+        collision_args["deterministic"] = min(mode, wp.DeterministicMode.RUN_TO_RUN)
+        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, collision_args)
         solver = self.solver = ops.native
         # A newly built solver already reflects the setup-time model. Subsequent changes remain queued.
         self.model_changes.clear()
@@ -572,6 +616,15 @@ class NewtonBackend:
             self.timestamp += 1
         if not ops.single_state:
             ops.init_state(self.state_1)
+        if solver.collision_pipeline is None:
+            if ops.uses_collision_pipeline():
+                self.collision_pipeline = ops.create_collision_pipeline(**collision_args)
+            elif collision_cfg is not None:
+                raise ValueError(
+                    f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
+                    " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
+                    " use_mujoco_contacts=False)."
+                )
         self._allocate_contacts()
         kinds = set(observable_kinds or ())
         requested = kinds.union(*(cfg.class_type.observable_kinds for cfg in self.cfg.monitors))
@@ -831,15 +884,14 @@ class NewtonBackend:
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
-                if not self.handles_actions:
-                    self._stage_body_forces()
+                self._begin_step()
                 for i in range(steps):
                     self._launch("before_actuators", self._before_actuators)
                     actuators.step(self.state_0, self.control, self.dt)
                     # Only the final physics step supplies forces read by the sensors.
                     observables = self.contact_observables if i == steps - 1 else None
                     self._launch(("after_actuators", observables is not None), self._after_actuators, observables)
-                self._launch("finish_step", self._finish_step)
+                self._launch(("finish_step", steps), self._finish_step, steps)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
 
@@ -907,39 +959,22 @@ class NewtonBackend:
     def _allocate_contacts(self) -> None:
         """Allocate contact storage; solver observables belong to initialization or sensor registration."""
         self.invalidate_graph()
-        model, solver, ops = self.model, self.solver, self.solver_ops
-        collision_cfg = self.cfg.collision_cfg
-        if solver.collision_pipeline is not None:
-            # The solver owns its pipeline, e.g. Kamino's Moreau integrator, and detects into its own contacts.
-            self.contacts = solver.contacts
-        elif not ops.uses_collision_pipeline():
-            if collision_cfg is not None:
-                raise ValueError(
-                    f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
-                    " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
-                    " use_mujoco_contacts=False)."
-                )
-            self.contacts = ops.create_contacts()
+        if self.solver.collision_pipeline is not None:
+            # Kamino's Moreau integrator detects into its own contacts.
+            self.contacts = self.solver.contacts
+        elif self.collision_pipeline is not None:
+            self.contacts = self.collision_pipeline.contacts()
+        else:
+            self.contacts = self.solver_ops.create_contacts()
             if self.contact_sensors and self.contacts is None:
                 # Native detectors need output storage when a sensor requests contact forces.
                 self.contacts = Contacts(
-                    rigid_contact_max=model.rigid_contact_max or 0,
+                    rigid_contact_max=self.model.rigid_contact_max or 0,
                     soft_contact_max=0,
                     device=self.device,
                 )
-        else:
-            if self.collision_pipeline is None:
-                self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
-            self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
-            ops.prepare_contacts(self.contacts, self.collision_pipeline)
-
-    def _collision_args(self) -> dict[str, Any]:
-        """Return the :class:`~newton.CollisionPipeline` arguments of :attr:`NewtonCfg.collision_cfg`."""
-        collision_cfg = self.cfg.collision_cfg
-        args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
-        args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
-        return args
+            self.solver_ops.prepare_contacts(self.contacts, self.collision_pipeline)
 
     def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
@@ -960,8 +995,7 @@ class NewtonBackend:
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
         actuators = self.actuators
-        if not self.handles_actions:
-            self._stage_body_forces()
+        self._begin_step()
         for i in range(steps):
             self._before_actuators()
             if actuators is not None:
@@ -969,7 +1003,14 @@ class NewtonBackend:
                 swap_state = steps % 2 == 0 or i < steps - 1
                 actuators.step(self.state_0, self.control, self.dt, swap_state=swap_state)
             self._after_actuators(self.contact_observables if i == steps - 1 else None)
-        self._finish_step()
+        self._finish_step(steps)
+
+    def _begin_step(self) -> None:
+        """Sample resolved velocities after FK and before the first physics step of the decimation loop."""
+        if self.state_0.body_count:
+            wp.copy(self.start_body_qd, self.state_0.body_qd)
+        if not self.handles_actions:
+            self._stage_body_forces()
 
     def _before_actuators(self) -> None:
         """Prepare the solver, collide, and run the pre-actuator callbacks of one physics step."""
@@ -994,8 +1035,16 @@ class NewtonBackend:
         )
         self._run_solver_substeps(contacts, observables=observables)
 
-    def _finish_step(self) -> None:
-        """Run the post-step callbacks and update the sensors once after the last physics step."""
+    def _finish_step(self, steps: int) -> None:
+        """Publish the interval average before post-step callbacks and sensors read the completed step."""
+        if self.state_0.body_count:
+            wp.launch(
+                _body_acceleration,
+                dim=self.state_0.body_count,
+                inputs=[self.start_body_qd, self.state_0.body_qd, 1.0 / (steps * self.dt)],
+                outputs=[self.state_derivative.body_qd],
+                device=self.device,
+            )
         if self.local_wrenches is not None and not self.handles_actions:
             self.local_wrenches.body_f.zero_()
         for callback in self.post_step_callbacks:
@@ -1135,7 +1184,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    with wp.ScopedStream(stream), follow:
+    with CAPTURE_LOCK, wp.ScopedStream(stream), follow:
         with wp.ScopedCapture(stream=stream) as capture:
             fn()
     return capture.graph

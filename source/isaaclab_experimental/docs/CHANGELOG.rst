@@ -3,6 +3,27 @@ Changelog
 
 .. towncrier release notes start
 
+5.3.0 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`MDP2Env.recompose` to switch a running environment to another config, such as with an object and a
+  reward added, at a control step or a full reset. A worker builds it while the environment steps.
+
+Changed
+^^^^^^^
+
+* Batched cyclic garbage collection during MDP2 environment construction to reduce startup time.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_experimental.envs.MDP2Env` reading prims from the current stage instead of its own
+  simulation's stage when it builds or updates a task.
+
+
 5.2.4 (2026-12-30)
 ~~~~~~~~~~~~~~~~~~
 

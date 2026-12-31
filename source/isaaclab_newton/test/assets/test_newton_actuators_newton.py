@@ -619,7 +619,7 @@ def _make_target_mode_builder(
     sim = object.__new__(sim_utils.SimulationContext)
     sim.cfg = SimpleNamespace(physics=NewtonCfg())
     sim._backend_registry = []
-    monkeypatch.setattr(sim_utils.SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(sim_utils.SimulationContext, "from_stage", lambda stage=None: sim)
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
     sim.backend_manager = SimpleNamespace(builder=builder)
     inertia = wp.mat33(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)

@@ -185,18 +185,27 @@ _CARRIED = ("timer", "history", "on", "entered")
 """Kinds of the arrays of single ops that :func:`migrate` carries over, by the first part of their keys."""
 
 
-def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) -> None:
-    """Carry the state of an MDP over to another built on the same scene, such as for an edited task.
+def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, *, new_scene: bool = False) -> None:
+    """Carry the state of an MDP over to another built for the same worlds, such as for an edited task.
 
     Every array of the MDP that both key alike and shape alike carries over: the state, timers, and histories of the
     uses that both have, the commands, quantities, and progress, the episode lengths, the last actions, and, with
     episode streams in both, the episode numbers. So do the random streams of the uses that both have, with their keys,
     and the values that both declare :class:`~.config.Tunable`, with those
-    waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
-    host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
-    the uses that the previous MDP did not have, or whose hooks, params, bound fields, or worlds changed, run, as at
-    startup.
+    waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's.
+
+    On the same scene, the host objects that the Python hooks of the uses that both have keep in their cache carry
+    over too, and the init hooks of the uses that the previous MDP did not have, or whose hooks, params, bound fields,
+    or worlds changed, run, as at startup. With ``new_scene``, neither happens: the new MDP ran its own startup, and
+    the persistent state of terms with an init hook, such as the default masses of its bodies, stays as that left it.
     """
+    startup_state = {
+        term_state(op.use, name)
+        for op in mdp.term_ops
+        if new_scene and op.init is not None
+        for name, spec in op.state.items()
+        if spec.persistent and not spec.checkpoint
+    }
     for key, array in state.arrays.items():
         carried = (
             isinstance(key, FieldSelector)
@@ -210,6 +219,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
             and old is not None
             and old.torch.shape == array.torch.shape
             and old.torch.dtype == array.torch.dtype
+            and key not in startup_state
         ):
             array.torch.copy_(old.torch)
 
@@ -221,6 +231,9 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
             if None not in keys:  # The key that a reset restarts the stream from, which a reseed may have changed
                 keys[0].torch[row] = keys[1].torch[old_row]
     _migrate_tuned(previous, previous_state, mdp, state)
+
+    if new_scene:
+        return
 
     # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with
     # the same hooks, keeps its state, with the host objects of its Python hooks, such as what its init hook built.

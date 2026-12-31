@@ -25,7 +25,8 @@ def stage():
     sim_utils.create_new_stage()
     SimulationContext(SimulationCfg(device="cpu", physics=OvPhysxCfg()))
     yield sim_utils.get_current_stage()
-    SimulationContext.clear_instance()
+    for sim in SimulationContext.open_simulations():
+        sim.close()
 
 
 def _volume_asset(stage, path):
@@ -38,7 +39,6 @@ def _volume_asset(stage, path):
 
 def test_create_and_modify_deformable(stage, caplog):
     """Reuse a supplied TetMesh, tune without rebuilding, and report missing targets."""
-    stage = Usd.Stage.CreateInMemory()
     body = _volume_asset(stage, "/World/Soft")
     assert sim_utils.apply_volume_deformable_properties(
         "/World/Soft", [OmniPhysicsDeformableBodyCfg(mass=0.5)], create_if_missing=True, stage=stage
