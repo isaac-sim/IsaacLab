@@ -24,6 +24,8 @@ from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton.selection import ArticulationView
 from scipy.spatial.transform import Rotation
 
+from isaaclab.utils.warp import ProxyArray
+
 # One revolute, one ball, one revolute -- the layout that hides an off-by-one when the tables are
 # built by walking the model instead of the view's own per-joint counts.
 COORD_COUNTS = [1, 4, 1]
@@ -129,19 +131,20 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
         expected[:, -1] = targets[:, -1]
     else:
         expected[:, 7:] = targets
-    collection = SimpleNamespace(
-        has_implicit_actuators=True,
-        _joint_pos_target_sim=wp.array(targets, device="cpu"),
-        _joint_vel_target_sim=wp.array(-targets, device="cpu"),
-        _joint_effort_target_sim=wp.zeros((2, num_dofs), device="cpu"),
+    command = SimpleNamespace(
+        position=ProxyArray(wp.array(targets, device="cpu")),
+        velocity=ProxyArray(wp.array(-targets, device="cpu")),
+        effort=ProxyArray(wp.zeros((2, num_dofs), device="cpu")),
     )
+    collection = SimpleNamespace(has_implicit_actuators=True, output_command=command)
     articulation = _WeakNamespace(
         data=data, _backend_manager=backend_manager, _ALL_ENV_MASK=wp.array([True, True], dtype=wp.bool, device="cpu")
     )
     actuator = NewtonActuatorControl(articulation)
+    actuator._bind_joint_targets(collection)
     with wp.ScopedCapture(device="cpu") as capture:
         actuator.submit_commands(collection)
-    collection._joint_effort_target_sim.assign(targets + 1)
+    command.effort.warp.assign(targets + 1)
     wp.capture_launch(capture.graph)
     np.testing.assert_array_equal(control.joint_f.numpy().reshape(2, -1)[:, 6:], targets + 1)
     np.testing.assert_array_equal(control.joint_target_qd.numpy().reshape(2, -1)[:, 6:], -targets)
@@ -149,6 +152,7 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
 
     # Effort-only commands must leave externally written position targets alone.
     collection.has_implicit_actuators = False
+    actuator._bind_joint_targets(collection)
     control.joint_target_q.numpy().reshape(2, -1)[:, -1] = 0.75
     actuator.submit_commands(collection)
     np.testing.assert_array_equal(control.joint_target_q.numpy().reshape(2, -1)[:, -1], 0.75)

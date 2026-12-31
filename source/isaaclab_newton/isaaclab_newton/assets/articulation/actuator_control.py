@@ -37,19 +37,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@wp.kernel(enable_backward=False)
-def _copy_joint_commands(source: wp.array2d(dtype=wp.float32), target: wp.array2d(dtype=wp.float32)):
-    env, joint = wp.tid()
-    target[env, joint] = source[env, joint]
-
-
-def _submit_cpu_target(source: wp.array, target: wp.array) -> None:
-    if (source.is_contiguous and target.is_contiguous) or source.shape != target.shape:
-        target.assign(source)
-        return
-    wp.launch(_copy_joint_commands, dim=source.shape, inputs=[source], outputs=[target], device=source.device)
-
-
 class NewtonActuatorControl(ArticulationActuatorControl):
     """Actuator control adapter for the Newton backend."""
 
@@ -99,6 +86,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         return native_group_names
 
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
+        self._bind_joint_targets(collection)
         if not self._native_actuator_path_active:
             # Native execution can be activated by another articulation. Keep the environment's
             # physics loop in Python whenever a Lab model needs compute() on every physics step.
@@ -168,73 +156,61 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         return self._native_actuator_path_active
 
     def submit_commands(self, collection: ActuatorCollection) -> None:
-        """Publish the collection's targets to the backend arrays."""
-        articulation = self._articulation
-        data = articulation.data
-        if self._native_actuator_path_active:
-            # Newton consumes raw explicit-actuator targets through joint_act.
-            user_effort = collection._joint_effort_target
-            user_pos_target = collection._joint_pos_target
-            user_vel_target = collection._joint_vel_target
-            write_pos_target = True
-            write_vel_target = True
-            write_joint_act = True
+        """Publish the bound targets, converting ball joint positions to Newton quaternions."""
+        if self._target_launch is not None:
+            self._target_launch.launch()
         else:
-            # Lab executors publish processed targets; only implicit joints use
-            # the backend position and velocity drives.
-            user_effort = collection._joint_effort_target_sim
-            user_pos_target = collection._joint_pos_target_sim
-            user_vel_target = collection._joint_vel_target_sim
-            write_pos_target = collection.has_implicit_actuators
-            write_vel_target = collection.has_implicit_actuators
-            write_joint_act = False
+            for target, source in self._target_copies:
+                target.assign(source)
 
-        if data.has_joint_ordering:
-            ordering_kernels.launch_reorder_joint_targets_user_to_backend(
-                user_effort=user_effort,
-                user_pos_target=user_pos_target,
-                user_vel_target=user_vel_target,
-                backend_to_user=articulation._joint_backend_to_user_map(),
-                write_effort=True,
-                write_pos_target=write_pos_target,
-                write_vel_target=write_vel_target,
-                write_joint_act=write_joint_act,
-                backend_effort=data._sim_bind_joint_effort,
-                backend_pos_target=data._sim_bind_joint_position_target,
-                backend_vel_target=data._sim_bind_joint_velocity_target,
-                backend_joint_act=data._sim_bind_joint_act,
-                device=self.device,
-            )
-        elif user_effort.device.is_cpu and user_effort.device.is_capturing:
-            # CPU graph capture cannot record array copies into strided joint views.
-            _submit_cpu_target(user_effort, data._sim_bind_joint_effort)
-            if write_pos_target:
-                _submit_cpu_target(user_pos_target, data._sim_bind_joint_position_target)
-            if write_vel_target:
-                _submit_cpu_target(user_vel_target, data._sim_bind_joint_velocity_target)
-            if write_joint_act:
-                _submit_cpu_target(user_effort, data._sim_bind_joint_act)
-        else:
-            data._sim_bind_joint_effort.assign(user_effort)
-            if write_pos_target:
-                data._sim_bind_joint_position_target.assign(user_pos_target)
-            if write_vel_target:
-                data._sim_bind_joint_velocity_target.assign(user_vel_target)
-            if write_joint_act:
-                data._sim_bind_joint_act.assign(user_effort)
-
-        # Ball joints store position targets as quaternions in Newton.
-        if write_pos_target and data._joint_coord_map.required:
+        if self._scatter_positions:
+            data = self._articulation.data
             scatter_joint_coordinates(
                 data._joint_coord_map,
                 data._sim_bind_joint_position_target,
                 data._sim_bind_joint_target_coords,
-                articulation._ALL_ENV_MASK,
+                self._articulation._ALL_ENV_MASK,
             )
 
     def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
         if self._native_actuator_path_active and self._articulation._backend_manager.backend.actuators is not None:
             self._articulation._backend_manager.backend.actuators.reset(env_ids, env_mask)
+
+    def _bind_joint_targets(self, collection: ActuatorCollection) -> None:
+        """Bind stable source and destination views once, after actuator groups are resolved."""
+        data = self._articulation.data
+        native = self._native_actuator_path_active
+        drive = native or collection.has_implicit_actuators
+        self._scatter_positions = drive and data._joint_coord_map.required
+
+        # Native actuators consume raw targets. Lab actuators publish their processed commands.
+        command = collection.target_command if native else collection.output_command
+        effort, position, velocity = command.effort.warp, command.position.warp, command.velocity.warp
+        targets = [
+            data._sim_bind_joint_effort,
+            data._sim_bind_joint_position_target if drive else None,
+            data._sim_bind_joint_velocity_target if drive else None,
+            data._sim_bind_joint_act if native else None,
+        ]
+        # A floating root leaves gaps between worlds even when the joint order matches.
+        order = self._articulation._joint_backend_to_user_map() if data.has_joint_ordering else None
+        if order is None and all(dst.is_contiguous for dst in targets if dst is not None):
+            sources = (effort, position, velocity, effort)
+            self._target_copies = [(dst, src) for dst, src in zip(targets, sources) if dst is not None]
+            self._target_launch = None
+            return
+
+        self._target_copies = []
+        self._target_launch = wp.launch(
+            ordering_kernels.make_write_joint_targets(
+                ordered=order is not None, effort=True, position=drive, velocity=drive, actuation=native
+            ),
+            dim=effort.shape,
+            inputs=[effort, position, velocity, order],
+            outputs=targets,
+            device=effort.device,
+            record_cmd=True,
+        )
 
     def _sync_torque_telemetry(self) -> None:
         """Publish the efforts the Newton actuators computed and applied in this physics step."""
