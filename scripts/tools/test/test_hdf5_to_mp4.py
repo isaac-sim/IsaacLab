@@ -22,7 +22,7 @@ def temp_hdf5_file():
     temp_file = tempfile.NamedTemporaryFile(suffix=".h5", delete=False)  # noqa: SIM115
     with h5py.File(temp_file.name, "w") as h5f:
         # Create test data structure
-        for demo_id in range(2):  # Create 2 demos
+        for demo_id in (0, 2):  # RecorderManager also supports custom demo IDs.
             demo_group = h5f.create_group(f"data/demo_{demo_id}/obs")
 
             # Create RGB frames (2 frames per demo)
@@ -163,7 +163,7 @@ class TestHDF5ToMP4:
             write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "invalid_key", temp_output_dir, 704, 1280)
 
     def test_main_function(self, temp_hdf5_file, temp_output_dir):
-        """Test the main function."""
+        """Preserve non-consecutive demo IDs in the exported filenames."""
         # Mock command line arguments
         import sys
 
@@ -192,8 +192,8 @@ class TestHDF5ToMP4:
             expected_files = [
                 "demo_0_table_cam.mp4",
                 "demo_0_table_cam_segmentation.mp4",
-                "demo_1_table_cam.mp4",
-                "demo_1_table_cam_segmentation.mp4",
+                "demo_2_table_cam.mp4",
+                "demo_2_table_cam_segmentation.mp4",
             ]
 
             for file in expected_files:

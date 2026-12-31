@@ -201,7 +201,15 @@ def main():
         demo_ids = [args.demo_id]
         print(f"Exporting only demo_id {args.demo_id}")
     else:
-        demo_ids = list(range(num_demos))
+        # RecorderManager can export non-consecutive IDs. Preserve them in the video filenames.
+        demo_ids = []
+        with h5py.File(args.input_file, "r") as f:
+            for key in f["data"]:
+                demo_id = int(key.removeprefix("demo_"))
+                if key != f"demo_{demo_id}":
+                    raise ValueError(f"Unexpected demonstration name: {key!r}")
+                demo_ids.append(demo_id)
+        demo_ids.sort()
 
     # Convert each demonstration
     for i in demo_ids:
