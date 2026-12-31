@@ -126,9 +126,9 @@ class NewtonRecordingCard:
         return self._video_unsaved is not None
 
     def draw(self, imgui: Any) -> None:
-        """Draw the card body: video, screenshot, output settings, and the latest outcome."""
-        self._draw_video(imgui)
+        """Draw the card body: screenshot, video, output settings, and the latest outcome."""
         self._draw_screenshot(imgui)
+        self._draw_video(imgui)
         self._draw_output(imgui)
         if self.message:
             failed = any(word in self.message for word in ("failed", "Could not", "needs ffmpeg", "stopped"))
