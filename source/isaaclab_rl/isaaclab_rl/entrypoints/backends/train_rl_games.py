@@ -150,7 +150,7 @@ def run(argv: list[str]) -> None:
             if rank in (None, 0):
                 write_run_manifest(log_dir, library="rl_games", task=args_cli.task, metadata={"agent": args_cli.agent})
             dump_train_configs(rank_dir, env_cfg, agent_cfg)
-            print(f"Exact experiment name requested from command line: {log_dir}")
+            print(f"Exact experiment name requested from command line: {run_name}")
 
             env_cfg.log_dir = rank_dir
             apply_video_recording(env_cfg, rank_dir, args_cli)

@@ -168,6 +168,7 @@ Guidelines for modifications:
 * Louis Le Lay
 * Luca Schwarzenbach
 * Lukas Fröhlich
+* Manognya Lokesh Reddy
 * Manuel Schweiger
 * Marco Alesiani
 * Mark Finean

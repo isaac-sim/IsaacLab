@@ -267,7 +267,7 @@ def execute_job(
                             raise ValueError(f"Encountered an error during trial run. {' '.join(result_details)}")
                         if match := re.search("Exact experiment name requested from command line: (.+)", line):
                             experiment_name = match.group(1)
-                        if match := re.search(r"\[INFO\] Logging experiment in directory: (.+)$", line):
+                        if match := re.search("Logging experiment in directory: (.+)", line):
                             logdir = match.group(1)
                         if experiment_name and logdir:
                             metadata.set_result((experiment_name, logdir))
