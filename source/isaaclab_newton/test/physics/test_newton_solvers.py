@@ -20,9 +20,12 @@ import warp as wp
 from isaaclab_newton.cloner import newton_physics_replicate
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
+    KaminoConstraintsCfg,
     KaminoDVICfg,
     KaminoDVISolverCfg,
     KaminoDynamicsCfg,
+    KaminoFKCfg,
+    KaminoMaterialsCfg,
     KaminoPADMMCfg,
     KaminoPADMMSolverCfg,
     KaminoSCCCfg,
@@ -371,6 +374,23 @@ _KAMINO_DYNAMICS_FIELD_VALUES = [
     ("linear_solver_kwargs", {"maxiter": 9}),
 ]
 
+_KAMINO_TOP_LEVEL_FIELD_VALUES = [
+    ("sparse_jacobian", True),
+    ("sparse_dynamics", True),
+    ("integrator", "moreau"),
+    ("use_fk_solver", True),
+    ("rotation_correction", "continuous"),
+    ("angular_velocity_damping", 0.25),
+    ("collect_solver_info", True),
+    ("compute_solution_metrics", True),
+]
+
+_KAMINO_CONSTRAINTS_FIELD_VALUES = [("alpha", 0.2), ("beta", 0.02), ("gamma", 0.03), ("delta", 1.0e-5)]
+
+_KAMINO_FK_FIELD_VALUES = [("use_regularization", True), ("regularization_weight", 1.0e-4), ("tolerance", 1.0e-4)]
+
+_KAMINO_MATERIALS_FIELD_VALUES = [("friction_mix_mode", "max"), ("restitution_mix_mode", "multiply")]
+
 
 def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
     for field_name, value in field_values:
@@ -379,14 +399,16 @@ def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
 
 
 def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
-    """Every tunable P-ADMM and dynamics field reaches Newton's config; Isaac Lab-only fields do not."""
+    """Every tunable P-ADMM, dynamics, and shared Kamino field reaches Newton's config; Isaac Lab-only fields do not."""
     with pytest.raises(TypeError, match="compl_tolerance"):
         KaminoPADMMCfg(compl_tolerance=1.0e-5)
 
     solver_cfg = KaminoPADMMSolverCfg(
-        sparse_jacobian=True,
-        sparse_dynamics=True,
+        **dict(_KAMINO_TOP_LEVEL_FIELD_VALUES),
         dynamics=KaminoDynamicsCfg(**dict(_KAMINO_DYNAMICS_FIELD_VALUES[1:])),
+        constraints=KaminoConstraintsCfg(**dict(_KAMINO_CONSTRAINTS_FIELD_VALUES)),
+        fk=KaminoFKCfg(**dict(_KAMINO_FK_FIELD_VALUES)),
+        materials=KaminoMaterialsCfg(**dict(_KAMINO_MATERIALS_FIELD_VALUES)),
         dynamics_solver_cfg=KaminoPADMMCfg(**dict(_KAMINO_PADMM_FIELD_VALUES)),
         solver_type="isaaclab_metadata_should_not_forward",
         max_contacts_per_world=32,
@@ -397,6 +419,10 @@ def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
     assert newton_cfg.dynamics_solver == "padmm"
     _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[1:])
+    _assert_forwarded(newton_cfg, _KAMINO_TOP_LEVEL_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.constraints, _KAMINO_CONSTRAINTS_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.fk, _KAMINO_FK_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.materials, _KAMINO_MATERIALS_FIELD_VALUES)
     assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "max_contacts_per_world"))
 
 
