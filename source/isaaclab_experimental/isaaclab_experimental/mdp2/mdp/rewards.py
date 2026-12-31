@@ -99,7 +99,7 @@ def _resting_on(
     for i in range(body_ids.shape[0]):
         force += normal_force_matrix_w[world, body_ids[i], filter_index]
     magnitude = wp.length(force)
-    supported = magnitude >= min_force and force[2] >= min_cos * magnitude
+    supported = force[2] > 0.0 and magnitude >= min_force and force[2] >= min_cos * magnitude
     still = wp.length(wp.spatial_top(root_com_vel_w[world])) < max_speed
     return wp.where(supported and still, 1.0, 0.0)
 
@@ -109,16 +109,18 @@ def _resting_on_torch(
 ) -> torch.Tensor:
     force = normal_force_matrix_w[:, body_ids.long(), filter_index].sum(dim=1)
     magnitude = force.norm(dim=-1)
-    supported = (magnitude >= min_force) & (force[:, 2] >= min_cos * magnitude)
+    supported = (force[:, 2] > 0.0) & (magnitude >= min_force) & (force[:, 2] >= min_cos * magnitude)
     still = root_com_vel_w[:, :3].norm(dim=-1) < max_speed
     return (supported & still).float()
 
 
 resting_on = Term(torch=_resting_on_torch, warp=_resting_on)
-"""One where an object rests on another: the contact force that a filter object exerts on its ``body_ids`` bodies is
-at least ``min_force`` [N], within the cone of cosine ``min_cos`` around up, and the object's speed is below
-``max_speed`` [m/s], like Arena's ``object_on_destination``. ``normal_force_matrix_w`` is a contact sensor's on the
-object filtered by the destination, the filter at ``filter_index``. Hold it with a milestone's ``hold``.
+"""One when the destination supports the object and its speed is below ``max_speed`` [m/s].
+
+The force from ``filter_index`` summed over ``body_ids`` must point upward, have magnitude at least
+``min_force`` [N], and lie within the cone of cosine ``min_cos`` around up. Bind ``normal_force_matrix_w``
+to the contact sensor's normal forces or to ``force_matrix_w`` to include friction, for example when
+an object rests against the sloped side of a bowl.
 """
 
 
