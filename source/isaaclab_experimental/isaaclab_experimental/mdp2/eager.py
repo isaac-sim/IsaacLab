@@ -65,8 +65,4 @@ def call_init(mdp: MDP, op: TermOp, state: MDPState, hook: Callable) -> None:
         scene_data=state.scene_data,
         cache=state.caches.setdefault(op.name, {}),
     )
-    before = {name: array.clone() for name, array in context.state.items()}
     hook(context, **op.params, **op.tunables)  # Tunable params at their default
-    for name, array in context.state.items():
-        if not op.state[name].checkpoint and not torch.equal(array, before[name]):
-            state.filled[term_state(op.use, name)] = array.clone()

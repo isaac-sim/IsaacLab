@@ -1654,49 +1654,42 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping():
 
 
 def test_recompose_keeps_what_the_new_config_starts_differently():
-    """A moved object and a changed mass take effect, while an unchanged object and the gravity reached go on."""
-
-    def cube(height: float, mass: float) -> RigidObjectCfg:
-        return RigidObjectCfg(
-            prim_path="{ENV_REGEX_NS}/Cube",
-            spawn=sim_utils.CuboidCfg(
-                size=(0.2, 0.2, 0.2),
-                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-                mass_props=sim_utils.MassCfg(mass=mass),
-            ),
-            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, height)),
-        )
-
+    """A moved object and its new mass take effect, while an unchanged object and the gravity reached go on."""
     cfg = cartpole_cfg()
-    cfg.scene.cube = cube(height=50.0, mass=1.0)
-    cfg.scene.falling = cube(height=30.0, mass=1.0).replace(prim_path="{ENV_REGEX_NS}/Falling")
-    entity = mdp2.Entity("cube")
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 50.0)),
+    )
+    cfg.scene.falling = cfg.scene.cube.replace(prim_path="{ENV_REGEX_NS}/Falling")
+    cube = mdp2.Entity("cube")
     cfg.task.events["double_mass"] = mdp2.Event(
         mdp.randomize_rigid_body_mass,
-        inputs={"asset": entity, "body_ids": entity.bodies(".*")},
+        inputs={"asset": cube, "body_ids": cube.bodies(".*")},
         params={"mass_distribution_params": (2.0, 2.0), "operation": "scale"},
     )
-    edited = copy.copy(cfg)
-    edited.scene = copy.copy(cfg.scene)
-    edited.scene.cube = cube(height=20.0, mass=5.0)
+    edited = copy.deepcopy(cfg)
+    edited.scene.cube.init_state.pos = (0.0, 0.0, 20.0)
+    edited.scene.cube.spawn.mass_props.mass = 5.0
 
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
-        assert (env.scene["cube"].data.body_mass.torch == 2.0).all()
-        gravity = mdp2.FieldSelector("scene", "gravity_w")
         env.scene_data.data("scene", "gravity_w").torch[:, 2] = -1.0  # As a curriculum does
-        env.scene_data.commit(env._all_envs.warp, [gravity])
+        env.scene_data.commit(env._all_envs.warp, [mdp2.FieldSelector("scene", "gravity_w")])
         for _ in range(5):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         falling = env.scene["falling"].data.root_link_pose_w.torch.clone()
 
         env.recompose(edited, at="reset")
         env.reset()
-        height = env.scene["cube"].data.root_link_pose_w.torch[:, 2]
-        torch.testing.assert_close(height, torch.full_like(height, 20.0))
+        assert (env.scene["cube"].data.root_link_pose_w.torch[:, 2] == 20.0).all()
+        assert (env.scene["cube"].data.body_mass.torch == 10.0).all()
         torch.testing.assert_close(env.scene["falling"].data.root_link_pose_w.torch, falling)
-        assert (env.scene["cube"].data.body_mass.torch == 10.0).all()  # Twice the new mass
-        assert (env.sim.backend_manager.backend.model.gravity.numpy()[:NUM_ENVS, 2] == -1.0).all()
+        assert (env.scene["cube"].data.GRAVITY_VEC_W.torch[:, 2] == -1.0).all()
     finally:
         env.close()

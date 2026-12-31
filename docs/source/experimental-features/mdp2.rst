@@ -688,8 +688,8 @@ must keep their width and a generated terrain must stay the same. With ``at="res
 in ``update_task``, which is faster where only the task changes. Errors of the build raise from ``step`` or ``reset``,
 and the environment keeps running as it was.
 
-- What the new config starts differently stays as in it: the root or joint states of an entity whose ``init_state``
-  changed, the gravity, and what terms read from the scene at startup, such as default masses. The rest carries over.
+- An entity whose ``init_state`` changed starts from the new one, and a changed gravity applies. What terms with an
+  ``init`` hook keep, such as default masses or the value that a ``Choice`` variation drew, starts over.
 - ``env.cfg`` is the new config after the switch. Get spaces and views again then, and do not change the config before.
 - Startup events run in the new scene. What events drew in the old model, such as randomized actuator gains, is lost: a
   step edit goes on with the values of the config and the startup events until each world's next reset.
