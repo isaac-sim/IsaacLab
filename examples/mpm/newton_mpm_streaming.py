@@ -10,9 +10,9 @@ one ground mesh shared by all environments or a sand box in each environment.
 
 .. code-block:: bash
 
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --no-cache
+    uv run --no-sync isaaclab example mpm-streaming --viz newton
+    uv run --no-sync isaaclab example mpm-streaming --viz newton --surface sandbox --num_envs 4
+    uv run --no-sync isaaclab example mpm-streaming --viz newton --no-cache
 
 With the tile cache (the default) the sand the pool leaves is saved and comes back when the sphere returns,
 so the track of the first lap is still there on the second. Without it, the pool reuses its particles with

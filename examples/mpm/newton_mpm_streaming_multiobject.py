@@ -11,7 +11,7 @@ tile cache, which keeps the sand they leave, so the letters stay when the sphere
 
 .. code-block:: bash
 
-    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+    uv run --no-sync isaaclab example mpm-streaming-multiobject --viz newton
 
 Only the sand inside the pools is drawn. The sand a pool has left is kept in the cache and shows again when
 a pool returns to it.

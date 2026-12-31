@@ -382,15 +382,15 @@ on a sand box in each environment:
 
 .. code-block:: bash
 
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
+   uv run --no-sync isaaclab example mpm-streaming --viz newton
+   uv run --no-sync isaaclab example mpm-streaming --viz newton --surface sandbox --num_envs 4
 
 Several tracked bodies in one environment share the pool's slots and its tile cache. In this example six spheres
 write a word in the sand, one letter each, every sphere followed by its own pool:
 
 .. code-block:: bash
 
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+   uv run --no-sync isaaclab example mpm-streaming-multiobject --viz newton
 
 Resets
 ^^^^^^
