@@ -39,7 +39,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
 
@@ -248,14 +248,17 @@ class EventsCfg:
     )
 
     # reset
-    base_external_force_torque = EventTerm(
-        func=mdp.apply_external_force_torque,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("robot", body_names="base"),
-            "force_range": (0.0, 0.0),
-            "torque_range": (-0.0, 0.0),
-        },
+    base_external_force_torque = preset(
+        default=EventTerm(
+            func=mdp.apply_external_force_torque,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="base"),
+                "force_range": (0.0, 0.0),
+                "torque_range": (-0.0, 0.0),
+            },
+        ),
+        play=None,
     )
 
     reset_base = EventTerm(
@@ -284,11 +287,14 @@ class EventsCfg:
     )
 
     # interval
-    push_robot = EventTerm(
-        func=mdp.push_by_setting_velocity,
-        mode="interval",
-        interval_range_s=(10.0, 15.0),
-        params={"velocity_range": {"x": (-0.5, 0.5), "y": (-0.5, 0.5)}},
+    push_robot = preset(
+        default=EventTerm(
+            func=mdp.push_by_setting_velocity,
+            mode="interval",
+            interval_range_s=(10.0, 15.0),
+            params={"velocity_range": {"x": (-0.5, 0.5), "y": (-0.5, 0.5)}},
+        ),
+        play=None,
     )
 
 
@@ -404,16 +410,10 @@ class LocomotionVelocityRoughEnvCfg(ManagerBasedRLEnvCfg):
             if self.scene.terrain.terrain_generator is not None:
                 self.scene.terrain.terrain_generator.curriculum = False
 
-    def play_mode(self):
-        """Play-mode overrides shared by the velocity-tracking environments."""
-        super().play_mode()
-        # spawn the robot randomly in the grid (instead of their terrain levels)
-        self.scene.terrain.max_init_terrain_level = None
-        # reduce the number of terrains to save memory
-        if self.scene.terrain.terrain_generator is not None:
-            self.scene.terrain.terrain_generator.num_rows = 5
-            self.scene.terrain.terrain_generator.num_cols = 5
-            self.scene.terrain.terrain_generator.curriculum = False
-        # remove random pushing events
-        self.events.base_external_force_torque = None
-        self.events.push_robot = None
+        terrain = self.scene.terrain
+        terrain.max_init_terrain_level = preset(default=terrain.max_init_terrain_level, play=None)
+        if terrain.terrain_generator is not None:
+            generator = terrain.terrain_generator
+            generator.num_rows = preset(default=generator.num_rows, play=5)
+            generator.num_cols = preset(default=generator.num_cols, play=5)
+            generator.curriculum = preset(default=generator.curriculum, play=False)

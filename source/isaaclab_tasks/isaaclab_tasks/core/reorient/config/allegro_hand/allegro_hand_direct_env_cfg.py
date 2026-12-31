@@ -5,6 +5,8 @@
 
 """Configuration for the direct-workflow Allegro Hand reorientation environment."""
 
+from typing import ClassVar
+
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs import DirectRLEnvCfg
@@ -14,6 +16,7 @@ from isaaclab.sensors import JointWrenchSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_assets.robots.allegro import ALLEGRO_ACTUATED_JOINT_NAMES, ALLEGRO_FINGERTIP_BODY_NAMES
 
@@ -94,12 +97,4 @@ class AllegroHandEnvCfg(DirectRLEnvCfg):
     act_moving_average = 1.0
     force_torque_obs_scale = 10.0
 
-    def play_mode(self) -> None:
-        """Frame one hand after applying the shared play-mode scene size."""
-        super().play_mode()
-        viewers = self.sim.visualizer_cfgs
-        for viewer in viewers if isinstance(viewers, list) else [viewers]:
-            viewer.eye = VISUALIZER_CFG.eye
-            viewer.lookat = VISUALIZER_CFG.lookat
-            viewer.focal_length = VISUALIZER_CFG.focal_length
-            viewer.cameras = [camera.replace() for camera in VISUALIZER_CFG.cameras]
+    play_view: ClassVar[VisualizerCfg] = VISUALIZER_CFG

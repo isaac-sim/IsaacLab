@@ -162,7 +162,7 @@ def test_franka_lift_retains_aligned_pregrasp_resets() -> None:
     ]
     assert lift_reset["max_prefill_iters"] > 0
 
-    lift.play_mode()
+    lift = resolve_presets(FrankaLiftEnvCfg(), play_mode=True)
     assert lift.events.conditional_reset.params["terms"]["reset_object_to_target"].params[
         "probability"
     ] == pytest.approx(0.75)
@@ -185,7 +185,6 @@ def test_franka_lift_pregrasp_resolves_object_variants_from_clone_topology() -> 
         4,
     )
     robot = SimpleNamespace(
-        find_joints=lambda _: ([0, 1], []),
         data=SimpleNamespace(
             body_pos_w=SimpleNamespace(torch=torch.zeros((4, 1, 3))),
             body_quat_w=SimpleNamespace(torch=torch.tensor([[[0.0, 0.0, 0.0, 1.0]]] * 4)),
@@ -208,7 +207,7 @@ def test_franka_lift_pregrasp_resolves_object_variants_from_clone_topology() -> 
     cfg = SimpleNamespace(
         params={
             "asset_cfg": SceneEntityCfg("object"),
-            "gripper_cfg": SceneEntityCfg("robot", joint_names="panda_finger_joint.*"),
+            "gripper_cfg": SceneEntityCfg("robot", joint_ids=[0, 1]),
             "target_cfg": SimpleNamespace(name="robot", body_ids=[0]),
             "pose_range": {axis: (0.0, 0.0) for axis in ("x", "y", "z")},
             "probability": 1.0,

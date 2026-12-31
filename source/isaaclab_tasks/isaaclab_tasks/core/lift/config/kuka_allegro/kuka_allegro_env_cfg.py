@@ -12,6 +12,8 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import CameraCfg, ContactSensorCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_tasks.utils import preset
+
 from isaaclab_assets.robots.kuka_allegro import KUKA_ALLEGRO_CFG
 
 from ... import lift_env_cfg as lift
@@ -131,6 +133,7 @@ class KukaAllegroMixinCfg:
         diversity_feature = self.events.conditional_reset.params.get("diversity_feature")
         if diversity_feature is not None:
             diversity_feature.body_names = ["palm_link", ".*_tip"]
+            self.events.conditional_reset.params["diversity_feature"] = preset(default=diversity_feature, play=None)
         # finger closing-speed randomization: the armature sets the effort-to-inertia ratio
         self.events.finger_closing_speed = EventTerm(
             func=mdp.randomize_joint_parameters,

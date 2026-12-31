@@ -498,8 +498,4 @@ class MicroDuckVelocityFlatEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.contact_forces.update_period = self.sim.dt
         self.scene.self_collision.update_period = self.sim.dt
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.8, 0.8, 0.4), lookat=(0.0, 0.0, 0.1))
-
-    def play_mode(self):
-        """Use the shared inference defaults and disable interval pushes."""
-        super().play_mode()
-        self.events.push_robot = None
+        self.events.push_robot = preset(default=self.events.push_robot, play=None)

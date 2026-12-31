@@ -75,7 +75,7 @@ class FrankaCabinetRewardsCfg(RewardsCfg):
 class FrankaCabinetEnvCfg(CabinetEnvCfg):
     """Cabinet-opening environment with a Franka Panda arm driven by joint position targets."""
 
-    scene: FrankaCabinetSceneCfg = FrankaCabinetSceneCfg(num_envs=4096, env_spacing=2.0)
+    scene: FrankaCabinetSceneCfg = FrankaCabinetSceneCfg(num_envs=4096, env_spacing=preset(default=2.0, play=2.5))
     rewards: FrankaCabinetRewardsCfg = FrankaCabinetRewardsCfg()
 
     def __post_init__(self):
@@ -111,8 +111,3 @@ class FrankaCabinetEnvCfg(CabinetEnvCfg):
         # MJWarp does not enforce this limit; the velocity-limit reward penalizes excess speed.
         self.scene.robot.actuators["panda_arm"].joint_velocity_limit = 0.3
         self.episode_length_s = 16.0
-
-    def play_mode(self):
-        super().play_mode()
-        # make a smaller scene for play
-        self.scene.env_spacing = 2.5

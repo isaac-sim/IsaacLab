@@ -207,12 +207,31 @@ The effective precedence, from lowest to highest, is:
    ``presets=rgb`` broadcasts a task-specific name to every matching config.
 3. **Path selections**: ``env.sim.physics=newton_kamino`` targets one specific
    ``PresetCfg`` and takes precedence at that path.
-4. **Play-mode changes**: When requested by a play command, the environment's
-   ``play_mode()`` changes are applied to the resolved config.
+4. **Playback defaults**: Play commands apply the scene size, observation noise
+   and camera settings for the selected environment.
 5. **Scalar overrides**: ``env.sim.dt=0.001`` has the final say for an individual field.
 
 If multiple broadcast names select different alternatives at the same active path,
 resolution fails instead of silently choosing one.
+
+
+Playback defaults
+^^^^^^^^^^^^^^^^^
+
+Use ``preset(default=..., play=...)`` for a value that changes during playback.
+The play command selects it automatically. It does not add an option to the list
+of training presets. For example, a task can disable an event during evaluation.
+
+.. code-block:: python
+
+    push_robot = preset(default=EventTerm(func=mdp.push_by_setting_velocity, mode="interval",
+                                          interval_range_s=(10.0, 15.0), params={"velocity_range": {}}), play=None)
+
+To load a task for playback from Python, pass ``play_mode=True`` to ``parse_env_cfg``
+or ``resolve_presets``. Replace custom ``play_mode()`` hooks with field defaults.
+Set ``play_num_envs`` for a specific scene size and ``play_view`` for camera framing.
+An explicit ``num_envs`` takes precedence. The play command accepts ``--train_env_cfg``
+to keep the training defaults.
 
 
 Defining Presets with PresetCfg

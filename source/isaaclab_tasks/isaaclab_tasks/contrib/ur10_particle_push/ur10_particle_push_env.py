@@ -129,7 +129,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         self._particle_max_velocity = float(cfg.particle_max_velocity)
         self._heightmap_visualizer: VisualizationMarkers | None = None
         super().__init__(cfg, render_mode, **kwargs)
-        if cfg.heightmap_visualizer_cfg is not None:
+        if cfg.heightmap.visualizer_cfg is not None:
             self._setup_heightmap_visualizer()
 
     def load_managers(self) -> None:
@@ -167,7 +167,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
             device=self.device,
         )
         source_shape_profiles = torch.tensor(
-            self.cfg.reset_source_shape_profiles,
+            self.cfg.reset.source_shape_profiles,
             dtype=torch.float32,
             device=self.device,
         )
@@ -198,8 +198,8 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         self.excessive_spill = torch.zeros_like(self.success_this_step)
         self._task_state_step = -1
 
-        height, width = self.cfg.heightmap_shape
-        history_length = self.cfg.heightmap_history_steps + 1
+        height, width = self.cfg.heightmap.shape
+        history_length = self.cfg.heightmap.history_steps + 1
         self._heightmap_xy_offset = torch.zeros((self.num_envs, 2), device=self.device)
         self._heightmap_history = torch.zeros((self.num_envs, history_length, height, width), device=self.device)
         self._heightmap_history_pointer = -1
@@ -211,12 +211,12 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
 
         self._episode_start_centroid_x = torch.full(
             (self.num_envs,),
-            self.cfg.pile_nominal_center[0],
+            self.cfg.reset.pile_nominal_center[0],
             device=self.device,
         )
 
         paddle_position_e, paddle_quaternion, pile_center_xy, curriculum_level = build_reset_targets(
-            self.cfg,
+            self.cfg.reset,
             device=self.device,
         )
         self._reset_pose_bank = PushResetPoseBank(
@@ -358,7 +358,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         paddle_quaternion: torch.Tensor,
     ) -> torch.Tensor:
         """Solve one small, canonical-branch, collision-screened reset pose bank."""
-        pose_count = self.cfg.reset_pose_count
+        pose_count = self.cfg.reset.pose_count
         if paddle_position_e.shape != (pose_count, 3):
             raise ValueError(
                 f"Reset paddle positions have shape {tuple(paddle_position_e.shape)}; expected {(pose_count, 3)}."
@@ -406,16 +406,16 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         seed_q[arm_coordinate_ids] = home_arm_q
 
         target_name = "reset_paddle"
-        seed_count = self.cfg.reset_ik_seeds
+        seed_count = self.cfg.reset.ik_seeds
         solver = NewtonIKSolver(
             NewtonIKSolverCfg(
                 optimizer="lm",
                 jacobian_mode="analytic",
                 sampler="gauss",
                 n_seeds=seed_count,
-                noise_std=self.cfg.reset_ik_noise_std,
-                rng_seed=self.cfg.reset_seed,
-                iterations=self.cfg.reset_ik_iterations,
+                noise_std=self.cfg.reset.ik_noise_std,
+                rng_seed=self.cfg.reset.seed,
+                iterations=self.cfg.reset.ik_iterations,
                 lambda_initial=0.1,
             ),
             model=model,
@@ -458,7 +458,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         valid = (
             torch.isfinite(arm_q).all(dim=-1)
             & torch.isfinite(candidate_cost)
-            & (candidate_cost <= self.cfg.reset_ik_max_cost)
+            & (candidate_cost <= self.cfg.reset.ik_max_cost)
             & (joint_margin >= self.cfg.actions.arm_action.joint_limit_margin)
         )
         valid &= self._collision_free_reset_candidates(prototype_builder, candidate_q)
@@ -483,11 +483,11 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
     def _sample_reset_pose_ids(self, curriculum_level: torch.Tensor) -> torch.Tensor:
         """Sample collision-screened robot starts from the requested curriculum levels."""
         count = curriculum_level.numel()
-        level_count = len(self.cfg.reset_randomization_scales)
+        level_count = len(self.cfg.reset.randomization_scales)
         poses_per_level = self._reset_pose_bank.row_count // level_count
         if bool(torch.any((curriculum_level < 0) | (curriculum_level >= level_count))):
             raise ValueError("Reset curriculum levels lie outside the pose bank.")
-        if self.cfg.reset_cycle:
+        if self.cfg.reset.cycle:
             pose_offset = (torch.arange(count, device=self.device) + self._reset_pose_cycle_cursor).remainder(
                 poses_per_level
             )
@@ -638,8 +638,8 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
     def _setup_heightmap_visualizer(self) -> None:
         """Create the optional policy-heightmap markers."""
         rows, columns = HEIGHTMAP_VISUALIZATION_SHAPE
-        x_lo, x_hi = self.cfg.heightmap_x_bounds
-        y_lo, y_hi = self.cfg.heightmap_y_bounds
+        x_lo, x_hi = self.cfg.heightmap.x_bounds
+        y_lo, y_hi = self.cfg.heightmap.y_bounds
         x = torch.linspace(
             x_lo + 0.5 * (x_hi - x_lo) / columns,
             x_hi - 0.5 * (x_hi - x_lo) / columns,
@@ -658,7 +658,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         self._heightmap_visualizer_positions.add_(self.scene.env_origins[:, None, :])
         self._heightmap_visualizer_scales = torch.zeros_like(self._heightmap_visualizer_positions)
         self._heightmap_visualizer_radius = 0.2 * min((x_hi - x_lo) / columns, (y_hi - y_lo) / rows)
-        self._heightmap_visualizer = VisualizationMarkers(self.cfg.heightmap_visualizer_cfg)
+        self._heightmap_visualizer = VisualizationMarkers(self.cfg.heightmap.visualizer_cfg)
         self._heightmap_visualizer.set_visibility(False)
 
     def _update_heightmap_visualizer(self, heightmap: torch.Tensor) -> None:
@@ -668,8 +668,8 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         values = F.adaptive_max_pool2d(heightmap[:, :1], HEIGHTMAP_VISUALIZATION_SHAPE).flatten(1)
         self._heightmap_visualizer_positions[:, :, 2].copy_(
             self.scene.env_origins[:, 2, None]
-            + self.cfg.heightmap_z_min
-            + values * self.cfg.heightmap_z_range
+            + self.cfg.heightmap.z_min
+            + values * self.cfg.heightmap.z_range
             + self._heightmap_visualizer_radius
         )
         self._heightmap_visualizer_scales.copy_((values > 0.0)[..., None] * self._heightmap_visualizer_radius)
@@ -730,7 +730,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         curriculum_level = curriculum.levels[env_ids]
         pose_ids = self._sample_reset_pose_ids(curriculum_level)
         randomization_scale = torch.as_tensor(
-            self.cfg.reset_randomization_scales,
+            self.cfg.reset.randomization_scales,
             device=self.device,
         )[curriculum_level]
         default_root_pose = self._robot.data.default_root_pose.torch[env_ids].clone()
@@ -758,11 +758,11 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
 
         pile_yaw = (
             (2.0 * torch.rand(reset_count, device=self.device) - 1.0)
-            * self.cfg.reset_particle_max_yaw
+            * self.cfg.reset.particle_max_yaw
             * randomization_scale
         )
         shape_profile_count = self._reset_source_vertical_cell_count.numel()
-        if self.cfg.reset_cycle:
+        if self.cfg.reset.cycle:
             source_shape_profile = (
                 torch.arange(reset_count, dtype=torch.long, device=self.device) + self._reset_source_shape_cycle_cursor
             ).remainder(shape_profile_count)
@@ -778,7 +778,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
                 device=self.device,
             )
             - 1.0
-        ) * self.cfg.reset_particle_jitter
+        ) * self.cfg.reset.particle_jitter
         particle_position_e = build_particle_reset(
             self._particle_reset_template_e[env_ids],
             self._reset_pose_bank.pile_center_xy[pose_ids],
@@ -821,11 +821,11 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         index_fill_(self.invalid_state, env_ids, False)
         index_fill_(self.escaped_workspace, env_ids, False)
         index_fill_(self.excessive_spill, env_ids, False)
-        if self.cfg.heightmap_xy_noise_std > 0.0:
-            offset = torch.randn((reset_count, 2), device=self.device) * self.cfg.heightmap_xy_noise_std
+        if self.cfg.heightmap.xy_noise_std > 0.0:
+            offset = torch.randn((reset_count, 2), device=self.device) * self.cfg.heightmap.xy_noise_std
             self._heightmap_xy_offset[env_ids] = offset.clamp(
-                -3.0 * self.cfg.heightmap_xy_noise_std,
-                3.0 * self.cfg.heightmap_xy_noise_std,
+                -3.0 * self.cfg.heightmap.xy_noise_std,
+                3.0 * self.cfg.heightmap.xy_noise_std,
             )
         else:
             index_fill_(self._heightmap_xy_offset, env_ids, 0.0)
@@ -867,12 +867,12 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         return torch.stack((current, delayed, self._heightmap_goal_mask), dim=1)
 
     def _segmented_overhead_heightmap(self, particle_position_e: torch.Tensor) -> torch.Tensor:
-        height_cells, width_cells = self.cfg.heightmap_shape
+        height_cells, width_cells = self.cfg.heightmap.shape
         cell_count = height_cells * width_cells
-        x_lo, x_hi = self.cfg.heightmap_x_bounds
-        y_lo, y_hi = self.cfg.heightmap_y_bounds
+        x_lo, x_hi = self.cfg.heightmap.x_bounds
+        y_lo, y_hi = self.cfg.heightmap.y_bounds
         x, y, z = particle_position_e.unbind(dim=-1)
-        if self.cfg.heightmap_xy_noise_std > 0.0:
+        if self.cfg.heightmap.xy_noise_std > 0.0:
             x = x + self._heightmap_xy_offset[:, None, 0]
             y = y + self._heightmap_xy_offset[:, None, 1]
 
@@ -882,7 +882,7 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         flat_index = (iy.clamp(0, height_cells - 1) * width_cells + ix.clamp(0, width_cells - 1)).long()
 
         particle_surface_z = z + float(self.cfg.scene.media.spawn.radius)
-        normalized_height = ((particle_surface_z - self.cfg.heightmap_z_min) / self.cfg.heightmap_z_range).clamp(
+        normalized_height = ((particle_surface_z - self.cfg.heightmap.z_min) / self.cfg.heightmap.z_range).clamp(
             0.0, 1.0
         )
         height = torch.zeros((self.num_envs, cell_count), device=self.device)
@@ -895,15 +895,15 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         )
         occupancy = (height > 0.0).to(dtype=height.dtype)
 
-        if self.cfg.heightmap_depth_noise_std > 0.0:
+        if self.cfg.heightmap.depth_noise_std > 0.0:
             height = (
                 height
                 + occupancy
                 * torch.randn_like(height)
-                * (self.cfg.heightmap_depth_noise_std / self.cfg.heightmap_z_range)
+                * (self.cfg.heightmap.depth_noise_std / self.cfg.heightmap.z_range)
             ).clamp(0.0, 1.0)
-        if self.cfg.heightmap_dropout_probability > 0.0:
-            keep = torch.rand_like(occupancy) >= self.cfg.heightmap_dropout_probability
+        if self.cfg.heightmap.dropout_probability > 0.0:
+            keep = torch.rand_like(occupancy) >= self.cfg.heightmap.dropout_probability
             height *= keep
 
         return height.reshape(self.num_envs, height_cells, width_cells)

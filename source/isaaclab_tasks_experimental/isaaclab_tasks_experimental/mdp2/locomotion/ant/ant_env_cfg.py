@@ -5,6 +5,8 @@
 
 """Ant locomotion on MDP2, with the constants that the other Ant tasks share."""
 
+from typing import ClassVar
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
@@ -145,6 +147,4 @@ class AntEnvCfg(MDP2RLEnvCfg):
     decimation: int = 2
     task: AntTaskCfg = AntTaskCfg()
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
+    play_num_envs: ClassVar[int] = 16

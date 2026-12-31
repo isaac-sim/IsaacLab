@@ -10,11 +10,9 @@ from __future__ import annotations
 from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
-from isaaclab.managers import CommandTermCfg
+from isaaclab.managers import CommandTermCfg, SceneEntityCfg
 from isaaclab.markers import FRAME_MARKER_CFG, VisualizationMarkersCfg
 from isaaclab.utils import configclass, replace
-
-from ..selection_utils import SceneEntitySelectionCfg
 
 if TYPE_CHECKING:
     from .commands import SelectedUniformPoseCommand
@@ -42,9 +40,9 @@ class SelectedUniformPoseCommandCfg(CommandTermCfg):
         """Yaw range [rad]."""
 
     class_type: type[SelectedUniformPoseCommand] | str = "{DIR}.commands:SelectedUniformPoseCommand"
-    reference_cfg: SceneEntitySelectionCfg = MISSING
+    reference_cfg: SceneEntityCfg = MISSING
     """Entity whose root frame contains the sampled command."""
-    tracked_cfg: SceneEntitySelectionCfg = MISSING
+    tracked_cfg: SceneEntityCfg = MISSING
     """Entity root or selected body whose current pose is visualized."""
     ranges: Ranges = MISSING
     """Pose sampling ranges."""

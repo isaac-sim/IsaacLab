@@ -11,6 +11,7 @@ lists, scales and weights are common.
 """
 
 from dataclasses import MISSING
+from typing import ClassVar
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -25,6 +26,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg
 
@@ -237,12 +239,4 @@ class ReorientManagerEnvBaseCfg(ManagerBasedRLEnvCfg):
         self.commands.object_pose.goal_pose_visualizer_cfg = self.goal_marker_cfg
         self.sim.render_interval = self.decimation
 
-    def play_mode(self) -> None:
-        """Frame one hand after applying the shared play-mode scene size."""
-        super().play_mode()
-        viewers = self.sim.visualizer_cfgs
-        for viewer in viewers if isinstance(viewers, list) else [viewers]:
-            viewer.eye = VISUALIZER_CFG.eye
-            viewer.lookat = VISUALIZER_CFG.lookat
-            viewer.focal_length = VISUALIZER_CFG.focal_length
-            viewer.cameras = [camera.replace() for camera in VISUALIZER_CFG.cameras]
+    play_view: ClassVar[VisualizerCfg] = VISUALIZER_CFG

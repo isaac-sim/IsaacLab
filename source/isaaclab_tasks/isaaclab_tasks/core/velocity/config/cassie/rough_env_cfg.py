@@ -92,5 +92,5 @@ class CassieRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.events.add_base_mass.params["asset_cfg"].body_names = "pelvis"
         self.events.add_base_mass.params["mass_distribution_params"] = (1.0, 1.25)
         self.events.base_com = None
-        self.events.base_external_force_torque.params["asset_cfg"].body_names = ".*pelvis"
+        self.events.base_external_force_torque.default.params["asset_cfg"].body_names = ".*pelvis"
         self.events.reset_robot_joints.params["position_range"] = (1.0, 1.0)

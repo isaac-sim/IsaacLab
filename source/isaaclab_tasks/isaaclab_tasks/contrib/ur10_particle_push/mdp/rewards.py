@@ -35,7 +35,7 @@ def compute_transport_progress(
 ) -> torch.Tensor:
     """Return bounded source-centroid motion from episode reset toward the bin."""
     if start_x is None:
-        start_x = cfg.pile_nominal_center[0]
+        start_x = cfg.reset.pile_nominal_center[0]
     if isinstance(start_x, (float, int)) and cfg.bin_inner_x_bounds[0] <= start_x:
         raise ValueError("The bin mouth must lie in front of the source pile.")
     start = torch.as_tensor(start_x, dtype=particle_position_e.dtype, device=particle_position_e.device)

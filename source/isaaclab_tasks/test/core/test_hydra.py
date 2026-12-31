@@ -1418,6 +1418,15 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 # =============================================================================
 
 
+def test_playback_defaults_respect_scene_overrides():
+    """Playback selects the task's scene size before the user's explicit override."""
+    task = "IsaacContrib-Keyboard-SO101"
+    cfg, _ = hydra_mod.resolve_task_config(task, None, play_mode=True, overrides=[])
+    assert cfg.scene.num_envs == 36
+    cfg, _ = hydra_mod.resolve_task_config(task, None, play_mode=True, overrides=["env.scene.num_envs=7"])
+    assert cfg.scene.num_envs == 7
+
+
 def test_register_task_play_mode_applies_play_mode(monkeypatch):
     """``register_task(play_mode=True)`` applies the env cfg's play-mode overrides after loading."""
     import sys

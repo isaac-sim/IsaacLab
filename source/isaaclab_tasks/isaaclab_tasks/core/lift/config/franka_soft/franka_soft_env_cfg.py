@@ -633,13 +633,13 @@ class FrankaSoftEnvCfg(ManagerBasedRLEnvCfg):
             cameras=[TrackingCameraCfg(eye=(1.8, -1.8, 1.5), lookat=(0.35, 0.0, 0.35), focal_length=28.0)],
         )
 
-    def play_mode(self):
-        super().play_mode()
-        for command_cfg in vars(self.commands).values():
-            if isinstance(command_cfg, mdp.ObjectUniformPoseCommandCfg):
-                command_cfg.success_vis_material_name = "table_material"
+        for command in vars(self.commands).values():
+            if isinstance(command, mdp.ObjectUniformPoseCommandCfg):
+                command.success_vis_material_name = preset(
+                    default=command.success_vis_material_name, play="table_material"
+                )
         if self.curriculum is not None:
-            self.curriculum.gravity = None
+            self.curriculum.gravity = preset(default=self.curriculum.gravity, play=None)
 
 
 @configclass

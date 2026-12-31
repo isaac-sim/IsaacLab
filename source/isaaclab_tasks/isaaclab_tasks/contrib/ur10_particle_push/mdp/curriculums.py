@@ -28,9 +28,9 @@ class SinglePushCurriculum(ManagerTermBase):
 
     def __init__(self, cfg: CurriculumTermCfg, env: UR10ParticlePushEnv) -> None:
         super().__init__(cfg, env)
-        level_count = len(env.cfg.reset_randomization_scales)
+        level_count = len(env.cfg.reset.randomization_scales)
         self._probabilities = torch.tensor(
-            env.cfg.reset_level_probabilities,
+            env.cfg.reset.level_probabilities,
             dtype=torch.float32,
             device=env.device,
         )
@@ -41,7 +41,7 @@ class SinglePushCurriculum(ManagerTermBase):
         if not bool(torch.isclose(self._probabilities.sum(), self._probabilities.new_tensor(1.0))):
             raise ValueError("reset_level_probabilities must sum to one.")
         self._levels = self._sample_levels(env.num_envs)
-        self._scales = torch.tensor(env.cfg.reset_randomization_scales, device=env.device)
+        self._scales = torch.tensor(env.cfg.reset.randomization_scales, device=env.device)
         self._episode_count = torch.zeros(level_count, dtype=torch.long, device=env.device)
         self._success_count = torch.zeros_like(self._episode_count)
 

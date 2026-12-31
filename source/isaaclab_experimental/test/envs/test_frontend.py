@@ -7,7 +7,6 @@
 
 Pure-Python unit tests; no app launch. Covers:
 
-* :func:`SceneEntityCfg.from_stable` field copy.
 * :func:`_require_newton_physics` hard-check.
 * :func:`_walk_terms` recursive ManagerTermBaseCfg discovery over instance
   attributes (nested class objects are not descended into).
@@ -174,45 +173,6 @@ def test_warp_direct_build_constructs_resolved_env_with_cfg():
     # the supplied cfg is forwarded unchanged, scene selection included
     assert calls == [(cfg, {"render_mode": "rgb_array"})]
     assert cfg.scene is scene_cfg and scene_cfg.class_type is None
-
-
-# ======================================================================
-# SceneEntityCfg.from_stable
-# ======================================================================
-
-
-def test_from_stable_copies_all_selection_fields():
-    stable = StableSceneEntityCfg(
-        name="robot",
-        joint_names=["lf_hip"],
-        joint_ids=[0, 1, 2],
-        fixed_tendon_names=["tendon_a"],
-        fixed_tendon_ids=[5],
-        body_names=["base", "lf_foot"],
-        body_ids=[0, 4],
-        object_collection_names=["objs"],
-        object_collection_ids=[7],
-        preserve_order=True,
-    )
-    warp = WarpSceneEntityCfg.from_stable(stable)
-    for field in (
-        "name",
-        "joint_names",
-        "joint_ids",
-        "fixed_tendon_names",
-        "fixed_tendon_ids",
-        "body_names",
-        "body_ids",
-        "object_collection_names",
-        "object_collection_ids",
-        "preserve_order",
-    ):
-        assert getattr(warp, field) == getattr(stable, field), f"field {field!r} mismatch"
-    assert isinstance(warp, WarpSceneEntityCfg)
-    # Warp-only fields stay None until :meth:`resolve` runs.
-    assert warp.joint_mask is None
-    assert warp.joint_ids_wp is None
-    assert warp.body_ids_wp is None
 
 
 # ======================================================================
@@ -386,22 +346,18 @@ def test_promote_scene_entity_cfgs_promotes_in_params():
     assert isinstance(promoted, WarpSceneEntityCfg)
     assert promoted.name == "robot"
     assert promoted.joint_names == ["lf_hip"]
+    assert promoted.joint_mask is promoted.joint_ids_wp is promoted.body_ids_wp is None
     # Non-SceneEntityCfg params are untouched.
     assert cfg.rewards.r1.params["scale"] == 1.0
 
 
 def test_promote_scene_entity_cfgs_skips_already_warp():
-    # configclass init deep-copies params, so identity won't hold across
-    # construction; what we actually want to assert is "no re-promotion":
-    # the asset_cfg remains a WarpSceneEntityCfg (i.e., wasn't passed
-    # back through `from_stable`).
     warp = WarpSceneEntityCfg(name="robot", joint_names=["lf_hip"])
     cfg = _CfgFixture(rewards=_RewardsCfg(r1=_term(params={"asset_cfg": warp})))
     before = cfg.rewards.r1.params["asset_cfg"]
     fe.WarpFrontend._promote_scene_entity_cfgs(cfg)
     after = cfg.rewards.r1.params["asset_cfg"]
     assert isinstance(after, WarpSceneEntityCfg)
-    # The asset_cfg object was not replaced by another from_stable call.
     assert after is before
 
 

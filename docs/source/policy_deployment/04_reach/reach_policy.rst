@@ -590,7 +590,7 @@ Step 4: Evaluate the Trained Policy
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Once training completes, evaluate the policy with the play command. The play command
-automatically applies the task's play-mode overrides (``play_mode``), which disable
+automatically selects the task's playback defaults, which disable
 observation corruption for cleaner evaluation and cap the number of environments for
 better visualization:
 

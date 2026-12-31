@@ -564,7 +564,19 @@ cuRobo Planner (GPU, collision-aware)
 
          Franka planner test.
 
-These tests can also serve as a reference for how to use cuRobo as a standalone motion planner.
+SkillGen tasks declare ``motion_planner`` on the environment config. To customize
+the Franka stacking planner, replace the desired fields on the shared configuration.
+
+.. code-block:: python
+
+    from isaaclab.utils import replace
+    from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import FRANKA_STACK_PLANNER
+
+    motion_planner = replace(FRANKA_STACK_PLANNER, approach_distance=0.08)
+
+The dataset generator calls ``instantiate(env.cfg.motion_planner, env)`` once. The planner
+loads the source assets once and gives each environment an independent collision world.
+Use ``FRANKA_PLANNER`` for standalone Franka planning without the stacking table adjustment.
 
 .. note::
 

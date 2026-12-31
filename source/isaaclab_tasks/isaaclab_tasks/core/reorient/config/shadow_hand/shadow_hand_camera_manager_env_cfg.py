@@ -5,11 +5,14 @@
 
 """Manager-based counterpart of the Shadow Hand camera reorientation task."""
 
+from typing import ClassVar
+
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import JointWrenchSensorCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils import preset
 
@@ -105,11 +108,13 @@ class ShadowHandCameraManagerEnvCfg(ShadowHandManagerEnvCfg):
     scene: ShadowHandCameraManagerSceneCfg = ShadowHandCameraManagerSceneCfg()
     observations: ShadowHandCameraObservationsCfg = ShadowHandCameraObservationsCfg()
     feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(
+        train=preset(default=True, play=False),
+        load_checkpoint=preset(default=False, play=True),
         pretrained_checkpoint=preset(  # type: ignore[arg-type]
             default=_MANAGER_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             newton_mjwarp=_MANAGER_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             ovphysx=_MANAGER_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
-        )
+        ),
     )
 
     def __post_init__(self):
@@ -120,17 +125,5 @@ class ShadowHandCameraManagerEnvCfg(ShadowHandManagerEnvCfg):
         """Check the camera pipeline against the feature extractor it feeds."""
         validate_shadow_hand_camera_settings(self.scene.tiled_camera, self.feature_extractor)
 
-    def play_mode(self):
-        super().play_mode()
-        # the tiled camera needs more environments than the shared play default
-        self.scene.num_envs = 64
-        viewers = self.sim.visualizer_cfgs
-        for viewer in viewers if isinstance(viewers, list) else [viewers]:
-            viewer.eye = CAMERA_VISUALIZER_CFG.eye
-            viewer.lookat = CAMERA_VISUALIZER_CFG.lookat
-            viewer.focal_length = CAMERA_VISUALIZER_CFG.focal_length
-            viewer.cameras = [camera.replace() for camera in CAMERA_VISUALIZER_CFG.cameras]
-        # mutate rather than replace: subclasses may have disabled the CNN
-        self.feature_extractor.train = False
-        self.feature_extractor.load_checkpoint = True
-        self.observations.policy.camera_features.params["feature_extractor_cfg"] = self.feature_extractor
+    play_view: ClassVar[VisualizerCfg] = CAMERA_VISUALIZER_CFG
+    play_num_envs: ClassVar[int] = 64

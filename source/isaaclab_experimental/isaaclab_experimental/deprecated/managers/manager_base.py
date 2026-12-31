@@ -31,7 +31,7 @@ from isaaclab.utils import string_to_callable, to_dict
 
 from isaaclab_experimental.deprecated.utils.warp import is_warp_capturable
 
-from .scene_entity_cfg import SceneEntityCfg
+from .scene_entity_cfg import SceneEntityCfg, resolve_scene_entity
 
 if TYPE_CHECKING:
     import torch
@@ -404,7 +404,7 @@ class ManagerBase(ABC):
             if isinstance(value, SceneEntityCfg):
                 # load the entity
                 try:
-                    value.resolve(self._env.scene)
+                    resolve_scene_entity(value, self._env.scene)
                 except ValueError as e:
                     raise ValueError(f"Error while parsing '{term_name}:{key}'. {e}")
                 # log the entity for checking later

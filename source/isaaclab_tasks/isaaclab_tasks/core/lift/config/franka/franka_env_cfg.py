@@ -219,18 +219,21 @@ class FrankaEventCfg(lift.EventCfg):
     # closing speed = kp * action_scale / kd; kd range derived for 0.2 .. 0.01 m/s so it
     # tracks kp/base-kd/scale changes. Driven finger only: damping on the passive mimic
     # joint drags the pair asymmetrically.
-    gripper_closing_speed = EventTerm(
-        func=mdp.randomize_actuator_gains,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("robot", joint_names="panda_finger_joint1"),
-            "damping_distribution_params": (
-                0.0,
-                FRANKA_PANDA_LIFT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
-                - FRANKA_PANDA_LIFT_CFG.actuators["panda_hand"].damping,
-            ),
-            "operation": "add",
-        },
+    gripper_closing_speed = preset(
+        default=EventTerm(
+            func=mdp.randomize_actuator_gains,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names="panda_finger_joint1"),
+                "damping_distribution_params": (
+                    0.0,
+                    FRANKA_PANDA_LIFT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
+                    - FRANKA_PANDA_LIFT_CFG.actuators["panda_hand"].damping,
+                ),
+                "operation": "add",
+            },
+        ),
+        play=None,
     )
 
     def __post_init__(self):
@@ -334,9 +337,3 @@ class FrankaLiftEnvCfg(FrankaMixinCfg, lift.LiftEnvCfg):
                 "presets=simready is not supported by Isaac-Lift-Franka: its pre-grasp reset covers only the primitive"
                 " shapes. Use Isaac-Lift-KukaAllegro."
             )
-
-    def play_mode(self):
-        super().play_mode()
-        # evaluate at the datasheet gripper speed: without the closing-speed randomization the hand
-        # damping caps closing at the real hand's jaw-speed limit of 0.2 m/s
-        self.events.gripper_closing_speed = None

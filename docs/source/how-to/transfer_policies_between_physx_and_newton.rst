@@ -287,7 +287,7 @@ generic commands above.
    * - ``Isaac-Lift-Franka``
      - ``lift_franka``
      - No ordering override needed; joint and body order is identical in both backends. The
-       ``play`` entry point applies ``play_mode`` overrides automatically.
+       ``play`` entry point selects playback defaults automatically.
    * - ``Isaac-Velocity-Rough-G1``
      - ``g1_rough_teacher``
      - Branched topology: set the ordering overrides shown in the generic commands above.

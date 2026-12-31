@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 from dataclasses import MISSING
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
+
+from ..visualizers.visualizer_cfg import VisualizerCfg
 
 if TYPE_CHECKING:
     from ..devices.openxr import XrCfg
@@ -243,20 +245,8 @@ class DirectRLEnvCfg:
             env_cfg.sim.visualizer_cfgs = VisualizerCfg(eye=(4.5, 0.0, 6.0))
     """
 
-    def play_mode(self):
-        """Adjust the configuration for interactive playback and policy inference.
+    play_num_envs: ClassVar[int | None] = None
+    """Override the playback default of up to 50 environments."""
 
-        Play scripts call this method after the configuration is fully initialized (i.e. after
-        :meth:`__post_init__`) unless the user requests the training configuration as-is.
-        The base implementation applies defaults that are useful for most tasks:
-
-        * caps the number of environments at 50 to keep the scene lightweight, and
-        * disables observation noise.
-
-        Override this method in a task configuration to customize playback behavior. Call
-        ``super().play_mode()`` to keep the shared defaults.
-        """
-        # make a smaller scene for play
-        self.scene.num_envs = min(self.scene.num_envs, 50)
-        # disable observation noise
-        self.observation_noise_model = None
+    play_view: ClassVar[VisualizerCfg | None] = None
+    """Camera framing for each selected viewer during playback."""

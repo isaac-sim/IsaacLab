@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +21,7 @@ from curobo.types.math import Pose
 from curobo.types.state import JointState
 from curobo.util.logger import setup_curobo_logger
 from curobo.util.usd_helper import UsdHelper
-from curobo.util_file import load_yaml
+from curobo.util_file import get_robot_configs_path, get_world_configs_path, join_path, load_yaml
 from curobo.wrap.reacher.motion_gen import MotionGen, MotionGenConfig, MotionGenPlanConfig
 from pxr import Gf, Usd, UsdGeom
 
@@ -32,9 +33,12 @@ from isaaclab.envs.manager_based_env import ManagerBasedEnv
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sim.spawners.materials import PreviewSurfaceCfg
 from isaaclab.sim.spawners.meshes import MeshSphereCfg, spawn_mesh_sphere
+from isaaclab.utils.assets import retrieve_file_path
 
-from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import CuroboPlannerCfg
 from isaaclab_mimic.motion_planners.motion_planner_base import MotionPlannerBase
+
+from .curobo_planner_cfg import CuroboPlannerCfg
+from .plan_visualizer import PlanVisualizer
 
 
 class PlannerLogger:
@@ -127,6 +131,37 @@ class Attachment:
     parent: str  # Parent link name
 
 
+def _load_inputs(cfg: CuroboPlannerCfg) -> tuple[dict[str, Any], WorldConfig]:
+    """Read each source once, before allocating any environment-local planners."""
+    robot = load_yaml(join_path(get_robot_configs_path(), cfg.robot_config_file))["robot_cfg"]
+    kinematics = robot["kinematics"]
+    if cfg.urdf_path:
+        kinematics["urdf_path"] = retrieve_file_path(cfg.urdf_path)
+    if cfg.collision_spheres_file:
+        kinematics["collision_spheres"] = cfg.collision_spheres_file
+    if cfg.extra_collision_spheres:
+        kinematics["extra_collision_spheres"] = cfg.extra_collision_spheres
+
+    world = WorldConfig.from_dict(load_yaml(join_path(get_world_configs_path(), cfg.world_config_file)))
+    if cfg.table_height_offset is not None:
+        mesh = world.get_mesh_world().mesh
+        world.cuboid[0].pose[2] += cfg.table_height_offset
+        # Keep the original mesh out of the adjusted table's collision volume.
+        mesh[0].name += "_mesh"
+        # cuRobo shares the pose list with the cuboid when converting to a mesh.
+        mesh[0].pose = mesh[0].pose.copy()
+        mesh[0].pose[2] = -10.5
+        world = WorldConfig(cuboid=world.cuboid, mesh=mesh)
+    return robot, world
+
+
+def create_motion_planners(cfg: CuroboPlannerCfg, env: ManagerBasedEnv) -> dict[int, "CuroboPlanner"]:
+    """Create independent planners for a batch from one set of source assets."""
+    inputs = _load_inputs(cfg)
+    robot = env.scene["robot"]
+    return {i: CuroboPlanner(env, robot, cfg, env_id=i, inputs=inputs) for i in range(env.num_envs)}
+
+
 class CuroboPlanner(MotionPlannerBase):
     """Motion planner for robot manipulation using cuRobo.
 
@@ -147,12 +182,9 @@ class CuroboPlanner(MotionPlannerBase):
         env: ManagerBasedEnv,
         robot: Articulation,
         config: CuroboPlannerCfg,
-        task_name: str | None = None,
+        *,
         env_id: int = 0,
-        collision_checker: CollisionCheckerType = CollisionCheckerType.MESH,
-        num_trajopt_seeds: int = 12,
-        num_graph_seeds: int = 12,
-        interpolation_dt: float = 0.05,
+        inputs: tuple[dict[str, Any], WorldConfig] | None = None,
     ) -> None:
         """Initialize the motion planner for a specific environment.
 
@@ -164,15 +196,8 @@ class CuroboPlanner(MotionPlannerBase):
             env: The Isaac Lab environment instance containing the robot and scene
             robot: Robot articulation to plan motions for
             config: Configuration object containing planner parameters and settings
-            task_name: Unused.
-            env_id: Environment ID for multi-environment setups (0 to num_envs-1)
-            collision_checker: Unused; ``config.collision_checker_type`` is used instead.
-            num_trajopt_seeds: Unused; ``config.num_trajopt_seeds`` is used instead.
-            num_graph_seeds: Unused; ``config.num_graph_seeds`` is used instead.
-            interpolation_dt: Unused; ``config.interpolation_dt`` is used instead.
-
-        Raises:
-            ValueError: If ``robot_config_file`` is not provided
+            env_id: Environment whose state this planner uses.
+            inputs: Robot and world data already loaded for a batch.
         """
         # Initialize base class
         super().__init__(env=env, robot=robot, env_id=env_id, debug=config.debug_planner)
@@ -185,16 +210,14 @@ class CuroboPlanner(MotionPlannerBase):
         self.config: CuroboPlannerCfg = config
         self.n_repeat: int | None = self.config.n_repeat
         self.step_size: float | None = self.config.motion_step_size
-        self.visualize_plan: bool = self.config.visualize_plan
-        self.visualize_spheres: bool = self.config.visualize_spheres
+        self.visualize_plan = env_id == 0 and config.visualize_plan
+        self.visualize_spheres = env_id == 0 and config.visualize_spheres
 
         # Log the config parameter values
         self.logger.info(f"Config parameter values: {self.config}")
 
         # Initialize plan visualizer if enabled
         if self.visualize_plan:
-            from isaaclab_mimic.motion_planners.curobo.plan_visualizer import PlanVisualizer
-
             # Use env-local base translation for multi-env rendering consistency
             env_origin = self.env.scene.env_origins[env_id, :3]
             base_translation = (self.robot.data.root_pos_w.torch[env_id, :3] - env_origin).detach().cpu().numpy()
@@ -223,32 +246,21 @@ class CuroboPlanner(MotionPlannerBase):
             self.tensor_args = TensorDeviceType()
             self.logger.warning("CUDA not available, cuRobo using CPU - this may cause device compatibility issues")
 
-        # Load robot configuration
-        if self.config.robot_config_file is None:
-            raise ValueError("robot_config_file is required")
-        robot_cfg_file = self.config.robot_config_file
-        robot_cfg: dict[str, Any] = load_yaml(robot_cfg_file)["robot_cfg"]
-        self.logger.info(f"Loaded robot configuration from {robot_cfg_file}")
-
-        # Configure collision spheres
-        if self.config.collision_spheres_file:
-            robot_cfg["kinematics"]["collision_spheres"] = self.config.collision_spheres_file
-
-        # Configure extra collision spheres
-        if self.config.extra_collision_spheres:
-            robot_cfg["kinematics"]["extra_collision_spheres"] = self.config.extra_collision_spheres
-
-        self.robot_cfg: dict[str, Any] = robot_cfg
-
-        # Load world configuration using the config's method
-        world_cfg: WorldConfig = self.config.get_world_config()
+        # cuRobo edits the kinematics (including locked joints) and collision objects in place.
+        if inputs is None:
+            robot_cfg, world_cfg = _load_inputs(config)
+        else:
+            robot, world = inputs
+            robot_cfg = {**robot, "kinematics": robot["kinematics"].copy()}
+            world_cfg = deepcopy(world)
+        self.robot_cfg = robot_cfg
 
         # Create motion generator config with parameters from configuration
         motion_gen_config: MotionGenConfig = MotionGenConfig.load_from_robot_config(
             robot_cfg,
             world_cfg,
             tensor_args=self.tensor_args,
-            collision_checker_type=self.config.collision_checker_type,
+            collision_checker_type=CollisionCheckerType(config.collision_checker_type),
             num_trajopt_seeds=self.config.num_trajopt_seeds,
             num_graph_seeds=self.config.num_graph_seeds,
             interpolation_dt=self.config.interpolation_dt,

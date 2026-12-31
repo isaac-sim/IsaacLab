@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ...managers import ManagerTermBase, SceneEntityCfg, TerminationTermCfg
+from ...managers import SceneEntityCfg
 
 if TYPE_CHECKING:
     from ...assets import Articulation, RigidObject
@@ -117,8 +117,6 @@ Joint terminations.
 def joint_pos_out_of_limit(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Terminate when the asset's joint positions are outside of the soft joint limits."""
     asset: Articulation = env.scene[asset_cfg.name]
-    if asset_cfg.joint_ids is None:
-        asset_cfg.joint_ids = slice(None)
 
     limits = asset.data.soft_joint_pos_limits.torch[:, asset_cfg.joint_ids]
     out_of_upper_limits = torch.any(asset.data.joint_pos.torch[:, asset_cfg.joint_ids] > limits[..., 1], dim=1)
@@ -135,32 +133,17 @@ def joint_pos_out_of_manual_limit(
         This function is similar to :func:`joint_pos_out_of_limit` but allows the user to specify the bounds manually.
     """
     asset: Articulation = env.scene[asset_cfg.name]
-    if asset_cfg.joint_ids is None:
-        asset_cfg.joint_ids = slice(None)
     # compute any violations
     out_of_upper_limits = torch.any(asset.data.joint_pos.torch[:, asset_cfg.joint_ids] > bounds[1], dim=1)
     out_of_lower_limits = torch.any(asset.data.joint_pos.torch[:, asset_cfg.joint_ids] < bounds[0], dim=1)
     return torch.logical_or(out_of_upper_limits, out_of_lower_limits)
 
 
-class joint_vel_out_of_limit(ManagerTermBase):
-    """Terminate when the asset's joint velocities are outside of the soft joint limits.
-
-    The joint indices are materialized as a device tensor once at construction.
-    """
-
-    def __init__(self, cfg: TerminationTermCfg, env: ManagerBasedRLEnv):
-        super().__init__(cfg, env)
-        asset_cfg: SceneEntityCfg = cfg.params["asset_cfg"]
-        self._asset: Articulation = env.scene[asset_cfg.name]
-        joint_ids = asset_cfg.joint_ids
-        if isinstance(joint_ids, list):
-            joint_ids = torch.tensor(joint_ids, dtype=torch.long, device=env.device)
-        self._joint_ids = joint_ids
-
-    def __call__(self, env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-        limits = self._asset.data.soft_joint_vel_limits.torch[:, self._joint_ids]
-        return torch.any(torch.abs(self._asset.data.joint_vel.torch[:, self._joint_ids]) > limits, dim=1)
+def joint_vel_out_of_limit(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+    """Terminate when the asset's joint velocities are outside of the soft joint limits."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    limits = asset.data.soft_joint_vel_limits.torch[:, asset_cfg.joint_ids]
+    return torch.any(torch.abs(asset.data.joint_vel.torch[:, asset_cfg.joint_ids]) > limits, dim=1)
 
 
 def joint_vel_out_of_manual_limit(

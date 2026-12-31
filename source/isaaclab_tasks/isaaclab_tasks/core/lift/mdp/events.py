@@ -187,13 +187,14 @@ class reset_to_grasp(ManagerTermBase):
             raise ValueError(f"No object variant is assigned to asset '{asset_cfg.name}' in some worlds.")
 
         self._variant_ids = torch.as_tensor(variant_ids, device=env.device)
-        self._gripper_joint_ids = self._gripper.find_joints(gripper_cfg.joint_names)[0]
+        ids = gripper_cfg.joint_ids
+        width = len(range(self._gripper.num_joints)[ids]) if isinstance(ids, slice) else len(ids)
         self._gripper_joint_positions = torch.tensor([opening for _, opening, _ in grasp_configs], device=env.device)
         self._asset_orientations = torch.tensor([orientation for _, _, orientation in grasp_configs], device=env.device)
         self._offset_ranges = torch.tensor(
             [cfg.params["pose_range"].get(axis, (0.0, 0.0)) for axis in ("x", "y", "z")], device=env.device
         )
-        self._zero_joint_velocities = torch.zeros((env.num_envs, len(self._gripper_joint_ids)), device=env.device)
+        self._zero_joint_velocities = torch.zeros((env.num_envs, width), device=env.device)
         self._zero_root_velocities = torch.zeros((env.num_envs, 6), device=env.device)
 
     def __call__(
@@ -237,15 +238,17 @@ class reset_to_grasp(ManagerTermBase):
         local_orientations = self._asset_orientations[variant_ids]
         orientations = quat_mul(target_quat, local_orientations)
 
-        joint_positions = self._gripper_joint_positions[variant_ids, None].expand(-1, len(self._gripper_joint_ids))
+        joint_positions = self._gripper_joint_positions[variant_ids, None].expand(
+            -1, self._zero_joint_velocities.shape[1]
+        )
         self._gripper.write_joint_position_to_sim_index(
-            position=joint_positions, joint_ids=self._gripper_joint_ids, env_ids=picked
+            position=joint_positions, joint_ids=gripper_cfg.joint_ids, env_ids=picked
         )
         self._gripper.write_joint_velocity_to_sim_index(
-            velocity=self._zero_joint_velocities[: len(picked)], joint_ids=self._gripper_joint_ids, env_ids=picked
+            velocity=self._zero_joint_velocities[: len(picked)], joint_ids=gripper_cfg.joint_ids, env_ids=picked
         )
         self._gripper.set_joint_position_target_index(
-            target=joint_positions, joint_ids=self._gripper_joint_ids, env_ids=picked
+            target=joint_positions, joint_ids=gripper_cfg.joint_ids, env_ids=picked
         )
         self._asset.write_root_pose_to_sim_index(root_pose=torch.cat((positions, orientations), dim=-1), env_ids=picked)
         self._asset.write_root_velocity_to_sim_index(

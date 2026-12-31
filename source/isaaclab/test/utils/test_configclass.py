@@ -765,6 +765,13 @@ def test_config_update_dict_using_post_init():
     cfg = BasicDemoPostInitCfg()
     assert cfg.to_dict() == basic_demo_post_init_cfg_correct
 
+    cfg.device_id = 7
+    cfg.add_variable = cfg.env
+    copied = clone(cfg)
+    assert copied.device_id == 7
+    assert copied.add_variable is copied.env
+    assert copied.env is not cfg.env
+
 
 def test_invalid_update_key():
     """Test invalid key update."""

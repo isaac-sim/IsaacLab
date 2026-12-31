@@ -9,80 +9,22 @@ This module provides tools to visualize motion plans, robot poses, and collision
 using Rerun's visualization capabilities. It helps in debugging and validating collision-free paths.
 """
 
-import atexit
-import logging
-import os
-import signal
-import subprocess
-import threading
-import time
-import weakref
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
 import numpy as np
 import torch
+import trimesh
 
-# Check if rerun is installed
 try:
     import rerun as rr
-except ImportError:
-    raise ImportError("Rerun is not installed!")
-
-_RR_HAS_TRANSFORM_AXES = hasattr(rr, "TransformAxes3D")
+except ModuleNotFoundError as exc:
+    if exc.name != "rerun":
+        raise
+    rr = None
 
 from curobo.types.state import JointState
 
 import isaaclab.utils.math as PoseUtils
-
-logger = logging.getLogger(__name__)
-
-# Import psutil for process management
-try:
-    import psutil
-
-    PSUTIL_AVAILABLE = True
-except ImportError:
-    PSUTIL_AVAILABLE = False
-    logger.warning("psutil not available. Process monitoring will be limited.")
-
-if TYPE_CHECKING:  # For type hints only
-    import trimesh
-
-
-# Global registry to track all PlanVisualizer instances for cleanup
-_GLOBAL_PLAN_VISUALIZERS: list["PlanVisualizer"] = []
-
-
-def _cleanup_all_plan_visualizers():
-    """Enhanced global cleanup function with better process killing."""
-    global _GLOBAL_PLAN_VISUALIZERS
-
-    if PSUTIL_AVAILABLE:
-        killed_count = 0
-        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-            # Check if it's a rerun process
-            if (proc.info["name"] and "rerun" in proc.info["name"].lower()) or (
-                proc.info["cmdline"] and any("rerun" in str(arg).lower() for arg in proc.info["cmdline"])
-            ):
-                proc.kill()
-                killed_count += 1
-
-        print(f"Killed {killed_count} Rerun viewer processes on script exit")
-    else:
-        # Fallback to pkill
-        subprocess.run(["pkill", "-f", "rerun"], stderr=subprocess.DEVNULL, check=False)
-        print("Used pkill fallback to close Rerun processes")
-
-    # Also clean up individual instances
-    for visualizer in _GLOBAL_PLAN_VISUALIZERS[:]:
-        if not visualizer._closed:
-            visualizer.close()
-
-    _GLOBAL_PLAN_VISUALIZERS.clear()
-
-
-# Register global cleanup on module import
-atexit.register(_cleanup_all_plan_visualizers)
 
 
 class PlanVisualizer:
@@ -112,263 +54,30 @@ class PlanVisualizer:
             save_path: Optional path to save the recording
             base_translation: Optional base translation to apply to all visualized entities
         """
+        if rr is None:
+            raise ModuleNotFoundError("Install Rerun to visualize cuRobo plans.")
         self.robot_name = robot_name
         self.debug = debug
         self.recording_id = recording_id or f"motion_plan_{robot_name}"
-        self.save_path = save_path
-        self._closed = False
         # Translation offset applied to all visualized entities (for multi-env setups)
         self._base_translation = (
             np.array(base_translation, dtype=float) if base_translation is not None else np.zeros(3)
         )
 
-        # Enhanced process management
-        self._parent_pid = os.getpid()
-        self._monitor_thread = None
-        self._monitor_active = False
-
-        # Motion generator reference for sphere animation (set by CuroboPlanner)
         self._motion_gen_ref = None
-
-        # Register this instance globally for cleanup
-        global _GLOBAL_PLAN_VISUALIZERS
-        _GLOBAL_PLAN_VISUALIZERS.append(self)
-
-        # Initialize Rerun
-        rr.init(self.recording_id, spawn=False)
-
-        # Spawn viewer and keep handle if provided so we can terminate it later
-        try:
-            self._rerun_process = rr.spawn()
-        except Exception:
-            # Older versions of Rerun may not return a process handle
-            self._rerun_process = None
-
-        # Set up coordinate system
-        rr.log("world", rr.ViewCoordinates.RIGHT_HAND_Y_UP)
+        self._recording = rr.RecordingStream(self.recording_id)
+        self._recording.spawn(connect=save_path is None, detach_process=False)
+        if save_path is not None:
+            self._recording.set_sinks(rr.GrpcSink(), rr.FileSink(save_path))
+        self._recording.log("world", rr.ViewCoordinates.RIGHT_HAND_Y_UP)
 
         # Store visualization state
         self._current_frame = 0
         self._sphere_entities: dict[str, list[str]] = {"robot": [], "attached": [], "target": []}
 
-        # Start enhanced parent process monitoring
-        self._start_parent_process_monitoring()
-
-        # Use weakref.finalize for cleanup when object is garbage collected
-        self._finalizer = weakref.finalize(
-            self, self._cleanup_class_resources, self.recording_id, self.save_path, debug
-        )
-
-        # Also register atexit handler as backup for normal script termination
-        # Store values locally to avoid capturing self in the closure
-        recording_id = self.recording_id
-        save_path = self.save_path
-        debug_flag = debug
-        atexit.register(self._cleanup_class_resources, recording_id, save_path, debug_flag)
-
-        # Store original signal handlers so we can restore them after cleanup
-        self._original_sigint_handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
-        self._original_sigterm_handler = signal.signal(signal.SIGTERM, signal.SIG_DFL)
-
-        # Handle Ctrl+C (SIGINT) and termination (SIGTERM) signals
-        def signal_handler(signum, frame):
-            if self.debug:
-                print(f"Received signal {signum}, closing Rerun viewer...")
-            self._cleanup_on_exit()
-
-            # Restore original signal handler and re-raise the signal
-            if signum == signal.SIGINT:
-                signal.signal(signal.SIGINT, self._original_sigint_handler)
-            elif signum == signal.SIGTERM:
-                signal.signal(signal.SIGTERM, self._original_sigterm_handler)
-            os.kill(os.getpid(), signum)
-
-        signal.signal(signal.SIGINT, signal_handler)
-        signal.signal(signal.SIGTERM, signal_handler)
-
-        if self.debug:
-            print(f"Initialized Rerun visualization with recording ID: {self.recording_id}")
-            if np.linalg.norm(self._base_translation) > 0:
-                print(f"Applying translation offset: {self._base_translation}")
-            if PSUTIL_AVAILABLE:
-                print("Enhanced process monitoring enabled")
-
-    def _start_parent_process_monitoring(self) -> None:
-        """Start monitoring the parent process and cleanup when it dies."""
-        if not PSUTIL_AVAILABLE:
-            if self.debug:
-                print("psutil not available, skipping parent process monitoring")
-            return
-
-        self._monitor_active = True
-
-        def monitor_parent_process() -> None:
-            """Monitor thread function that watches the parent process."""
-            if self.debug:
-                print(f"Starting parent process monitor for PID {self._parent_pid}")
-
-            # Get parent process handle
-            parent_process = psutil.Process(self._parent_pid)
-
-            # Monitor parent process
-            while self._monitor_active:
-                try:
-                    if not parent_process.is_running():
-                        if self.debug:
-                            print(f"Parent process {self._parent_pid} died, cleaning up Rerun...")
-                        self._kill_rerun_processes()
-                        break
-
-                    # Check every 2 seconds
-                    time.sleep(2)
-
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    if self.debug:
-                        print(f"Parent process {self._parent_pid} no longer accessible, cleaning up...")
-                    self._kill_rerun_processes()
-                    break
-                except Exception as e:
-                    if self.debug:
-                        print(f"Error in parent process monitor: {e}")
-                    break
-
-        # Start monitor thread
-        self._monitor_thread = threading.Thread(target=monitor_parent_process, daemon=True)
-        self._monitor_thread.start()
-
-    def _kill_rerun_processes(self) -> None:
-        """Enhanced method to kill Rerun viewer processes using psutil."""
-        try:
-            if PSUTIL_AVAILABLE:
-                killed_count = 0
-                for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                    try:
-                        # Check if it's a rerun process
-                        is_rerun = False
-
-                        # Check process name
-                        if proc.info["name"] and "rerun" in proc.info["name"].lower():
-                            is_rerun = True
-
-                        # Check command line arguments
-                        if proc.info["cmdline"] and any("rerun" in str(arg).lower() for arg in proc.info["cmdline"]):
-                            is_rerun = True
-
-                        if is_rerun:
-                            proc.kill()
-                            killed_count += 1
-                            if self.debug:
-                                print(f"Killed Rerun process {proc.info['pid']} ({proc.info['name']})")
-
-                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                        # Process already dead or inaccessible
-                        pass
-                    except Exception as e:
-                        if self.debug:
-                            print(f"Error killing process: {e}")
-
-                if self.debug:
-                    print(f"Killed {killed_count} Rerun processes using psutil")
-
-            else:
-                # Fallback to pkill if psutil not available
-                result = subprocess.run(["pkill", "-f", "rerun"], stderr=subprocess.DEVNULL, check=False)
-                if self.debug:
-                    print(f"Used pkill fallback (return code: {result.returncode})")
-
-        except Exception as e:
-            if self.debug:
-                print(f"Error killing rerun processes: {e}")
-
-    @staticmethod
-    def _cleanup_class_resources(recording_id: str, save_path: str | None, debug: bool) -> None:
-        """Static method for cleanup that doesn't hold references to the instance.
-
-        This is called by weakref.finalize when the object is garbage collected.
-        """
-        if debug:
-            print(f"Cleaning up Rerun visualization for {recording_id}")
-
-        # Disconnect from Rerun
-        rr.disconnect()
-
-        # Save to file if requested
-        if save_path is not None:
-            rr.save(save_path)
-            if debug:
-                print(f"Saved Rerun recording to {save_path}")
-
-        # Enhanced process killing
-        if PSUTIL_AVAILABLE:
-            killed_count = 0
-            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                if (proc.info["name"] and "rerun" in proc.info["name"].lower()) or (
-                    proc.info["cmdline"] and any("rerun" in str(arg).lower() for arg in proc.info["cmdline"])
-                ):
-                    proc.kill()
-                    killed_count += 1
-
-            if debug:
-                print(f"Killed {killed_count} Rerun processes during cleanup")
-        else:
-            subprocess.run(["pkill", "-f", "rerun"], stderr=subprocess.DEVNULL, check=False)
-
-        if debug:
-            print("Cleanup completed")
-
-    def _cleanup_on_exit(self) -> None:
-        """Manual cleanup method for signal handlers."""
-        if not self._closed:
-            # Stop monitoring thread
-            self._monitor_active = False
-
-            self.close()
-            self._kill_rerun_processes()
-
     def close(self) -> None:
-        """Close the Rerun visualization with enhanced cleanup."""
-        if self._closed:
-            return
-
-        # Stop parent process monitoring
-        self._monitor_active = False
-        if self._monitor_thread and self._monitor_thread.is_alive():
-            # Give the thread a moment to stop gracefully
-            time.sleep(0.1)
-
-        # Disconnect from Rerun (closes connections, servers, and files)
-        rr.disconnect()
-
-        # Save to file if requested
-        if self.save_path is not None:
-            rr.save(self.save_path)
-            if self.debug:
-                print(f"Saved Rerun recording to {self.save_path}")
-
-        self._closed = True
-
-        # Terminate viewer process if we have a handle
-        try:
-            process = getattr(self, "_rerun_process", None)
-            if process is not None and process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except Exception:
-                    process.kill()
-        except Exception:
-            pass
-
-        # Enhanced process killing
-        self._kill_rerun_processes()
-
-        # Remove from global registry
-        global _GLOBAL_PLAN_VISUALIZERS
-        if self in _GLOBAL_PLAN_VISUALIZERS:
-            _GLOBAL_PLAN_VISUALIZERS.remove(self)
-
-        if self.debug:
-            print("Closed Rerun visualization with enhanced cleanup")
+        """Disconnect this planner's recording without affecting other viewers."""
+        self._recording.disconnect()
 
     def visualize_plan(
         self,
@@ -401,7 +110,7 @@ class PlanVisualizer:
             )
 
         # Set timeline for static visualization (separate from animation)
-        rr.set_time("static_plan", sequence=self._current_frame)
+        self._recording.set_time("static_plan", sequence=self._current_frame)
         self._current_frame += 1
 
         # Clear previous visualization of dynamic entities (keep static meshes)
@@ -436,11 +145,11 @@ class PlanVisualizer:
         ]
 
         for path in dynamic_paths:
-            rr.log(f"world/{path}", rr.Clear(recursive=True))
+            self._recording.log(f"world/{path}", rr.Clear(recursive=True))
 
         for entity_type, entities in self._sphere_entities.items():
             for entity in entities:
-                rr.log(f"world/{entity_type}/{entity}", rr.Clear(recursive=True))
+                self._recording.log(f"world/{entity_type}/{entity}", rr.Clear(recursive=True))
             self._sphere_entities[entity_type] = []
         self._current_frame = 0
 
@@ -468,7 +177,7 @@ class PlanVisualizer:
         pos_np += self._base_translation
 
         # Log target position
-        rr.log(
+        self._recording.log(
             "world/target/position",
             rr.Points3D(
                 positions=np.array([pos_np]),
@@ -478,7 +187,7 @@ class PlanVisualizer:
         )
 
         # Log target orientation as coordinate frame
-        rr.log(
+        self._recording.log(
             "world/target/frame",
             rr.Transform3D(
                 translation=pos_np,
@@ -510,7 +219,7 @@ class PlanVisualizer:
         positions = positions + self._base_translation
 
         # Log trajectory points
-        rr.log(
+        self._recording.log(
             "world/trajectory",
             rr.LineStrips3D(
                 [positions],  # single strip consisting of all waypoints
@@ -522,7 +231,7 @@ class PlanVisualizer:
 
         # Log keyframes
         for i, pos in enumerate(positions):
-            rr.log(
+            self._recording.log(
                 f"world/trajectory/keyframe_{i}",
                 rr.Points3D(
                     positions=np.array([pos]),
@@ -561,7 +270,7 @@ class PlanVisualizer:
     def _clear_attached_spheres(self) -> None:
         """Clear all attached object spheres."""
         for entity_id in self._sphere_entities.get("attached", []):
-            rr.log(f"world/attached/{entity_id}", rr.Clear(recursive=True))
+            self._recording.log(f"world/attached/{entity_id}", rr.Clear(recursive=True))
         self._sphere_entities["attached"] = []
 
     # ---------------------------------------------------------------------
@@ -599,7 +308,7 @@ class PlanVisualizer:
             pos = pos.reshape(-1)  # Ensure 1-D
 
             # Log sphere via Rerun
-            rr.log(
+            self._recording.log(
                 f"world/{entity_type}/{entity_id}",
                 rr.Points3D(positions=np.array([pos]), colors=[color], radii=[float(sphere.radius)]),
             )
@@ -611,7 +320,6 @@ class PlanVisualizer:
         so objects that move (cubes after randomization) appear at the correct
         pose per episode/frame.
         """
-        import trimesh  # local import to avoid hard dependency at top
 
         def _to_rerun_mesh(mesh: "trimesh.Trimesh") -> "rr.Mesh3D":
             # Basic conversion without materials
@@ -633,17 +341,8 @@ class PlanVisualizer:
 
             # Always update transform (objects may move between calls)
             # NOTE: World scene objects are already in correct world coordinates, no offset needed
-            if _RR_HAS_TRANSFORM_AXES:
-                # rerun >= 0.28: axis_length moved to TransformAxes3D
-                rr.log(rr_path, rr.Transform3D(translation=tform[:3, 3], mat3x3=tform[:3, :3]), static=False)
-                rr.log(rr_path, rr.TransformAxes3D(axis_length=0.25), static=False)
-            else:
-                # rerun <= 0.27: axis_length on Transform3D directly
-                rr.log(
-                    rr_path,
-                    rr.Transform3D(translation=tform[:3, 3], mat3x3=tform[:3, :3], axis_length=0.25),
-                    static=False,
-                )
+            self._recording.log(rr_path, rr.Transform3D(translation=tform[:3, 3], mat3x3=tform[:3, :3]), static=False)
+            self._recording.log(rr_path, rr.TransformAxes3D(axis_length=0.25), static=False)
 
             # Geometry: send only once per node to avoid duplicates
             if rr_path not in self._logged_geometry:
@@ -654,7 +353,7 @@ class PlanVisualizer:
                 else:
                     continue
 
-                rr.log(rr_path, rr_mesh, static=True)
+                self._recording.log(rr_path, rr_mesh, static=True)
                 self._logged_geometry.add(rr_path)
 
         if self.debug:
@@ -688,10 +387,10 @@ class PlanVisualizer:
         # Iterate over timesteps and log a frame on the chosen timeline
         for idx, pos in enumerate(ee_positions):
             # Set time on the chosen timeline (creates it if needed)
-            rr.set_time(timeline, sequence=idx)
+            self._recording.set_time(timeline, sequence=idx)
 
             # Log end-effector marker (needs offset for multi-env)
-            rr.log(
+            self._recording.log(
                 "world/anim/ee",
                 rr.Points3D(
                     positions=np.array([pos + self._base_translation]),
@@ -706,7 +405,7 @@ class PlanVisualizer:
                 for name, traj in object_positions.items():
                     if idx >= len(traj):
                         continue
-                    rr.log(
+                    self._recording.log(
                         f"world/anim/{name}",
                         rr.Points3D(
                             positions=np.array([traj[idx]]),
@@ -780,7 +479,7 @@ class PlanVisualizer:
         # Animate spheres along the interpolated trajectory
         for frame_idx, joint_positions in enumerate(interpolated_positions):
             # Set time on the animation timeline with consistent timing
-            rr.set_time(timeline, sequence=frame_idx)
+            self._recording.set_time(timeline, sequence=frame_idx)
 
             # Create joint state for this interpolated position
             if isinstance(joint_positions, torch.Tensor):
@@ -833,7 +532,7 @@ class PlanVisualizer:
 
             # Log robot spheres with green color
             if robot_sphere_positions:
-                rr.log(
+                self._recording.log(
                     "world/robot_animation",
                     rr.Points3D(
                         positions=np.array(robot_sphere_positions),
@@ -844,7 +543,7 @@ class PlanVisualizer:
 
             # Log attached object spheres with orange color (or clear if no attached objects)
             if attached_sphere_positions:
-                rr.log(
+                self._recording.log(
                     "world/attached_animation",
                     rr.Points3D(
                         positions=np.array(attached_sphere_positions),
@@ -854,7 +553,7 @@ class PlanVisualizer:
                 )
             else:
                 # Clear attached object spheres when no objects are attached
-                rr.log("world/attached_animation", rr.Clear(recursive=True))
+                self._recording.log("world/attached_animation", rr.Clear(recursive=True))
 
         if self.debug:
             print(
@@ -865,11 +564,11 @@ class PlanVisualizer:
         """Hide static sphere visualization during animation to reduce visual clutter."""
         # Clear static robot spheres
         for entity_id in self._sphere_entities.get("robot", []):
-            rr.log(f"world/robot/{entity_id}", rr.Clear(recursive=True))
+            self._recording.log(f"world/robot/{entity_id}", rr.Clear(recursive=True))
 
         # Clear static attached spheres
         for entity_id in self._sphere_entities.get("attached", []):
-            rr.log(f"world/attached/{entity_id}", rr.Clear(recursive=True))
+            self._recording.log(f"world/attached/{entity_id}", rr.Clear(recursive=True))
 
         if self.debug:
             print("Hidden static spheres for cleaner animation view")
@@ -931,14 +630,14 @@ class PlanVisualizer:
         creating a clean state between planning episodes.
         """
         # Advance plan timeline and emit empty anim so latest frame is blank
-        rr.set_time("plan", sequence=self._current_frame)
+        self._recording.set_time("plan", sequence=self._current_frame)
         self._current_frame += 1
         empty = np.empty((0, 3), dtype=float)
-        rr.log("world/anim/ee", rr.Points3D(positions=empty))
-        rr.log("world/robot_animation", rr.Points3D(positions=empty))
-        rr.log("world/attached_animation", rr.Points3D(positions=empty))
+        self._recording.log("world/anim/ee", rr.Points3D(positions=empty))
+        self._recording.log("world/robot_animation", rr.Points3D(positions=empty))
+        self._recording.log("world/attached_animation", rr.Points3D(positions=empty))
 
         # Also advance sphere animation timeline
-        rr.set_time("sphere_animation", sequence=self._current_frame)
-        rr.log("world/robot_animation", rr.Points3D(positions=empty))
-        rr.log("world/attached_animation", rr.Points3D(positions=empty))
+        self._recording.set_time("sphere_animation", sequence=self._current_frame)
+        self._recording.log("world/robot_animation", rr.Points3D(positions=empty))
+        self._recording.log("world/attached_animation", rr.Points3D(positions=empty))

@@ -20,7 +20,7 @@ The Tutorial Code
 For this tutorial, we use the trained policy's checkpoint exported as jit (which is an offline version of the policy).
 
 The script resolves ``H1RoughEnvCfg`` with ``parse_env_cfg``, including any physics preset passed
-on the command line. Calling its ``play_mode`` method applies the play/inference overrides
+on the command line. Passing ``play_mode=True`` applies the playback defaults
 (such as a reduced number of environments and disabled observation noise) on top of the training configuration.
 
 In order to use a prebuilt USD environment instead of the terrain generator specified, we make the

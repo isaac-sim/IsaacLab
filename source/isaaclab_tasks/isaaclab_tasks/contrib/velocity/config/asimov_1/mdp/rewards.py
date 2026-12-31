@@ -263,8 +263,8 @@ class variable_posture(ManagerTermBase):
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
         asset: Articulation = env.scene[cfg.params["asset_cfg"].name]
-        joint_ids, joint_names = asset.find_joints(cfg.params["asset_cfg"].joint_names)
-        self._joint_ids = joint_ids
+        ids = cfg.params["asset_cfg"].joint_ids
+        joint_names = asset.joint_names[ids] if isinstance(ids, slice) else [asset.joint_names[i] for i in ids]
         _, _, std_standing = resolve_matching_names_values(data=cfg.params["std_standing"], list_of_strings=joint_names)
         _, _, std_walking = resolve_matching_names_values(data=cfg.params["std_walking"], list_of_strings=joint_names)
         _, _, std_running = resolve_matching_names_values(data=cfg.params["std_running"], list_of_strings=joint_names)
@@ -325,7 +325,8 @@ class variable_posture(ManagerTermBase):
             env.extras.setdefault("log", {})["Metrics/pose_disturbance_std_scale"] = torch.mean(std_scale)
 
         error_squared = torch.square(
-            asset.data.joint_pos.torch[:, self._joint_ids] - asset.data.default_joint_pos.torch[:, self._joint_ids]
+            asset.data.joint_pos.torch[:, asset_cfg.joint_ids]
+            - asset.data.default_joint_pos.torch[:, asset_cfg.joint_ids]
         )
         reward = torch.exp(-torch.mean(error_squared / (std**2), dim=1))
 

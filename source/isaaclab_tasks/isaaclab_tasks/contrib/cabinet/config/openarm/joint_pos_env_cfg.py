@@ -11,6 +11,7 @@ from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.core.cabinet import mdp
+from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots.openarm import (
     OPENARM_UNI_CFG,
@@ -111,10 +112,4 @@ class OpenArmCabinetEnvCfg(CabinetEnvCfg):
         self.rewards.approach_gripper_handle.params["offset"] = 0.04
         self.rewards.grasp_handle.params["open_joint_pos"] = 0.044
         self.rewards.grasp_handle.params["asset_cfg"].joint_names = ["openarm_finger_joint.*"]
-
-    def play_mode(self):
-        # play-mode overrides of parent
-        super().play_mode()
-
-        # make a smaller scene for play
-        self.scene.env_spacing = 2.5
+        self.scene.env_spacing = preset(default=self.scene.env_spacing, play=2.5)

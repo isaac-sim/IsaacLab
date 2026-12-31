@@ -4,9 +4,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from isaaclab.envs.mimic_env_cfg import MimicEnvCfg, SubTaskConfig
-from isaaclab.utils import configclass
+from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.contrib.stack.config.franka.bin_stack_ik_rel_env_cfg import FrankaBinStackEnvCfg
+
+from ..motion_planners.curobo.curobo_planner_cfg import FRANKA_STACK_PLANNER, CuroboPlannerCfg
 
 
 @configclass
@@ -16,6 +18,14 @@ class FrankaBinStackIKRelMimicEnvCfg(FrankaBinStackEnvCfg, MimicEnvCfg):
     """
 
     class_type: type | str = "{DIR}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv"
+
+    motion_planner: CuroboPlannerCfg = replace(
+        FRANKA_STACK_PLANNER,
+        static_objects=["bin", "table"],
+        gripper_closed_positions={"panda_finger_joint1": 0.024, "panda_finger_joint2": 0.024},
+        retreat_distance=0.07,
+        collision_activation_distance=0.02,
+    )
 
     def __post_init__(self):
         # post init of parents

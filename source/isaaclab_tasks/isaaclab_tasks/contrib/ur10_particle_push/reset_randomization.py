@@ -17,7 +17,7 @@ import torch
 from .ur10_particle_push_env_cfg import PILE_LATTICE_RESOLUTION
 
 if TYPE_CHECKING:
-    from .ur10_particle_push_env_cfg import UR10ParticlePushEnvCfg
+    from .ur10_particle_push_env_cfg import ParticleResetCfg, UR10ParticlePushEnvCfg
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ class PushResetPoseBank:
 
 
 def build_reset_targets(
-    cfg: UR10ParticlePushEnvCfg,
+    cfg: ParticleResetCfg,
     *,
     device: torch.device | str,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -45,13 +45,13 @@ def build_reset_targets(
     Isaac Lab event term samples this collision-screened bank while particle shape, yaw, and
     sub-cell positions remain continuously randomized.
     """
-    count = cfg.reset_pose_count
-    level_count = len(cfg.reset_randomization_scales)
+    count = cfg.pose_count
+    level_count = len(cfg.randomization_scales)
     poses_per_level = count // level_count
-    rng = np.random.default_rng(cfg.reset_seed)
+    rng = np.random.default_rng(cfg.seed)
     curriculum_level = np.arange(count, dtype=np.int64) // poses_per_level
-    randomization_scale = np.asarray(cfg.reset_randomization_scales, dtype=np.float32)[curriculum_level]
-    pile_center_x = np.asarray(cfg.reset_pile_center_x, dtype=np.float32)[curriculum_level]
+    randomization_scale = np.asarray(cfg.randomization_scales, dtype=np.float32)[curriculum_level]
+    pile_center_x = np.asarray(cfg.pile_center_x, dtype=np.float32)[curriculum_level]
     paddle_center = np.broadcast_to(np.asarray(cfg.paddle_reset_center, dtype=np.float32), (count, 3)).copy()
     paddle_center[:, 0] += pile_center_x - np.float32(cfg.pile_nominal_center[0])
     paddle_position = paddle_center.copy()
@@ -59,29 +59,29 @@ def build_reset_targets(
     paddle_yaw = np.zeros(count, dtype=np.float32)
 
     paddle_position[:, 0] += randomization_scale * rng.uniform(
-        *cfg.reset_paddle_longitudinal_offset_range,
+        *cfg.paddle_longitudinal_offset_range,
         count,
     ).astype(np.float32)
     paddle_position[:, 1] += randomization_scale * rng.uniform(
-        -cfg.reset_paddle_max_lateral_offset,
-        cfg.reset_paddle_max_lateral_offset,
+        -cfg.paddle_max_lateral_offset,
+        cfg.paddle_max_lateral_offset,
         count,
     ).astype(np.float32)
     paddle_yaw[:] = randomization_scale * rng.uniform(
-        -cfg.reset_paddle_max_yaw,
-        cfg.reset_paddle_max_yaw,
+        -cfg.paddle_max_yaw,
+        cfg.paddle_max_yaw,
         count,
     ).astype(np.float32)
     nominal_distance = np.float32(cfg.pile_nominal_center[0] - cfg.paddle_reset_center[0])
     sampled_distance = rng.uniform(
-        *cfg.reset_pile_paddle_distance_range,
+        *cfg.pile_paddle_distance_range,
         count,
     ).astype(np.float32)
     pile_center_xy[:, 0] = (
         paddle_position[:, 0] + nominal_distance + randomization_scale * (sampled_distance - nominal_distance)
     )
     pile_center_xy[:, 1] = paddle_position[:, 1] + randomization_scale * rng.uniform(
-        *cfg.reset_pile_paddle_lateral_offset_range,
+        *cfg.pile_paddle_lateral_offset_range,
         count,
     ).astype(np.float32)
 

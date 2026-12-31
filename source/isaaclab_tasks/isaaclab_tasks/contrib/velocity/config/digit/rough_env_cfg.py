@@ -286,7 +286,7 @@ class DigitRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.commands.base_velocity.resampling_time_range = (3.0, 8.0)
         # events
         self.events.add_base_mass.params["asset_cfg"].body_names = "torso_base"
-        self.events.base_external_force_torque.params["asset_cfg"].body_names = "torso_base"
+        self.events.base_external_force_torque.default.params["asset_cfg"].body_names = "torso_base"
         self.events.base_com.params["asset_cfg"].body_names = "torso_base"
         # The asset authors enabledSelfCollisions=False and DIGIT_V4_CFG sets no
         # articulation_props, so Newton filters every intra-articulation shape pair -- 253 of
