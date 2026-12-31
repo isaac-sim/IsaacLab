@@ -63,10 +63,10 @@ class HfRandomUniformTerrainCfg(HfTerrainBaseCfg):
     function: str = "{DIR}.hf_terrains:random_uniform_terrain"
 
     noise_range: tuple[float, float] = MISSING
-    """The minimum and maximum height noise (i.e. along z) of the terrain (in m)."""
+    """Inclusive bounds for sampled heights (in m), before interpolation."""
 
     noise_step: float = MISSING
-    """The minimum height (in m) change between two points."""
+    """Spacing between sampled levels (in m), starting at the lower bound of :attr:`noise_range`."""
 
     downsampled_scale: float | None = None
     """The distance between two randomly sampled points on the terrain. Defaults to None,
@@ -157,7 +157,7 @@ class HfDiscreteObstaclesTerrainCfg(HfTerrainBaseCfg):
     """
 
     obstacle_width_range: tuple[float, float] = MISSING
-    """The minimum and maximum width of the obstacles (in m)."""
+    """Inclusive bounds for each horizontal side (in m). Equal bounds give a fixed size."""
 
     obstacle_height_range: tuple[float, float] = MISSING
     """The minimum and maximum height of the obstacles (in m)."""
@@ -189,7 +189,7 @@ class HfSteppingStonesTerrainCfg(HfTerrainBaseCfg):
     function: str = "{DIR}.hf_terrains:stepping_stones_terrain"
 
     stone_height_max: float = MISSING
-    """The maximum height of the stones (in m)."""
+    """Maximum absolute stone height (in m). Both positive and negative limits are included."""
 
     stone_width_range: tuple[float, float] = MISSING
     """The minimum and maximum width of the stones (in m)."""

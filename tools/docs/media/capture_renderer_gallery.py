@@ -404,7 +404,7 @@ def _capture(args: argparse.Namespace) -> None:
             print(f"[INFO] Wrote {output_path}", flush=True)
     finally:
         sim.stop()
-        sim.clear_instance()
+        sim.close()
 
 
 def main() -> None:

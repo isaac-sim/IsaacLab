@@ -11,7 +11,7 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets import G1_MINIMAL_CFG
+from isaaclab_assets import G1_LEGACY_MINIMAL_CFG
 
 from ... import velocity_env_cfg as shared
 from ...velocity_env_cfg import (
@@ -203,7 +203,7 @@ class G1FlatEnvCfg(FlatVelocityEnvCfg):
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
         num_envs=4096,
         env_spacing=2.5,
-        robot=replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
+        robot=replace(G1_LEGACY_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
         contact_forces=contact_forces_on("(torso_link|.*_ankle_roll_link)"),
     )
     task: G1FlatTaskCfg = G1FlatTaskCfg()

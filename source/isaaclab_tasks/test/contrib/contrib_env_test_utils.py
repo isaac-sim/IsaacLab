@@ -74,11 +74,16 @@ def contrib_environment_params() -> list:
         tasks_by_family[_variant_family(task_name)].append(task_name)
 
     params = []
-    for _, task_names in sorted(tasks_by_family.items()):
+    for (package, _), task_names in sorted(tasks_by_family.items()):
         task_name = min(
             task_names, key=lambda name: (_skip_reason(name) is not None, "-Rough-" not in name, len(name), name)
         )
         marks = task_marks[task_name]
+        if package == "isaaclab_tasks.contrib.mpm":
+            from newton.solvers import experimental
+
+            if not hasattr(getattr(experimental, "mpm_activity", None), "ParticleStreamingCached"):
+                marks = (*marks, pytest.mark.skip(reason="MPM tasks require Newton's streaming tile cache."))
         if (skip_reason := _skip_reason(task_name)) is not None:
             marks = (*marks, pytest.mark.skip(reason=skip_reason))
         params.append(pytest.param(task_name, id=task_name, marks=marks))

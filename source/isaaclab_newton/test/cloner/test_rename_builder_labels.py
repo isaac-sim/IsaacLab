@@ -109,7 +109,7 @@ class TestVisualizationClonePlan(unittest.TestCase):
             get_device=lambda: "cpu", collision_filter=None, import_exclusions=lambda stage: []
         )
         self.sim.stage, self.sim._backend_registry = None, []
-        patch = mock.patch.object(SimulationContext, "instance", return_value=self.sim)
+        patch = mock.patch.object(SimulationContext, "from_stage", return_value=self.sim)
         patch.start()
         self.addCleanup(patch.stop)
 

@@ -3,6 +3,39 @@ Changelog
 
 .. towncrier release notes start
 
+29.0.0 (2026-12-31)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``MJWarpSolverCfg.default_actuator_gear`` and ``MJWarpSolverCfg.actuator_gears``, which Newton's
+  MuJoCo solver no longer supports and which had no effect. Delete them from your configuration; to change the joint
+  drive strength, set the stiffness, damping and effort limits in the actuator configuration.
+
+Fixed
+^^^^^
+
+* Fixed body acceleration spikes after resets and velocity writes. Newton reports the average acceleration over
+  the last backend step, including internal decimation. Skipping asset updates no longer averages multiple backend
+  steps together. Velocity writes preserve the last completed step until the next step.
+  To include a prescribed velocity jump, difference velocities across the write and divide by elapsed time.
+* Fixed frame views, spawners and surface grippers to use the simulation that owns their USD stage when several are
+  open.
+* Fixed body-local wrenches to follow rotating bodies across solver substeps.
+* Corrected the contact force sign and moving-root velocity in Newton operational-space actions.
+* Fixed graph captures recording what other threads launch meanwhile, with a lock that threads can hold while they step.
+
+
+28.0.2 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Newton Warp and OptiX declare supported camera outputs using the shared renderer layout contract.
+
+
 28.0.1 (2026-12-25)
 ~~~~~~~~~~~~~~~~~~~
 

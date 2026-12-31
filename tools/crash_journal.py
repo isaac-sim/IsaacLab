@@ -213,7 +213,7 @@ def read_journal(journal_file: str) -> Journal | None:
 
 
 def _phase_results(
-    phases: dict[str, dict], message: str, counters: dict
+    phases: dict[str, dict], message: str
 ) -> tuple[list[tuple[Failure | Error | Skipped | None, float]], float]:
     """Turn a node's journaled phases into ``(result, duration)`` pairs, in the order they ran.
 
@@ -223,7 +223,6 @@ def _phase_results(
     Args:
         phases: One node's ``{phase: {"outcome", "duration", "longrepr"}}`` mapping.
         message: Fallback ``message`` attribute for a failure whose text is empty.
-        counters: Running report totals, updated in place.
 
     Returns:
         The pairs for the phases that produced a result element, and the total duration of the
@@ -234,14 +233,11 @@ def _phase_results(
     idle_duration = 0.0
     for when, entry in sorted(phases.items(), key=lambda item: _PHASE_ORDER.get(item[0], 1)):
         duration = entry["duration"]
-        counters["time_elapsed"] += duration
         if entry["outcome"] == "failed":
             is_call = when == "call"
             result = (Failure if is_call else Error)(message=_first_line(entry["longrepr"]) or message)
-            counters["failures" if is_call else "errors"] += 1
         elif entry["outcome"] == "skipped":
             result = Skipped(message=_first_line(entry["longrepr"]))
-            counters["skipped"] += 1
         else:
             idle_duration += duration
             continue
@@ -252,7 +248,7 @@ def _phase_results(
 
 def create_crash_report(
     journal_file: str, suite_name: str, message: str, details: str
-) -> tuple[JUnitXml, dict, str | None] | None:
+) -> tuple[JUnitXml, str | None] | None:
     """Rebuild a JUnit report for a run that died before pytest wrote its own.
 
     Every test the journal saw reach a verdict is emitted under its real node ID with its real
@@ -274,7 +270,7 @@ def create_crash_report(
         details: Full crash context (diagnostics, captured output) stored as the error body.
 
     Returns:
-        A ``(report, counters, culprit)`` tuple where ``culprit`` is the node ID blamed for the
+        A ``(report, culprit)`` tuple where ``culprit`` is the node ID blamed for the
         crash, or ``None`` when the crash happened at session shutdown. Returns ``None`` outright
         when the journal holds nothing usable, so the caller can fall back to a synthetic entry.
     """
@@ -284,12 +280,11 @@ def create_crash_report(
 
     culprit = journal.culprit
     suite = TestSuite(name=suite_name)
-    counters = {"errors": 0, "failures": 0, "skipped": 0, "tests": 0, "time_elapsed": 0.0}
 
     for node_id in journal.ordered_node_ids:
         classname, name = junit_names(node_id)
         phases = journal.results.get(node_id) or {}
-        cases, idle_duration = _phase_results(phases, message, counters)
+        cases, idle_duration = _phase_results(phases, message)
         if node_id == culprit:
             # The crash is reported beside whatever the test already achieved: a test that failed
             # its call phase before taking the process down keeps that failure, since overwriting
@@ -297,12 +292,10 @@ def create_crash_report(
             error = Error(message=message)
             error.text = details
             cases.append((error, 0.0))
-            counters["errors"] += 1
         elif not phases:
             skip = Skipped(message=f"not run: session aborted at {culprit or SESSION_CRASH_CASE}")
             skip.text = message
             cases.append((skip, 0.0))
-            counters["skipped"] += 1
         if not cases:
             # Every phase passed, so the node is one case carrying no result element.
             cases.append((None, 0.0))
@@ -318,8 +311,7 @@ def create_crash_report(
             case.time = duration
             if result is not None:
                 case.result = [result]
-            counters["tests"] += 1
-            suite.add_testcase(case)
+            suite.append(case)
 
     if culprit is None:
         # Nothing was in flight, so the process died during session shutdown.
@@ -328,11 +320,9 @@ def create_crash_report(
         error = Error(message=message)
         error.text = details
         case.result = [error]
-        suite.add_testcase(case)
-        counters["errors"] += 1
-        counters["tests"] += 1
+        suite.append(case)
 
     report = JUnitXml()
-    report.add_testsuite(suite)
+    report.append(suite)
     report.update_statistics()
-    return report, counters, culprit
+    return report, culprit

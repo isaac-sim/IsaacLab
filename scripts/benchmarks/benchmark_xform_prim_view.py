@@ -125,7 +125,7 @@ def benchmark_frame_view(  # noqa: C901
         start_time = time.perf_counter()
         xform_view = UsdFrameView(pattern, device=device, validate_xform_ops=False)
         timing_results["init"] = time.perf_counter() - start_time
-        cleanup = lambda: sim.clear_instance()  # noqa: E731
+        cleanup = sim.close
 
     num_prims = xform_view.count
     print(f"  {api} managing {num_prims} prims")
@@ -461,8 +461,6 @@ def main():
         for key, pf in profile_files.items():
             print(f"  snakeviz {pf}")
         print()
-
-    sim_utils.SimulationContext.clear_instance()
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from typing import Any
 import torch
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode, RtxRenderSettingsCfg
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import make_rendering_scene_spec
@@ -61,7 +61,7 @@ def run_rendering_case(
         # Explicit colors and shadows belong to this synthetic fixture, not every scene.
         if case.renderer == "ovrtx":
             scene.cfg.camera.renderer_cfg.enable_shadows = True
-            scene.cfg.camera.render_settings["omni:rtx:minimal:constantColor"] = ("Color3f", (0.5, 0.5, 0.5))
+            scene.cfg.camera.render_settings = RtxRenderSettingsCfg(constant_color=(0.5, 0.5, 0.5))
         else:
             scene.cfg.camera.renderer_cfg.semantic_filter = ["class"]
             scene.cfg.camera.renderer_cfg.semantic_segmentation_mapping = {
@@ -76,17 +76,19 @@ def run_rendering_case(
     if check_mode_isolation:
         # Reuse the golden scene: one full-MDL camera, one constant Minimal RGB camera,
         # and one path-traced RGB camera must render concurrently without changing one another.
-        scene.cfg.minimal_probe = scene.cfg.camera.copy()
-        scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
-        scene.cfg.minimal_probe.data_types = ["rgb"]
-        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
-        scene.cfg.camera.renderer_cfg.apply_minimal_shading_mode(
-            scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE
+        camera = scene.cfg.camera
+        scene.cfg.minimal_probe = camera.replace(
+            prim_path="{ENV_REGEX_NS}/MinimalProbe",
+            data_types=["rgb"],
+            render_settings=camera.render_settings.replace(
+                render_mode=RtxRenderMode.MINIMAL, shading_mode=RtxMinimalShadingMode.CONSTANT_DIFFUSE
+            ),
         )
-        scene.cfg.color_probe = scene.cfg.camera.copy()
-        scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
-        scene.cfg.color_probe.data_types = ["rgb"]
-        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
+        scene.cfg.color_probe = camera.replace(
+            prim_path="{ENV_REGEX_NS}/ColorProbe",
+            data_types=["rgb"],
+            render_settings=camera.render_settings.replace(render_mode=RtxRenderMode.REAL_TIME_PATH_TRACING),
+        )
     with build_rendering_scene(
         scene.cfg,
         case.physics,

@@ -15,7 +15,7 @@ from typing import Any
 
 import jinja2
 import tomllib
-from common import MULTI_AGENT_ALGORITHMS, SINGLE_AGENT_ALGORITHMS, TASKS_DIR, TEMPLATE_DIR
+from common import MULTI_AGENT_ALGORITHMS, ROOT_DIR, SINGLE_AGENT_ALGORITHMS, TASKS_DIR, TEMPLATE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -242,51 +242,42 @@ def _prepare_external_dependencies(specification: dict, project_dir: str) -> dic
     """Resolve generated dependencies against a wheel or the active source checkout."""
     specification = specification.copy()
     source_path = specification.get("isaaclab_source_path")
-    if not source_path:
+    # The wheel ships the root pyproject.toml of its checkout next to the templates.
+    config_path = os.path.join(os.path.dirname(TEMPLATE_DIR), "pyproject.toml")
+    if not os.path.isfile(config_path):
+        config_path = os.path.join(ROOT_DIR, "pyproject.toml")
+    with open(config_path, "rb") as file:
+        source_config = tomllib.load(file)
+
+    uv_config = source_config["tool"]["uv"]
+    sources = uv_config["sources"]
+    if source_path:
+        source_root = os.path.realpath(source_path)
+        project_name = source_config["project"]["name"]
+        sources[project_name] = {"path": ".", "editable": True}
+        for source in sources.values():
+            if "path" in source:
+                source["path"] = _project_source_path(os.path.join(source_root, source["path"]), project_dir)
+        specification["isaaclab_dependency"] = project_name
+        specification["isaaclab_release"] = None
+        optional_extras = source_config["project"].get("optional-dependencies", {})
+    else:
+        # The wheel bundles the packages that the checkout installs from paths.
+        sources = {name: source for name, source in sources.items() if "path" not in source}
         # Accept patch releases of the installed version, without its local label such as "+build7".
         installed_version = specification.get("isaaclab_version")
         specification["isaaclab_release"] = installed_version.split("+", 1)[0] if installed_version else None
         specification["isaaclab_dependency"] = "isaaclab"
-        specification["isaaclab_environments"] = []
-        specification["isaaclab_indexes"] = []
-        specification["isaaclab_overrides"] = []
-        specification["isaaclab_sources"] = []
         optional_extras = specification.get("isaaclab_optional_extras")
         if optional_extras is None:
             optional_extras = importlib.metadata.distribution("isaaclab").metadata.get_all("Provides-Extra") or []
-        specification["isaaclab_optional_extras"] = sorted(set(optional_extras))
-        return specification
-
-    source_root = os.path.realpath(source_path)
-    with open(os.path.join(source_root, "pyproject.toml"), "rb") as file:
-        source_config = tomllib.load(file)
-
-    uv_config = source_config["tool"]["uv"]
-    sources = []
-    for package_name, source in source_config["tool"]["uv"]["sources"].items():
-        if isinstance(source, dict) and "path" in source:
-            source = source.copy()
-            package_path = os.path.join(source_root, source["path"])
-            source["path"] = _project_source_path(package_path, project_dir)
-        sources.append({"name": package_name, "value": _format_toml_value(source)})
-    sources.append(
-        {
-            "name": source_config["project"]["name"],
-            "value": _format_toml_value(
-                {
-                    "path": _project_source_path(source_root, project_dir),
-                    "editable": True,
-                }
-            ),
-        }
-    )
-    specification["isaaclab_dependency"] = source_config["project"]["name"]
-    specification["isaaclab_release"] = None
-    specification["isaaclab_optional_extras"] = sorted(source_config["project"].get("optional-dependencies", {}).keys())
+    specification["isaaclab_optional_extras"] = sorted(set(optional_extras))
     specification["isaaclab_environments"] = uv_config.get("environments", [])
     specification["isaaclab_indexes"] = uv_config.get("index", [])
     specification["isaaclab_overrides"] = uv_config.get("override-dependencies", [])
-    specification["isaaclab_sources"] = sorted(sources, key=lambda source: source["name"])
+    specification["isaaclab_sources"] = [
+        {"name": name, "value": _format_toml_value(source)} for name, source in sorted(sources.items())
+    ]
     return specification
 
 

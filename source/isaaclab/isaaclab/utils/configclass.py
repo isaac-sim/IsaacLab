@@ -7,25 +7,21 @@
 
 import dataclasses
 import inspect
-import re
 import sys
 import types
-from collections.abc import Callable, Iterable, Mapping
-from copy import deepcopy
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from copy import copy, deepcopy
 from dataclasses import MISSING, Field, dataclass, field
 from enum import Enum
+from functools import partial
 from typing import Any, ClassVar, TypeVar, dataclass_transform
 
 import warp as wp
 
-from .dict import to_dict, update_from_dict
-from .string import ResolvableString
+from .dict import PLAIN_VALUES, to_dict, update_from_dict
+from .string import CALLABLE_STR_RE, ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
-
-_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
-"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
 
 _CONFIGCLASS_METHODS = ["to_dict", "from_dict", "replace", "copy", "validate"]
 """List of class methods added at runtime to dataclass."""
@@ -105,12 +101,18 @@ def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     _add_annotation_types(cls)
     # add field factory
     _process_mutable_types(cls)
-    # copy mutable members
-    # note: we check if user defined __post_init__ function exists and augment it with our own
-    if hasattr(cls, "__post_init__"):
-        setattr(cls, "__post_init__", _combined_function(cls.__post_init__, _custom_post_init))
-    else:
-        setattr(cls, "__post_init__", _custom_post_init)
+    # An inherited configclass hook already finalizes all fields, including subclass fields.
+    owner = next((base for base in cls.__mro__ if "__post_init__" in vars(base)), None)
+    if owner is None:
+        cls.__post_init__ = _custom_post_init
+    elif owner is cls or "__configclass_own_fields__" not in vars(owner):
+        hook = cls.__post_init__
+
+        def __post_init__(self):
+            hook(self)
+            _custom_post_init(self)
+
+        cls.__post_init__ = __post_init__
     # add helper functions for dictionary conversion
     setattr(cls, "to_dict", to_dict)
     setattr(cls, "from_dict", update_from_dict)
@@ -166,7 +168,8 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
-_SCALARS = (str, int, float, bool, bytes, type(None), type(MISSING))
+_SCALAR_VALUES = (*PLAIN_VALUES, ResolvableString)
+_SCALARS = (*_SCALAR_VALUES, type(MISSING))
 
 
 def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
@@ -201,17 +204,19 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
 
 def walk_config(
     cfg: Any,
-    path: str = "",
+    path: str | tuple = "",
     *,
     children: Callable[[Any], Iterable[tuple[Any, Any]]] = config_items,
     every_path: bool = False,
-) -> Iterable[tuple[str, Any]]:
+    child_path: Callable[[Any, Any, Any], Any] | None = None,
+) -> Iterable[tuple[Any, Any]]:
     """Yield (path, value) pairs children first, skipping references back to ancestors.
 
     Args:
         cfg: Root configuration.
         path: Path of the root.
         children: Select the fields owned by the caller.
+        child_path: Custom path for a parent path, parent object and child key.
         every_path: Follow every path to shared objects. By default each object is visited once.
 
     Returns:
@@ -219,21 +224,23 @@ def walk_config(
     """
     visited = set()
 
-    def visit(node: Any, path: str) -> Iterable[tuple[str, Any]]:
+    def visit(node: Any, path: Any) -> Iterable[tuple[Any, Any]]:
         key = id(node)
         if key in visited:
             return
         visited.add(key)
         sequence = isinstance(node, (list, tuple))
         for name, child in children(node):
-            if sequence:
-                child_path = f"{path}[{name}]"
+            if child_path is not None:
+                location = child_path(path, node, name)
+            elif sequence:
+                location = f"{path}[{name}]"
             else:
-                child_path = f"{path}.{name}" if path else str(name)
+                location = f"{path}.{name}" if path else str(name)
             if type(child) in _SCALARS:
-                yield child_path, child
+                yield location, child
             else:
-                yield from visit(child, child_path)
+                yield from visit(child, location)
         if every_path:
             visited.remove(key)
         yield path, node
@@ -264,6 +271,127 @@ def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
     return cfg
 
 
+class ConfigGraph:
+    """Index a configuration for repeated substitutions without modifying the template.
+
+    A branch is an object with named alternatives. Only active branches participate
+    in a selection. Equivalent selections share a key, including the alias topology
+    of mutable nodes. Keep the template unchanged while using this index.
+    """
+
+    def __init__(self, root: Any, alternatives: Callable[[Any], Mapping | None]):
+        """Index the template. The alternatives callback returns a mapping for a branch and None otherwise."""
+        self.root = root
+        self.branches = {}
+        self._children = {}
+        self._shapes = {}
+        self._shared = set()
+        shapes, visited = {}, {}
+
+        def index(node):
+            key = id(node)
+            if key in visited:
+                if not isinstance(node, tuple):
+                    self._shared.add(key)
+                return visited[key]
+            options = alternatives(node)
+            if options is not None:
+                visited[key] = None
+                self.branches[key] = options
+                for value in options.values():
+                    self._shapes[id(value)] = index(value)
+                return None
+            if type(node) in _SCALAR_VALUES:
+                return type(node), repr(node)
+            items = config_items(node)
+            if isinstance(node, Mapping):
+                if not isinstance(node, MutableMapping):
+                    return type(node), key
+            elif not items:
+                return type(node), key
+
+            # Back edges compare by identity. Completed nodes share a structural key.
+            visited[key] = (type(node), key)
+            fields, links = [], []
+            self._children[key] = links
+            for name, value in items:
+                shape = index(value)
+                fields.append((type(name), name, shape))
+                if shape is None or id(value) in self._children:
+                    links.append((name, value))
+            if not links and isinstance(node, tuple):
+                del self._children[key]
+            # Private state may affect validation even when it isn't selectable.
+            if hasattr(node, "__dict__"):
+                for name, value in vars(node).items():
+                    if name.startswith("_") and name not in getattr(type(node), "__dataclass_fields__", ()):
+                        fields.append((name, type(value), id(value)))
+            visited[key] = shapes.setdefault((type(node), tuple(fields)), len(shapes))
+            return visited[key]
+
+        index(root)
+        # Only branch points and aliases can change the selection key.
+        self._routes = {}
+        for key, links in reversed(self._children.items()):
+            route = [
+                (k, v) for k, v in links if id(v) in self.branches or id(v) in self._shared or id(v) in self._routes
+            ]
+            if route:
+                self._routes[key] = route
+
+    def select(self, pick: Callable[[Any, str, Mapping], Any], path: str = "") -> tuple[tuple, dict[int, Any]]:
+        """Return a structural key and substitutions chosen by pick(node, path, alternatives)."""
+        choices, seen, signature = {}, {}, []
+        active = set()
+
+        def visit(value, path):
+            key = id(value)
+            if key in self.branches:
+                if key in active:
+                    raise ValueError(f"Cyclic choice at '{path}'.")
+                active.add(key)
+                choice = choices[key] = pick(value, path, self.branches[key])
+                signature.append(self._shapes[id(choice)])
+                visit(choice, path)
+                active.remove(key)
+                return
+            if key in self._shared:
+                if key in seen:
+                    signature.append((path, seen[key]))
+                    return
+                seen[key] = path
+            for name, child in self._routes.get(key, ()):
+                visit(child, f"{path}.{name}" if path else str(name))
+
+        visit(self.root, path)
+        return tuple(signature), choices
+
+    def materialize(self, choices: Mapping[int, Any]) -> Any:
+        """Isolate mutable state once per unique selection, preserving aliases."""
+        copies = {}
+
+        def build(value):
+            while id(value) in choices:
+                value = choices[id(value)]
+            key = id(value)
+            if key not in self._children:
+                return value
+            if key in copies:
+                return copies[key]
+            if isinstance(value, tuple):
+                items = tuple(build(child) for child in value)
+                return copies.setdefault(key, items)
+            result = copies[key] = copy(value)
+            for name, child in self._children[key]:
+                if isinstance(result, (MutableMapping, list)):
+                    result[name] = build(child)
+                else:  # Also sets the fields of frozen and slotted dataclasses.
+                    object.__setattr__(result, name, build(child))
+            return result
+
+        return build(self.root)
+
+
 def validate(cfg: Any) -> Any:
     """Run configuration validation, preserving custom ``validate`` implementations.
 
@@ -280,64 +408,55 @@ def validate(cfg: Any) -> Any:
     return cfg.validate()
 
 
-def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
-    """Return module parent package path for an object or one of its declared fields."""
+def _field_module_dir(obj: Any, key: str) -> str | None:
+    """Resolve {DIR} relative to the nearest declaration, before inherited fields were copied."""
     cls = type(obj)
-    if key is not None:
-        # Use nearest declaration in MRO (subclass override wins).
-        # We prefer __configclass_own_fields__ (the snapshot taken before
-        # _process_mutable_types copies parent fields into every subclass's
-        # __dict__) so that {DIR} resolves relative to the class that
-        # *originally* declared the field, not the subclass that inherited it.
-        for mro_cls in cls.__mro__:
-            if mro_cls is object:
-                continue
-            # read the class's own snapshot; an undecorated subclass must not inherit its parent's
-            own_fields = mro_cls.__dict__.get("__configclass_own_fields__")
-            if own_fields is not None:
-                if key in own_fields:
-                    cls = mro_cls
-                    break
-            elif key in mro_cls.__dict__:
-                cls = mro_cls
-                break
+    for base in cls.__mro__:
+        namespace = vars(base)
+        if key in namespace.get("__configclass_own_fields__", namespace):
+            cls = base
+            break
     module_name = getattr(cls, "__module__", "")
     return module_name.rsplit(".", 1)[0] if "." in module_name else (module_name or None)
 
 
-def _wrap_resolvable_strings(
-    value: Any, module_dir: str | None = None, _memo: dict[tuple[int, str | None], Any] | None = None
-) -> Any:
+def _wrap_resolvable_strings(value: Any, owner: Any, field_name: str, _memo: dict | None = None) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
-    if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
+    if type(value) is ResolvableString:
+        return value
+    if isinstance(value, str) and ":" in value and CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
+            module_dir = _field_module_dir(owner, field_name)
             if module_dir is None:
                 raise ValueError(f"Cannot resolve '{{DIR}}' in '{value}' because no module context is available.")
             value = value.replace("{DIR}", module_dir)
         return ResolvableString(value)
-    is_dataclass_instance = hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")
-    if not is_dataclass_instance and not isinstance(value, (list, tuple, dict)):
+    if type(value) in _SCALARS:
+        return value
+    container = isinstance(value, (list, tuple, dict))
+    if not container and not (hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")):
         return value
     if _memo is None:
         _memo = {}
-    memo_key = (id(value), module_dir)
+    # Containers inherit the declaring module. A nested dataclass owns its own fields.
+    memo_key = (id(value), _field_module_dir(owner, field_name)) if container else id(value)
     if memo_key in _memo:
         return _memo[memo_key]
     _memo[memo_key] = value
     result = value
     # containers are rebuilt only when one of their items was wrapped, so untouched values keep their identity
     if isinstance(value, (list, tuple)):
-        wrapped = [_wrap_resolvable_strings(item, module_dir, _memo) for item in value]
+        wrapped = [_wrap_resolvable_strings(item, owner, field_name, _memo) for item in value]
         if any(new_item is not old_item for new_item, old_item in zip(wrapped, value)):
             result = wrapped if isinstance(value, list) else tuple(wrapped)
     elif isinstance(value, dict):
-        wrapped = {key: _wrap_resolvable_strings(item, module_dir, _memo) for key, item in value.items()}
+        wrapped = {key: _wrap_resolvable_strings(item, owner, field_name, _memo) for key, item in value.items()}
         if any(wrapped[key] is not value[key] for key in value):
             result = wrapped
     else:
         changes = {}
         for key, item in value.__dict__.items():
-            wrapped = _wrap_resolvable_strings(item, _field_module_dir(value, key), _memo)
+            wrapped = _wrap_resolvable_strings(item, value, key, _memo)
             if wrapped is not item:
                 changes[key] = wrapped
         # frozen dataclasses are rebuilt and returned, so the caller keeps the replacement
@@ -449,7 +568,7 @@ def _validate(obj: object, prefix: str = "") -> list[str]:
     def children(node: Any) -> Iterable[tuple[Any, Any]]:
         if isinstance(node, type):
             return ((name, value) for name, value in vars(node).items() if not name.startswith("__"))
-        return config_items(node)
+        return ((key, value) for key, value in config_items(node) if type(value) not in _SCALAR_VALUES)
 
     missing = []
     validators = []
@@ -548,7 +667,7 @@ def _process_mutable_types(cls):
             setattr(cls, key, value)
         elif not isinstance(value, type):
             # create field factory for mutable types
-            value = field(default_factory=_return_f(value))
+            value = field(default_factory=partial(deepcopy, value))
             setattr(cls, key, value)
 
 
@@ -559,35 +678,14 @@ def _custom_post_init(obj):
     proxy type i.e. a read only proxy for mapping objects. The error is thrown when using hierarchical data-classes
     for configuration.
     """
-    borrowed = {name for name, field in obj.__dataclass_fields__.items() if field.metadata.get("copy") is False}
-    for key in dir(obj):
-        # check properties on the class so getters never run and inherited read-only ones are not assigned
-        if key.startswith("__") or key in borrowed or isinstance(getattr(type(obj), key, None), property):
+    # Instance values include fields added by user hooks. Class variables and descriptors are not configuration.
+    for key, value in vars(obj).items():
+        field = obj.__dataclass_fields__.get(key)
+        if field is not None and field.metadata.get("copy") is False:
             continue
-        # duplicate data members that are mutable
-        value = getattr(obj, key)
-        if not callable(value):
-            copied_value = deepcopy(value)
-            setattr(obj, key, _wrap_resolvable_strings(copied_value, module_dir=_field_module_dir(obj, key)))
-
-
-def _combined_function(f1: Callable, f2: Callable) -> Callable:
-    """Combine two functions into one.
-
-    Args:
-        f1: The first function.
-        f2: The second function.
-
-    Returns:
-        The combined function.
-    """
-
-    def _combined(*args, **kwargs):
-        # call both functions
-        f1(*args, **kwargs)
-        f2(*args, **kwargs)
-
-    return _combined
+        if callable(value) or (type(value) in _SCALARS and type(value) is not str):
+            continue
+        setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), obj, key))
 
 
 """
@@ -596,79 +694,16 @@ Helper functions
 
 
 def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> bool:
-    """Check if the class member should be skipped in configclass processing.
-
-    The following members are skipped:
-
-    * Dunder members: ``__name__``, ``__module__``, ``__qualname__``, ``__annotations__``, ``__dict__``.
-    * Manually-added special class functions: From :obj:`_CONFIGCLASS_METHODS`.
-    * Members that are already present in the type annotations.
-    * Functions bounded to class object or class.
-    * Properties bounded to class object.
-
-    Args:
-        key: The class member name.
-        value: The class member value.
-        hints: The type hints for the class. Defaults to None, in which case, the
-            members existence in type hints are not checked.
-
-    Returns:
-        True if the class member should be skipped, False otherwise.
-    """
-    # skip dunder members
-    if key.startswith("__"):
+    """Skip methods, properties and already declared fields when inferring configuration fields."""
+    if key.startswith("__") or key in _CONFIGCLASS_METHODS or (hints is not None and key in hints):
         return True
-    # skip manually-added special class functions
-    if key in _CONFIGCLASS_METHODS:
+    if isinstance(value, (property, types.MethodType)):
         return True
-    # check if key is already present
-    if hints is not None and key in hints:
-        return True
-    # skip functions bounded to class
-    if inspect.isroutine(value) or isinstance(value, type):
-        # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
-        # check for class methods
-        if isinstance(value, types.MethodType):
-            return True
-
-        if "CollisionAPI" in value.__name__:
-            return False
-
-        # check for instance methods
-        signature = inspect.signature(value)
-        if "self" in signature.parameters or "cls" in signature.parameters:
-            return True
-
-    # skip property methods
-    if isinstance(value, property):
-        return True
-    # Otherwise, don't skip
+    # Only Python functions can be instance methods declared in this class body.
+    if inspect.isfunction(value):
+        parameters = inspect.signature(value).parameters
+        return "self" in parameters or "cls" in parameters
     return False
-
-
-def _return_f(f: Any) -> Callable[[], Any]:
-    """Returns default factory function for creating mutable/immutable variables.
-
-    This function should be used to create default factory functions for variables.
-
-    Example:
-
-        .. code-block:: python
-
-            value = field(default_factory=_return_f(value))
-            setattr(cls, key, value)
-    """
-
-    def _wrap():
-        if isinstance(f, Field):
-            if f.default_factory is MISSING:
-                return deepcopy(f.default)
-            else:
-                return f.default_factory
-        else:
-            return deepcopy(f)
-
-    return _wrap
 
 
 def checked_apply(src: Any, target: Any) -> None:

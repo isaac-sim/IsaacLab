@@ -36,6 +36,24 @@ def quat_error_magnitude(q1: wp.quatf, q2: wp.quatf) -> float:
 
 
 @wp.func
+def euler_xyz_from_quat(q: wp.quatf) -> wp.vec3f:
+    """Extrinsic XYZ angles in (−π, π] from an xyzw quaternion, with zero yaw at gimbal lock."""
+    x, y, z, w = q[0], q[1], q[2], q[3]
+    # Pair the half-angle factors before atan2, as in the Torch conversion.
+    a, b, c, d = w + y, x - z, w - y, x + z
+    ad, bc, ac, bd = a * d, b * c, a * c, b * d
+    sin_roll, cos_roll = ad + bc, ac - bd
+    pitch = wp.atan2(2.0 * (w * y - x * z), wp.length(wp.vec2f(sin_roll, cos_roll)))
+    yaw = float(0.0)
+    if wp.abs(pitch) >= wp.HALF_PI - wp.static(2.0**-22):
+        sin_roll, cos_roll = 2.0 * x * w, w * w - x * x
+    else:
+        yaw = wp.atan2(ad - bc, ac + bd)
+    roll = wp.atan2(sin_roll, cos_roll)
+    return wp.vec3f(wp.pi if roll == -wp.pi else roll, pitch, wp.pi if yaw == -wp.pi else yaw)
+
+
+@wp.func
 def velocity_at_offset(velocity: wp.spatial_vectorf, offset: wp.vec3f) -> wp.vec3f:
     """Linear velocity [m/s] at an offset [m]; all quantities share one frame.
 

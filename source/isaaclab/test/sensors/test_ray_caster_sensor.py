@@ -60,7 +60,7 @@ def sim_ground():
     sim = _make_sim_and_ground()
     yield sim
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 # -------------------------------------------------------------------

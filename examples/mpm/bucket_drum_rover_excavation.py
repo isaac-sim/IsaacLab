@@ -12,7 +12,7 @@ rover is simulated; the tile cache keeps the ruts, the trench and the dumped soi
 
 .. code-block:: bash
 
-    uv run --no-sync isaaclab -p examples/mpm/bucket_drum_rover_excavation.py
+    uv run --no-sync isaaclab example mpm-bucket-drum-rover
 
 Requires the companion Newton runtime with particle streaming.
 """
