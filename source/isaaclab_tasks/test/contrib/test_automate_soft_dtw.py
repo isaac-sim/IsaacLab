@@ -18,12 +18,6 @@ def test_soft_dtw_hard_dtw_value() -> None:
     torch.testing.assert_close(criterion(x, y), torch.tensor([1.0]))
 
 
-def test_normalized_soft_dtw_identical_sequences_are_zero() -> None:
-    criterion = SoftDTW(use_cuda=True, device="cuda", gamma=0.1, normalize=True)
-    x = torch.tensor([[[0.0, 0.0], [1.0, 0.5], [2.0, 1.0]]])
-    torch.testing.assert_close(criterion(x, x), torch.zeros(1))
-
-
 @pytest.mark.parametrize("normalize", [False, True])
 def test_soft_dtw_forward_with_lengths_matches_unpadded_calls(normalize: bool) -> None:
     criterion = SoftDTW(use_cuda=False, device="cpu", gamma=0.1, normalize=normalize)
@@ -36,11 +30,12 @@ def test_soft_dtw_forward_with_lengths_matches_unpadded_calls(normalize: bool) -
 
 
 def test_normalized_soft_dtw_broadcasts_unequal_sequences() -> None:
-    criterion = SoftDTW(use_cuda=False, device="cpu", normalize=True)
+    criterion = SoftDTW(use_cuda=True, device="cuda", normalize=True)
     x = torch.zeros(1, 1, 1, requires_grad=True)
     y = torch.tensor([[[1.0], [1.0]], [[2.0], [2.0]]], requires_grad=True)
 
     # X has one alignment with each Y. Each constant two-point Y has three zero-cost self-alignments.
+    torch.testing.assert_close(criterion(y, y), torch.zeros(2))
     torch.testing.assert_close(criterion(x, y[:, :1]), torch.tensor([1.0, 4.0]))
     cost = criterion(x, y)
     torch.testing.assert_close(cost, torch.tensor([2.0, 8.0]) + 0.5 * math.log(3))
