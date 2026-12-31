@@ -175,21 +175,16 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
     [
         ("startup", 2),
         ("startup-second-signal", 2),
-        ("construction-new", 2),
-        ("construction-previous", 2),
+        ("construction", 2),
         ("after-first", 2),
         ("after-first", 1),
         ("native-replaced", 1),
     ],
 )
 def test_presented_replay_preserves_startup_ownership_and_batch_completion(monkeypatch, stop_at, requested):
-    """Failed construction preserves prior owners; a partial batch never reports completion."""
-    from isaaclab.sim import SimulationContext
+    """Failed construction closes the presentation and a partial batch never reports completion."""
 
     calls = []
-    previous, new = SimpleNamespace(), SimpleNamespace(close=lambda: simulations.remove(new))
-    simulations = [previous]
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     handlers = {}
     reports = []
     session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
@@ -221,9 +216,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             handlers.update({1: "native", 2: "native"})
         if stop_at.startswith("startup"):
             handlers[1](1, None)
-        if stop_at.startswith("construction"):
-            if stop_at == "construction-new":
-                simulations.append(new)
+        if stop_at == "construction":
             raise RuntimeError("environment construction failed")
         return SimpleNamespace(unwrapped=env)
 
@@ -269,11 +262,10 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         with pytest.raises(KeyboardInterrupt):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-    elif stop_at.startswith("construction"):
+    elif stop_at == "construction":
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert calls == ["presentation-close"]
-        assert simulations == [previous]
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)

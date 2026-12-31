@@ -912,9 +912,6 @@ def _record_ovxr_demos(
     Returns:
         The number of successful demonstrations recorded.
     """
-    from isaaclab.sim import SimulationContext
-
-    previous_simulations = SimulationContext.open_simulations()
     env = None
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
@@ -946,7 +943,6 @@ def _record_ovxr_demos(
             presentation,
             shutdown_signals.previous_handlers,
             presentation.input_device if presentation is not None else None,
-            previous_simulations=previous_simulations,
         )
 
 
