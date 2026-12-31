@@ -3,6 +3,21 @@ Changelog
 
 .. towncrier release notes start
 
+43.0.1 (2026-12-31)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the yaw action of ``IsaacContrib-Factory-NutThread-Direct``. The mapping to the one-sided rotation range was
+  written back into the action buffer on every physics step, so the commanded rotation hardly depended on the policy.
+  Policies trained with the previous behavior should be retrained.
+* Fixed :func:`~isaaclab_tasks.utils.parse_cfg.get_checkpoint_path` failing for a relative ``log_path``, which it
+  repeated in the run directory path.
+* Aligned Factory and AutoMate velocities and Jacobians with the controlled fingertip link.
+* Kept FORGE force observations in the sensor joint axes and reset smoothing only for the selected environments.
+
+
 43.0.0 (2026-12-30)
 ~~~~~~~~~~~~~~~~~~~
 

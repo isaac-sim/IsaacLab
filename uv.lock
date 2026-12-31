@@ -1542,7 +1542,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "64.0.0"
+version = "65.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
@@ -1566,7 +1566,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-contrib"
-version = "8.0.2"
+version = "8.0.3"
 source = { editable = "source/isaaclab_contrib" }
 dependencies = [
     { name = "isaaclab" },
@@ -1959,7 +1959,7 @@ provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "imp
 
 [[package]]
 name = "isaaclab-experimental"
-version = "5.2.4"
+version = "5.3.0"
 source = { editable = "source/isaaclab_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -1985,7 +1985,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-mimic"
-version = "4.0.0"
+version = "4.0.1"
 source = { editable = "source/isaaclab_mimic" }
 dependencies = [
     { name = "isaaclab" },
@@ -2017,7 +2017,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "28.0.2"
+version = "29.0.0"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2028,7 +2028,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "18.0.1"
+version = "18.0.2"
 source = { editable = "source/isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -2054,7 +2054,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-rl"
-version = "7.0.1"
+version = "7.0.2"
 source = { editable = "source/isaaclab_rl" }
 dependencies = [
     { name = "isaaclab" },
@@ -2071,7 +2071,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "43.0.0"
+version = "43.0.1"
 source = { editable = "source/isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
@@ -2088,7 +2088,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks-experimental"
-version = "2.0.2"
+version = "2.0.3"
 source = { editable = "source/isaaclab_tasks_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2103,7 +2103,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-teleop"
-version = "7.0.0"
+version = "7.0.1"
 source = { editable = "source/isaaclab_teleop" }
 dependencies = [
     { name = "isaaclab" },
