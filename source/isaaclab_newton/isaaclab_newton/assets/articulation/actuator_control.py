@@ -194,9 +194,10 @@ class NewtonActuatorControl(ArticulationActuatorControl):
         ]
         # A floating root leaves gaps between worlds even when the joint order matches.
         order = self._articulation._joint_backend_to_user_map() if data.has_joint_ordering else None
-        if order is None and all(dst.is_contiguous for dst in targets if dst is not None):
-            sources = (effort, position, velocity, effort)
-            self._target_copies = [(dst, src) for dst, src in zip(targets, sources) if dst is not None]
+        sources = (effort, position, velocity, effort)
+        copies = [(dst, src) for dst, src in zip(targets, sources) if dst is not None]
+        if order is None and all(src.is_contiguous and dst.is_contiguous for dst, src in copies):
+            self._target_copies = copies
             self._target_launch = None
             return
 
