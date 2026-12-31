@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 def validate_ovxr_session_preparation() -> None:
     """Reject ineligible preparation before the caller changes renderer globals."""
-    if SimulationContext.instance() is not None:
+    if SimulationContext.open_simulations():
         raise RuntimeError("OVXR bootstrap must create the SimulationContext immediately before the environment")
 
 
@@ -66,8 +66,8 @@ class OvxrSessionBootstrap:
         self._closed = False
         self._target_frame_readers: dict[str, tuple[Any, Any, Any]] = {}
 
+        sim = SimulationContext(sim_cfg)
         try:
-            sim = SimulationContext(sim_cfg)
             # The simulation registry owns the renderer, including cloning and
             # cleanup; the XR session only borrows its exact native pair.
             self._renderer_cfg = renderer_cfg or OvxrRendererCfg()
@@ -79,10 +79,8 @@ class OvxrSessionBootstrap:
             # owner completes it in bind_environment().
             lease = renderer.acquire_render_lease()
         except BaseException as preparation_error:
-            sim = SimulationContext.instance()
             try:
-                if sim is not None:
-                    sim.clear_instance()
+                sim.close()
             except BaseException as cleanup_error:
                 preparation_error.add_note(f"Cleanup after failed XR construction also failed: {cleanup_error!r}")
             raise
@@ -330,8 +328,8 @@ class OvxrSessionBootstrap:
     def abort(self) -> None:
         """Release a failed construction; retain its context if lease retirement fails."""
         self.close()
-        if not self._bound and self._sim is not None and SimulationContext.instance() is self._sim:
-            self._sim.clear_instance()
+        if not self._bound and self._sim is not None:
+            self._sim.close()
 
     def _retain_native_pair(self) -> None:
         """Keep the leased native pair alive while the simulation tears down around it.

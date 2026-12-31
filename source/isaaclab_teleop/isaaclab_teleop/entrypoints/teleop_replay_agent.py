@@ -1679,9 +1679,6 @@ def _run_replay_batch(
     Returns:
         The host process exit code, see :func:`main`.
     """
-    from isaaclab.sim import SimulationContext
-
-    previous_context = SimulationContext.instance()
     env: gym.Env | None = None
     cloudxr_launcher = None
     teleop_interface = None
@@ -1797,11 +1794,6 @@ def _run_replay_batch(
             if env is not None:
                 env.close()
                 print("Environment closed")
-            else:
-                # Construction may have created a context before returning env; preserve older contexts.
-                context = SimulationContext.instance()
-                if context is not None and context is not previous_context:
-                    SimulationContext.clear_instance()
         except BaseException as cleanup_error:
             record_cleanup_error(cleanup_error)
         finally:

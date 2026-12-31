@@ -30,7 +30,7 @@ def sim():
     sim = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 def test_spawn_multiple_shapes_with_regex_prefix(sim):

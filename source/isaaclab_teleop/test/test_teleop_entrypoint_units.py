@@ -1385,7 +1385,7 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     # The Kit Capture release has no OVXR session; layout rejection never reaches the session.
     with suppress(ModuleNotFoundError):
         monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     pip = ["--ovxr_camera_feed", "head_cam"] if pip_camera else []
     arguments = ["--task", "Test", "--ovxr", "--cloudxr_env", "none", *pip, *flags]
     if entrypoint != "live":
@@ -1508,8 +1508,8 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
             raise ContextReached
 
         @staticmethod
-        def instance():
-            return None
+        def open_simulations():
+            return ()
 
     @contextmanager
     def launch(selected_cfg, _args):
@@ -1524,7 +1524,7 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
     monkeypatch.setattr(module, "launch_simulation", launch)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     monkeypatch.setattr(ovxr_session, "SimulationContext", ContextAllocation)
     monkeypatch.setitem(sys.modules, "ovxr", SimpleNamespace(apply_renderer_settings=lambda _settings: None))
     arguments = ["--task", "Test", "--ovxr", "--cloudxr_env", "none"]

@@ -239,7 +239,15 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
         "pytest>=8.3",
         "ruff>=0.11",
     ]
-    assert project_config["tool"]["uv"]["build-backend"]["module-name"] == "test_project"
+    uv_config = project_config["tool"]["uv"]
+    assert uv_config["build-backend"]["module-name"] == "test_project"
+    # Without the checkout's overrides and index sources, uv cannot resolve the project or selects CPU-only PyTorch.
+    with (Path(_MODULE.ROOT_DIR) / "pyproject.toml").open("rb") as file:
+        source_uv_config = tomllib.load(file)["tool"]["uv"]
+    assert uv_config["override-dependencies"] == source_uv_config["override-dependencies"]
+    assert uv_config["sources"] == {
+        name: source for name, source in source_uv_config["sources"].items() if "path" not in source
+    }
     assert project_config["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     assert project_config["tool"]["pytest"]["ini_options"]["markers"] == [
         "unit: test exercises isolated logic and does not launch the simulator",

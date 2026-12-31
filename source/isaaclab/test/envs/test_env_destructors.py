@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
+import gc
 from types import SimpleNamespace
 
 import gymnasium as gym
 import pytest
 
-from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv
+from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedEnvCfg, manager_based_env
 from isaaclab.envs.utils.marl import multi_agent_to_single_agent, multi_agent_with_one_agent
 
 pytestmark = pytest.mark.unit
@@ -102,6 +103,44 @@ def test_env_destructor_skips_close_when_init_failed_early(env_cls, monkeypatch)
     monkeypatch.setattr(env_cls, "close", close)
 
     env.__del__()
+
+
+@pytest.mark.parametrize(
+    ("enabled", "before", "during"),
+    [
+        (True, (700, 10, 10), (20_000, 10, 10)),
+        (True, (1_500, 5, 5), (1_500, 5, 5)),
+        (False, (700, 10, 10), (700, 10, 10)),
+    ],
+)
+def test_failed_environment_construction_preserves_gc_policy(monkeypatch, enabled, before, during) -> None:
+    """Batch only default GC during construction and restore the caller's policy on failure."""
+    validate = manager_based_env.validate
+
+    def check_policy(cfg: ManagerBasedEnvCfg) -> None:
+        assert gc.isenabled() == enabled
+        assert gc.get_threshold() == during
+        validate(cfg)
+
+    monkeypatch.setattr(manager_based_env, "validate", check_policy)
+    original = gc.get_threshold()
+    was_enabled = gc.isenabled()
+    try:
+        gc.set_threshold(*before)
+        if enabled:
+            gc.enable()
+        else:
+            gc.disable()
+        with pytest.raises(TypeError, match="Missing values"):
+            ManagerBasedEnv(ManagerBasedEnvCfg())
+        assert gc.get_threshold() == before
+        assert gc.isenabled() == enabled
+    finally:
+        gc.set_threshold(*original)
+        if was_enabled:
+            gc.enable()
+        else:
+            gc.disable()
 
 
 @pytest.mark.parametrize("converter", [multi_agent_to_single_agent, multi_agent_with_one_agent])

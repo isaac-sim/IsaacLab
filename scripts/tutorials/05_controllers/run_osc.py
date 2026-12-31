@@ -40,6 +40,7 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.assets import Articulation, AssetBaseCfg
 from isaaclab.controllers import OperationalSpaceController, OperationalSpaceControllerCfg
+from isaaclab.envs.mdp.actions.task_space_actions import ee_velocity
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.markers.config import FRAME_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -335,24 +336,12 @@ def update_states(
     ee_pose_w = torch.cat([ee_pos_w, ee_quat_w], dim=-1)
     ee_pose_b = torch.cat([ee_pos_b, ee_quat_b], dim=-1)
 
-    # Compute the current velocity of the end-effector
-    ee_vel_w = robot.data.body_vel_w.torch[:, ee_frame_idx, :]  # Extract end-effector velocity in the world frame
-    root_vel_w = robot.data.root_vel_w.torch  # Extract root velocity in the world frame
-    relative_vel_w = ee_vel_w - root_vel_w  # Compute the relative velocity in the world frame
-    ee_lin_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 0:3])  # From world to root frame
-    ee_ang_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 3:6])
-    ee_vel_b = torch.cat([ee_lin_vel_b, ee_ang_vel_b], dim=-1)
+    ee_vel_b = ee_velocity(robot, ee_frame_idx)
 
-    # Calculate the contact force
-    ee_force_w = torch.zeros(scene.num_envs, 3, device=sim.device)
-    sim_dt = sim.get_physics_dt()
-    contact_forces.update(sim_dt)  # update contact sensor
-    # Calculate the contact force by averaging over last four time steps (i.e., to smoothen) and
-    # taking the max of three surfaces as only one should be the contact of interest
-    ee_force_w, _ = torch.max(torch.mean(contact_forces.data.net_normal_forces_w_history, dim=1), dim=1)
-
-    # This is a simplification, only for the sake of testing.
-    ee_force_b = ee_force_w
+    # The wall sensor already measures the force exerted by the end-effector.
+    contact_forces.update(sim.get_physics_dt())
+    ee_force_w = contact_forces.data.net_normal_forces_w_history.torch[:, :, 0].mean(dim=1)
+    ee_force_b = quat_apply_inverse(root_quat_w, ee_force_w)
 
     # Get joint positions and velocities
     joint_pos = robot.data.joint_pos.torch[:, arm_joint_ids]

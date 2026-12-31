@@ -18,6 +18,7 @@ from isaaclab_contrib.terrains import (
     TrailColorsCfg,
     TrailConstantRollCfg,
     TrailDecorationsCfg,
+    TrailParallelRampsCfg,
     TrailRootsCfg,
     TrailSlalomCfg,
     TrailStairsCfg,
@@ -196,3 +197,17 @@ def test_sampler_draws_whole_numbers_on_request():
     assert {sample.integer((2, 3)) for _ in range(100)} == {2, 3}
     assert sample.integer(Curriculum(1, 5)) == 2
     assert isinstance(sample.integer(4.0), int)
+
+
+@pytest.mark.parametrize("relative_height, bounds", [((0.5, 0.8), (0.5, 0.8)), (1, (1.0, 1.0))])
+def test_parallel_ramps_keep_their_relative_heights(
+    relative_height: tuple[float, float] | int, bounds: tuple[float, float]
+) -> None:
+    """Ramps drawn from a height range stay within the relative height range of the tallest one."""
+    cfg = TrailParallelRampsCfg(height=(0.1, 0.5), relative_height=relative_height, count=3, elevation=0.0)
+    sample = Sampler(np.random.default_rng(0), difficulty=0.5)
+    ramps = cfg.function(cfg, sample, 1.0, 3.0, 0.5).mesh.split(only_watertight=False)
+    heights = np.sort([np.ptp(ramp.vertices[:, 2]) for ramp in ramps])
+    relative_heights = heights[:-1] / heights[-1]
+    assert len(ramps) == 3
+    assert np.all((relative_heights >= bounds[0] - 1e-6) & (relative_heights <= bounds[1] + 1e-6))

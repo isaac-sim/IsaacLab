@@ -100,7 +100,7 @@ def setup_simulation():
     # stop simulation
     sim.stop()
     # clear the stage
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci

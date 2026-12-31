@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.3 (2026-12-31)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed inconsistent roll and yaw observations at gimbal lock in the Warp Ant and Humanoid locomotion tasks.
+* Fixed MDP2 Lift sampling geometry from the current stage when the asset belonged to a different simulation.
+
+
 2.0.2 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~
 

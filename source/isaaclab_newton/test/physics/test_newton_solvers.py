@@ -42,6 +42,7 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
     XPBDSolverCfg,
 )
+from isaaclab_newton.physics.kamino_solver import kamino_solver_config
 from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
@@ -141,7 +142,7 @@ def test_replicated_joint_properties_follow_schema_precedence(monkeypatch, solve
     sim.stage = stage
     sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
     sim.backend_manager._sim, sim.backend_manager._device = sim, "cpu"
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
 
     builder, _ = newton_physics_replicate(
         sim=sim,
@@ -359,6 +360,7 @@ _KAMINO_SCC_FIELD_VALUES = [
     ("omega", 1.5),
     ("max_alternating_iterations", 15),
     ("inequality_sweeps_per_iteration", 2),
+    ("use_schur_complement", True),
     ("bilateral_solve_interval", 2),
     ("bilateral_solver_type", "LLTB"),
     ("bilateral_solver_kwargs", {"block_size": 32}),
@@ -412,7 +414,7 @@ def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
         max_contacts_per_world=32,
     )
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "padmm"
     _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
@@ -431,9 +433,10 @@ def test_kamino_scc_cfg_forwards_its_fields():
         dynamics_solver_cfg=KaminoSCCCfg(**dict(_KAMINO_SCC_FIELD_VALUES)),
     )
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "scc"
+    assert not newton_cfg.use_fk_solver  # No loop closures in the model.
     _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
 
@@ -446,7 +449,7 @@ def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
     ):
         solver_cfg = KaminoDVISolverCfg(dynamics_solver_cfg=KaminoDVICfg(max_alternating_iterations=7))
 
-    newton_cfg = solver_cfg.to_solver_config()
+    newton_cfg = kamino_solver_config(solver_cfg, newton.Model())
 
     assert newton_cfg.dynamics_solver == "scc"
     assert newton_cfg.scc.max_alternating_iterations == 7
@@ -467,7 +470,7 @@ def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
 )
 def test_kamino_rejects_incompatible_settings(solver_cfg, match):
     with pytest.raises(ValueError, match=match):
-        solver_cfg.to_solver_config()
+        kamino_solver_config(solver_cfg, newton.Model())
 
 
 # ----- Implicit MPM ------------------------------------------------------------------------
@@ -604,7 +607,7 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     sim.cfg = SimpleNamespace(physics=physics_cfg, physics_prim_path="/physicsScene", device=device)
     sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
     sim.backend_manager._sim, sim.backend_manager._device = sim, device
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     builder, _ = newton_physics_replicate(
         sim=sim,
         sources=(root_path,),

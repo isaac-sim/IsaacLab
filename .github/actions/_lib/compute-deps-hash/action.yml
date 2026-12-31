@@ -5,11 +5,7 @@
 
 name: 'Compute deps hash'
 description: >
-  Compute the deps-cache hash for the Isaac Lab Docker build. Shared by the
-  docker-build (local-store check) and ecr-build-push-pull (registry check)
-  actions so a local hit and a registry hit always agree on the same
-  `deps-<hash>` tag. Hashes the install-relevant files, resolved base image
-  digest, and target platform.
+  Identify local and ECR dependency images by the install inputs, resolved base image digest and platform.
 
 inputs:
   dockerfile-path:
@@ -49,13 +45,9 @@ runs:
           "${DOCKERFILE_PATH}"
           .dockerignore
           docker/docker-compose.yaml
-          docker/scripts/install_carb_env_shim.sh
           docker/utils/volume_mounts.py
           source/isaaclab/isaaclab/cli
           tools/wheel_builder/uv-overrides.txt
-          # Pins the CI pytest deps layered onto the image after build, so a
-          # change to that list must invalidate the deps cache.
-          .github/actions/docker-build/action.yml
         )
         deps_manifest_pattern='(setup\.py|pyproject\.toml|setup\.cfg|extension\.toml|requirements[^/]*\.txt|uv\.lock)$'
 

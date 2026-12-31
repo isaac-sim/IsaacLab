@@ -71,7 +71,7 @@ class ZooSceneCfg(InteractiveSceneCfg):
     arm: ArticulationCfg = replace(UR10e_CFG, prim_path="{ENV_REGEX_NS}/Arm")
     arm.init_state.pos = (-2.2, 1.4, 0.0)
     biped: ArticulationCfg = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Biped")
-    biped.init_state.pos = (0.0, 1.5, 0.74)
+    biped.init_state.pos = (0.0, 1.5, 0.76)
     quadruped: ArticulationCfg = replace(
         ANYMAL_D_CFG, prim_path="{ENV_REGEX_NS}/Quadruped", actuators={"legs": ANYDRIVE_3_SIMPLE_ACTUATOR_CFG}
     )

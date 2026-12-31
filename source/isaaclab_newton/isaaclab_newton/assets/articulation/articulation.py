@@ -409,53 +409,8 @@ class Articulation(BaseArticulation):
         if self._post_step_callback is not None and self._backend_manager.backend.handles_actions:
             # handled writes run between physics steps, before the post-step callbacks republish the reordered state
             self._post_step_callback()
-        # write external wrench
-        if self._instantaneous_wrench_composer.pending or self._permanent_wrench_composer.pending:
-            if self._instantaneous_wrench_composer.pending:
-                composer = self._instantaneous_wrench_composer
-                composer.add_raw_buffers_from(self._permanent_wrench_composer)
-            else:
-                composer = self._permanent_wrench_composer
-            force_b, torque_b, _ = composer.get_forces_and_torques()
-            # Kept separate from the joint-target gather below: this scatter runs
-            # over bodies while the target gather runs over joints (mismatched
-            # item axes), and it must precede the actuator compute/submit below,
-            # which produces the target inputs. A merged kernel would need a
-            # divergent max-dim launch and would break that ordering, so there is no win.
-            if self.data.has_body_ordering:
-                wp.launch(
-                    articulation_kernels.update_wrench_array_with_force_and_torque_ordered,
-                    dim=(self.num_instances, self.num_bodies),
-                    device=self.device,
-                    inputs=[
-                        force_b,
-                        torque_b,
-                        self._data.body_link_pose_w.warp,
-                        self._body_user_to_backend_map(),
-                        self._data._sim_bind_body_external_wrench,
-                        self._ALL_ENV_MASK,
-                        self._ALL_BODY_MASK,
-                    ],
-                )
-            else:
-                wp.launch(
-                    shared_kernels.update_wrench_array_with_force_and_torque,
-                    dim=(self.num_instances, self.num_bodies),
-                    device=self.device,
-                    inputs=[
-                        force_b,
-                        torque_b,
-                        self._data.body_link_pose_w.warp,
-                        self._data._sim_bind_body_external_wrench,
-                        self._ALL_ENV_MASK,
-                        self._ALL_BODY_MASK,
-                    ],
-                )
-        if self._instantaneous_wrench_composer.pending:
-            self._instantaneous_wrench_composer.reset()
+        shared_kernels.write_body_wrenches(self, self._body_user_to_backend_map())
 
-        # Compute processed actuator commands (native path is a no-op here) and
-        # submit them to the backend through the collection's control adapter.
         self.actuators.compute(self._backend_manager.get_physics_dt())
         self.actuators.submit_commands()
 
@@ -940,8 +895,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[root_velocity, env_ids, self.data._num_bodies],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_ids],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -985,8 +940,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=root_velocity.shape[0],
-            inputs=[root_velocity, env_mask, self.data._num_bodies],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_mask],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -1037,9 +992,8 @@ class Articulation(BaseArticulation):
                 self.data._sim_bind_body_com_pos_b,
                 self.data._sim_bind_root_link_pose_w,
                 env_ids,
-                self.data._num_bodies,
             ],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -1088,9 +1042,8 @@ class Articulation(BaseArticulation):
                 self.data._sim_bind_body_com_pos_b,
                 self.data._sim_bind_root_link_pose_w,
                 env_mask,
-                self.data._num_bodies,
             ],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -3312,9 +3265,7 @@ class Articulation(BaseArticulation):
 
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
-        invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        self._instantaneous_wrench_composer, self._permanent_wrench_composer = shared_kernels.wrench_composers(self)
 
         # asset named data
         self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
