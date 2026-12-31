@@ -162,9 +162,10 @@ def test_resolve_matching_prims_skips_template_rebuild_for_shared_only_plan(monk
     prim_path = "/World/Shared/Cube"
     stage = sim_utils.get_current_stage()
     prim = stage.DefinePrim(prim_path, "Cube")
+    assert queries.resolve_matching_prims_from_source(prim_path) == [(prim, prim_path)]
     plan = make_clone_plan((AssetBaseCfg(prim_path=prim_path),), ((),), 2, shared_assets=(0,))
     sim = SimpleNamespace(get_clone_plan=lambda: plan)
-    monkeypatch.setattr(queries.SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(queries.SimulationContext, "from_stage", lambda stage=None: sim)
 
     with patch.object(
         path, "get_world_prototype_asset_templates", wraps=path.get_world_prototype_asset_templates

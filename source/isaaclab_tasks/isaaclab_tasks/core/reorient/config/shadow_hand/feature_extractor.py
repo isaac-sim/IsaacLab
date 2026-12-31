@@ -13,7 +13,6 @@ import os
 
 import torch
 import torch.nn as nn
-import torchvision
 
 from isaaclab.sensors import save_images_to_file
 from isaaclab.utils import configclass
@@ -67,6 +66,8 @@ class FeatureExtractorNetwork(nn.Module):
             width: Input image width [px]. Used to compute :class:`~torch.nn.LayerNorm`
                 spatial dimensions. Default is ``120``.
         """
+        import torchvision
+
         super().__init__()
         if data_types is None:
             data_types = ["rgb", "depth", "semantic_segmentation"]

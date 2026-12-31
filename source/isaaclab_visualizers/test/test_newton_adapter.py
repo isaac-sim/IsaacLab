@@ -460,7 +460,7 @@ def test_newton_visualizer_set_camera_view_before_and_after_viewer_creation():
 
 def test_visualizers_borrow_scene_camera_outputs(monkeypatch):
     """Resolved sources preserve selection and sensor ownership without visualizer scene discovery."""
-    monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("No global scene lookup")))
+    monkeypatch.setattr(SimulationContext, "from_stage", Mock(side_effect=AssertionError("No global scene lookup")))
     pixels = torch.arange(4, dtype=torch.uint8).reshape(4, 1, 1, 1).expand(4, 2, 3, 3).clone()
     camera = SimpleNamespace(
         _view=None,
@@ -512,7 +512,7 @@ def test_visualizers_borrow_scene_camera_outputs(monkeypatch):
     np.testing.assert_array_equal(np.unique(image), [1, 3])  # The earlier CPU frame is independently owned.
     camera.update.assert_not_called()
     camera.close.assert_not_called()
-    SimulationContext.instance.assert_not_called()
+    SimulationContext.from_stage.assert_not_called()
 
 
 @pytest.mark.parametrize("components", [3, 4], ids=["gl-rgb", "rtx-rgba"])
@@ -960,7 +960,7 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     new_state = object()
     backend = SimpleNamespace(model=new_model, state_0=new_state, geometry_change_version=3)
     sim = SimpleNamespace(get_or_create_backend=Mock(return_value=backend), backend_manager=Mock())
-    monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("No global resource lookup")))
+    monkeypatch.setattr(SimulationContext, "from_stage", Mock(side_effect=AssertionError("No global resource lookup")))
 
     viewer = _Viewer()
     viewer.picking_enabled = False

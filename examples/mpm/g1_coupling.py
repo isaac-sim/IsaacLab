@@ -155,7 +155,6 @@ parser.add_argument(
 )
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable Newton CUDA graphs for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 args_cli, overrides = setup_preset_cli(parser)
 
 if not np.isfinite(args_cli.command_speed) or args_cli.command_speed <= 0.0:
@@ -235,8 +234,7 @@ def _configure_common_environment(env_cfg: Any) -> None:
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg
-
-    from isaaclab_assets import G1_CFG
+    from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
     env_cfg.scene.num_envs = 1
     env_cfg.scene.env_spacing = 0.0
@@ -250,7 +248,7 @@ def _configure_common_environment(env_cfg: Any) -> None:
         # bodies are the feet and torso. The full asset keeps the same body and
         # joint topology while adding authored, link-local collision geometry
         # for the pelvis, head, limbs, palms, and fingers.
-        env_cfg.scene.robot.spawn.usd_path = G1_CFG.spawn.usd_path
+        env_cfg.scene.robot.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd"
         # Those collision meshes are USD instances. Make them editable so the
         # recursive Newton contact-margin override below reaches every full-body
         # collider instead of only the two non-instanced foot boxes.
@@ -501,8 +499,6 @@ def main() -> None:
         if checkpoint is None:
             from isaaclab_rl.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 
-            # Download only after the application is running so remote asset
-            # access does not import Kit modules before SimulationApp starts.
             published_checkpoint = get_published_pretrained_checkpoint("rsl_rl", TASK, *POLICY_BACKEND_NAMES)
             if published_checkpoint is None:
                 raise FileNotFoundError(f"No published rsl_rl checkpoint is available for {TASK!r}.")

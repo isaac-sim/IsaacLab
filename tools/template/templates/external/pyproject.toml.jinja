@@ -113,19 +113,12 @@ markers = [
 
 [tool.codespell]
 skip = "*.usd,*.usda,*.usdc,*.json,*.onnx,*.pt,*.mp4,*.data,uv.lock,logs"
-
-{% if isaaclab_indexes %}
 {% for index in isaaclab_indexes %}
+
 [[tool.uv.index]]
 {% if index.name is defined %}
 name = "{{ index.name }}"
 {% endif %}
 url = "{{ index.url }}"
 explicit = {{ index.explicit | lower }}
-
 {% endfor %}
-{% else %}
-[[tool.uv.index]]
-url = "https://pypi.nvidia.com"
-explicit = false
-{% endif %}

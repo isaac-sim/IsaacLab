@@ -48,7 +48,6 @@ from ...actuators.actuator_pd_cfg import (
 )
 from ...utils import validate
 from ...utils.assets import retrieve_file_path
-from ...utils.backend_utils import FactoryBase
 from ...utils.string import (
     find_unique_string_name,
     resolve_matching_names,
@@ -203,16 +202,16 @@ def define_actuator_properties(
             joint or a joint matches several, or a component the config adds lacks a required value.
         TypeError: If a config that matches joints leaves a field at ``MISSING``.
     """
-    sim_ctx = SimulationContext.instance()
+    if stage is None:
+        stage = get_current_stage()
+
+    sim_ctx = SimulationContext.from_stage(stage)
     sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
     if sim_cfg is not None and any(isinstance(cfg, BamActuatorCfg) for cfg in actuator_cfgs.values()):
-        if not sim_cfg.use_newton_actuators or FactoryBase._get_backend() != "newton":
+        if not sim_cfg.use_newton_actuators or sim_ctx.backend_manager.backend_name != "newton":
             raise ValueError("BAM requires use_newton_actuators=True with the Newton backend and MJWarp solver.")
     if sim_cfg is None or not sim_cfg.use_newton_actuators:
         return
-
-    if stage is None:
-        stage = get_current_stage()
 
     # Each match is a separately spawned articulation. A multi-asset spawner creates one per asset
     # before cloning, and the Newton builder only sees actuators authored on the prim it imports.

@@ -121,7 +121,7 @@ def benchmark_usd(num_iterations: int) -> dict[str, float]:
 
     _run_pose_benchmarks(view, num_prims, num_iterations, timing_results, positions, orientations)
 
-    sim.clear_instance()
+    sim.close()
     return timing_results
 
 
@@ -357,8 +357,6 @@ def main():
         for key, pf in profile_files.items():
             print(f"  snakeviz {pf}")
         print()
-
-    sim_utils.SimulationContext.clear_instance()
 
 
 if __name__ == "__main__":

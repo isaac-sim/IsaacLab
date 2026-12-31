@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from .output_contract import RenderBufferKind, RenderBufferSpec
+from .output_contract import BUFFER_LAYOUTS, RenderBufferKind, RenderBufferSpec
 from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
@@ -67,16 +67,14 @@ class BaseRenderer(ABC):
         """
         return None
 
-    @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Per-output layout (channels + dtype) this renderer can produce.
-
-        Outputs absent from the mapping are not produced by this backend.
-
-        Returns:
-            Mapping from supported :class:`RenderBufferKind` to its :class:`RenderBufferSpec`.
-        """
-        pass
+        """Return buffer layouts for the outputs declared by this renderer."""
+        specs = {kind: BUFFER_LAYOUTS[kind] for kind in self.cfg.supported_outputs or ()}
+        if RenderBufferKind.SEMANTIC_SEGMENTATION in specs and self.cfg.colorize_semantic_segmentation:
+            specs[RenderBufferKind.SEMANTIC_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
+        if RenderBufferKind.INSTANCE_SEGMENTATION in specs and self.cfg.colorize_instance_segmentation:
+            specs[RenderBufferKind.INSTANCE_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
+        return specs
 
     @abstractmethod
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
@@ -239,7 +237,7 @@ class BaseRenderer(ABC):
         A renderer is shared by every camera whose configuration resolves to it (see
         :meth:`~isaaclab.sim.SimulationContext.get_or_create_backend`), so state it owns
         outlives any single camera and cannot be released from :meth:`cleanup`.
-        :meth:`~isaaclab.sim.SimulationContext.clear_instance` calls this once at
+        :meth:`~isaaclab.sim.SimulationContext.close` calls this once at
         simulation teardown, while the stage and the underlying renderer backend are still alive.
 
         The default implementation is a no-op, for backends whose state lives entirely on the

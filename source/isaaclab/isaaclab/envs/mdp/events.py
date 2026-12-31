@@ -870,17 +870,9 @@ class randomize_actuator_gains(ManagerTermBase):
 class randomize_joint_parameters(ManagerTermBase):
     """Randomize the simulated joint parameters of an articulation by adding, scaling, or setting random values.
 
-    This function allows randomizing the joint parameters of the asset. These correspond to the physics engine
-    joint properties that affect the joint behavior. The properties include the joint friction coefficient, armature,
-    and joint position limits.
-
-    The function samples random values from the given distribution parameters and applies the operation to the
-    joint properties. It then sets the values into the physics simulation. If the distribution parameters are
-    not provided for a particular property, the function does not modify the property.
-
-    .. tip::
-        This function uses CPU tensors to assign the joint properties. It is recommended to use this function
-        only during the initialization of the environment.
+    Each call samples friction, armature, or position limits for the selected environments and joints.
+    Addition and scaling use the values captured when the term was created, so repeated resets do not
+    compound changes. Properties without distribution parameters are left untouched.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv):
@@ -933,114 +925,50 @@ class randomize_joint_parameters(ManagerTermBase):
         operation: Literal["add", "scale", "abs"] = "abs",
         distribution: Literal["uniform", "log_uniform", "gaussian"] = "uniform",
     ):
-        # resolve environment ids
         if env_ids is None:
             env_ids = slice(None)
-
-        # resolve joint indices
         joint_ids = self.asset_cfg.joint_ids
+        rows = env_ids[:, None] if not isinstance(env_ids, slice) and not isinstance(joint_ids, slice) else env_ids
+        selection = (rows, joint_ids)
 
-        if not isinstance(env_ids, slice) and joint_ids != slice(None):
-            env_ids_for_slice = env_ids[:, None]
-        else:
-            env_ids_for_slice = env_ids
-
-        # sample joint properties from the given ranges and set into the physics simulation
-        # joint friction coefficient
         if friction_distribution_params is not None:
-            friction_coeff = _randomize_prop_by_op(
-                self.default_joint_friction_coeff.clone(),
-                friction_distribution_params,
-                env_ids,
-                joint_ids,
-                operation=operation,
-                distribution=distribution,
-            )
-
-            # ensure the friction coefficient is non-negative
-            friction_coeff = torch.clamp(friction_coeff, min=0.0)
-
-            # Always set static friction (indexed once)
-            static_friction_coeff = friction_coeff[env_ids_for_slice, joint_ids]
-
-            viscous_friction_coeff = _randomize_prop_by_op(
-                self.default_viscous_joint_friction_coeff.clone(),
-                friction_distribution_params,
-                env_ids,
-                joint_ids,
-                operation=operation,
-                distribution=distribution,
-            )
-            viscous_friction_coeff = torch.clamp(viscous_friction_coeff, min=0.0)
-            viscous_friction_coeff = viscous_friction_coeff[env_ids_for_slice, joint_ids]
-
-            dynamic_friction_coeff = None
+            params = (friction_distribution_params, operation, distribution)
+            static = _sample_property(self.default_joint_friction_coeff[selection], *params).clamp_min_(0.0)
+            viscous = _sample_property(self.default_viscous_joint_friction_coeff[selection], *params).clamp_min_(0.0)
+            dynamic = None
             if self.default_dynamic_joint_friction_coeff is not None:
-                dynamic_friction_coeff = _randomize_prop_by_op(
-                    self.default_dynamic_joint_friction_coeff.clone(),
-                    friction_distribution_params,
-                    env_ids,
-                    joint_ids,
-                    operation=operation,
-                    distribution=distribution,
-                )
-                # dynamic friction is non-negative and at most the static friction
-                dynamic_friction_coeff = torch.minimum(torch.clamp(dynamic_friction_coeff, min=0.0), friction_coeff)
-                dynamic_friction_coeff = dynamic_friction_coeff[env_ids_for_slice, joint_ids]
-
+                dynamic = _sample_property(self.default_dynamic_joint_friction_coeff[selection], *params)
+                dynamic = torch.minimum(dynamic.clamp_min_(0.0), static)
             self.asset.write_joint_friction_coefficient_to_sim_index(
-                joint_friction_coeff=static_friction_coeff,
-                joint_dynamic_friction_coeff=dynamic_friction_coeff,
-                joint_viscous_friction_coeff=viscous_friction_coeff,
+                joint_friction_coeff=static,
+                joint_dynamic_friction_coeff=dynamic,
+                joint_viscous_friction_coeff=viscous,
                 joint_ids=joint_ids,
                 env_ids=env_ids,
             )
 
         if armature_distribution_params is not None:
-            armature = _randomize_prop_by_op(
-                self.asset.data.default_joint_armature.torch.clone(),
-                armature_distribution_params,
-                env_ids,
-                joint_ids,
-                operation=operation,
-                distribution=distribution,
+            armature = _sample_property(
+                self.default_joint_armature[selection], armature_distribution_params, operation, distribution
             )
-            self.asset.write_joint_armature_to_sim(
-                armature[env_ids_for_slice, joint_ids], joint_ids=joint_ids, env_ids=env_ids
-            )
+            self.asset.write_joint_armature_to_sim_index(armature=armature, joint_ids=joint_ids, env_ids=env_ids)
 
         if lower_limit_distribution_params is not None or upper_limit_distribution_params is not None:
-            joint_pos_limits = self.default_joint_pos_limits.clone()
-            # -- randomize the lower limits
+            lower, upper = self.default_joint_pos_limits[selection].unbind(-1)
             if lower_limit_distribution_params is not None:
-                joint_pos_limits[..., 0] = _randomize_prop_by_op(
-                    joint_pos_limits[..., 0],
-                    lower_limit_distribution_params,
-                    env_ids,
-                    joint_ids,
-                    operation=operation,
-                    distribution=distribution,
-                )
-            # -- randomize the upper limits
+                lower = _sample_property(lower, lower_limit_distribution_params, operation, distribution)
             if upper_limit_distribution_params is not None:
-                joint_pos_limits[..., 1] = _randomize_prop_by_op(
-                    joint_pos_limits[..., 1],
-                    upper_limit_distribution_params,
-                    env_ids,
-                    joint_ids,
-                    operation=operation,
-                    distribution=distribution,
-                )
-
-            # extract the position limits for the concerned joints
-            joint_pos_limits = joint_pos_limits[env_ids_for_slice, joint_ids]
-            if (joint_pos_limits[..., 0] > joint_pos_limits[..., 1]).any():
+                upper = _sample_property(upper, upper_limit_distribution_params, operation, distribution)
+            if (lower > upper).any():
                 raise ValueError(
                     "Randomization term 'randomize_joint_parameters' is setting lower joint limits that are greater"
                     " than upper joint limits. Please check the distribution parameters for the joint position limits."
                 )
             self.asset.write_joint_position_limit_to_sim_index(
-                limits=joint_pos_limits, joint_ids=joint_ids, env_ids=env_ids, warn_limit_violation=False
+                limits=torch.stack((lower, upper), dim=-1),
+                joint_ids=joint_ids,
+                env_ids=env_ids,
+                warn_limit_violation=False,
             )
 
 
@@ -1821,11 +1749,21 @@ def _randomize_prop_by_op(
     """
     if dim_0_ids is None:
         dim_0_ids = slice(None)
-    n_dim_0 = len(range(data.shape[0])[dim_0_ids]) if isinstance(dim_0_ids, slice) else len(dim_0_ids)
-    n_dim_1 = len(range(data.shape[1])[dim_1_ids]) if isinstance(dim_1_ids, slice) else len(dim_1_ids)
     if not isinstance(dim_0_ids, slice) and not isinstance(dim_1_ids, slice):
         dim_0_ids = dim_0_ids[:, None]
+    data[dim_0_ids, dim_1_ids] = _sample_property(
+        data[dim_0_ids, dim_1_ids], distribution_parameters, operation, distribution
+    )
+    return data
 
+
+def _sample_property(
+    default: torch.Tensor,
+    distribution_parameters: tuple[float | torch.Tensor, float | torch.Tensor],
+    operation: Literal["add", "scale", "abs"],
+    distribution: Literal["uniform", "log_uniform", "gaussian"],
+) -> torch.Tensor:
+    """Sample values for the selected properties without mutating the defaults."""
     # resolve the distribution
     if distribution == "uniform":
         dist_fn = math_utils.sample_uniform
@@ -1838,18 +1776,14 @@ def _randomize_prop_by_op(
             f"Unknown distribution: '{distribution}' for joint properties randomization."
             " Please use 'uniform', 'log_uniform', 'gaussian'."
         )
-    # perform the operation
+    sample = dist_fn(*distribution_parameters, default.shape, device=default.device)
     if operation == "add":
-        data[dim_0_ids, dim_1_ids] += dist_fn(*distribution_parameters, (n_dim_0, n_dim_1), device=data.device)
-    elif operation == "scale":
-        data[dim_0_ids, dim_1_ids] *= dist_fn(*distribution_parameters, (n_dim_0, n_dim_1), device=data.device)
-    elif operation == "abs":
-        data[dim_0_ids, dim_1_ids] = dist_fn(*distribution_parameters, (n_dim_0, n_dim_1), device=data.device)
-    else:
-        raise NotImplementedError(
-            f"Unknown operation: '{operation}' for property randomization. Please use 'add', 'scale', or 'abs'."
-        )
-    return data
+        return default + sample
+    if operation == "scale":
+        return default * sample
+    if operation == "abs":
+        return sample
+    raise NotImplementedError(f"Unknown operation: '{operation}' for property randomization.")
 
 
 def _validate_randomization_params(

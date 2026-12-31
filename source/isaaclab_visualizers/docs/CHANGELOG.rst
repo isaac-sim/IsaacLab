@@ -3,6 +3,21 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.1 (2026-12-29)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the scene cameras to the Viser sidebar, next to the 3D scene, with a selector for the camera and the
+  environment.
+
+Changed
+^^^^^^^
+
+* Use ``RtxRenderSettingsCfg`` for the Newton viewer camera. The default quality remains zero.
+
+
 7.0.0 (2026-12-24)
 ~~~~~~~~~~~~~~~~~~
 
