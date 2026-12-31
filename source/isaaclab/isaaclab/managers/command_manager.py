@@ -210,15 +210,9 @@ class CommandTerm(ManagerTermBase):
 class CommandManager(ManagerBase):
     """Manager for generating commands.
 
-    The command manager is used to generate commands for an agent to execute. It makes it convenient to switch
-    between different command generation strategies within the same environment. For instance, in an environment
-    consisting of a quadrupedal robot, the command to it could be a velocity command or position command.
-    By keeping the command generation logic separate from the environment, it is easy to switch between different
-    command generation strategies.
-
-    The command terms are implemented as classes that inherit from the :class:`CommandTerm` class.
-    Each command generator term should also have a corresponding configuration class that inherits from the
-    :class:`CommandTermCfg` class.
+    Each :class:`CommandTermCfg` declares a :class:`CommandTerm` that generates a target for the agent.
+    The manager resolves scene entity fields once the scene is ready, before constructing the term.
+    Command terms can use the selected joints and bodies directly.
     """
 
     _env: ManagerBasedRLEnv
@@ -231,17 +225,8 @@ class CommandManager(ManagerBase):
             cfg: The configuration object or dictionary (``dict[str, CommandTermCfg]``).
             env: The environment instance.
         """
-        # create buffers to parse and store terms
         self._terms: dict[str, CommandTerm] = {}
-
-        # call the base class constructor (this prepares the terms)
         super().__init__(cfg, env)
-        # store the commands
-        self._commands = dict()
-        if self.cfg:
-            self.cfg.debug_vis = False
-            for term in self._terms.values():
-                self.cfg.debug_vis |= term.cfg.debug_vis
 
     def __str__(self) -> str:
         """Returns: A string representation for the command manager."""
@@ -374,25 +359,24 @@ class CommandManager(ManagerBase):
         """
         return self._terms[name]
 
-    """
-    Helper functions.
-    """
-
     def _prepare_terms(self):
+        debug_vis = False
         for term_name, term_cfg in config_items(self.cfg):
-            # check for non config
             if term_cfg is None:
                 continue
-            # check for valid config type
             if not isinstance(term_cfg, CommandTermCfg):
                 raise TypeError(
                     f"Configuration for the term '{term_name}' is not of type CommandTermCfg."
                     f" Received: '{type(term_cfg)}'."
                 )
-            # create the action term
-            term = instantiate(term_cfg, self._env)
-            # sanity check if term is valid type
-            if not isinstance(term, CommandTerm):
-                raise TypeError(f"Returned object for the term '{term_name}' is not of type CommandType.")
-            # add class to dict
-            self._terms[term_name] = term
+            self._register_term(term_name, term_cfg)
+            debug_vis |= term_cfg.debug_vis
+        if not isinstance(self.cfg, dict):
+            self.cfg.debug_vis = debug_vis
+
+    def _process_term_cfg_at_play(self, term_name: str, term_cfg: object):
+        super()._process_term_cfg_at_play(term_name, term_cfg)
+        term = instantiate(term_cfg, self._env)
+        if not isinstance(term, CommandTerm):
+            raise TypeError(f"Returned object for the term '{term_name}' is not of type CommandTerm.")
+        self._terms[term_name] = term

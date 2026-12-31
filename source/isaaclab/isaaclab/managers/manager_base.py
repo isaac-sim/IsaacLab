@@ -146,7 +146,7 @@ class ManagerBase(ABC):
         self.cfg = copy.deepcopy(cfg)
         self._env = env
         self._scene_entity_cfgs: dict[int, SceneEntityCfg] = {}
-        self._pending_terms: list[tuple[str, ManagerTermBaseCfg]] | None = None
+        self._pending_terms: list[tuple[str, object]] | None = None
         if not env.sim.is_playing():
             self._pending_terms = []
             # Assets and sensors initialize at order 10, before terms resolve their selections.
@@ -321,12 +321,16 @@ class ManagerBase(ABC):
                 f" and optional parameters: {optional}, but received: {supplied}."
             )
 
+        self._register_term(term_name, term_cfg)
+
+    def _register_term(self, term_name: str, term_cfg: object):
+        """Construct the term once the scene is ready to resolve its selections."""
         if self._pending_terms is None:
             self._process_term_cfg_at_play(term_name, term_cfg)
         else:
             self._pending_terms.append((term_name, term_cfg))
 
-    def _process_term_cfg_at_play(self, term_name: str, term_cfg: ManagerTermBaseCfg):
+    def _process_term_cfg_at_play(self, term_name: str, term_cfg: object):
         """Resolve manager-owned fields before constructing their enclosing class terms."""
 
         def children(node: Any) -> Iterable[tuple[Any, Any]]:
@@ -337,7 +341,7 @@ class ManagerBase(ABC):
                     if isinstance(node, ManagerTermBaseCfg):
                         _populate_term_defaults(node.func, node.params)
                 return ((f.name, getattr(node, f.name)) for f in fields(node) if f.name != "func")
-            return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
+            return config_items(node) if node is term_cfg or isinstance(node, (dict, list, tuple)) else ()
 
         for path, node in walk_config(term_cfg, term_name, children=children):
             if isinstance(node, SceneEntityCfg) and id(node) not in self._scene_entity_cfgs:

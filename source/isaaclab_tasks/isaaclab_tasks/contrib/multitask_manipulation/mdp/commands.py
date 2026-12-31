@@ -34,7 +34,6 @@ class SelectedUniformPoseCommand(CommandTerm):
         self.pose_command = torch.zeros(self.num_envs, 7, device=self.device)
         self._reference = env.scene[cfg.reference_cfg.name]
         self._tracked = env.scene[cfg.tracked_cfg.name]
-        cfg.tracked_cfg.resolve(env.scene)
 
     @property
     def command(self) -> torch.Tensor:
