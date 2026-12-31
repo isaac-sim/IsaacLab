@@ -358,7 +358,8 @@ class InteractiveSceneData:
                         step()
 
             # The physics backend records the graph as it records its own step, such as on a stream of its own.
-            runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
+            manager = self.sim.backend_manager
+            runs.append(functools.partial(manager.replay, manager.capture(run_all)))
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:

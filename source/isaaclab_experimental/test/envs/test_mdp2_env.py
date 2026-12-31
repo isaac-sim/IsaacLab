@@ -32,7 +32,9 @@ from isaaclab_experimental.envs import (
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton import sim as newton_sim
+from isaaclab_newton.assets import MPMObjectCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -48,6 +50,7 @@ from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
@@ -1585,5 +1588,80 @@ def test_external_action_waits_before_the_captured_physics():
         assert (env.state.actions.torch == 0.5).all()  # The last action is the device's, as a policy's would be
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("host_read", [False, True])
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_particle_reads_after_graph_replay(host_read, device):
+    """Particle views follow gravity and partial resets, including reads between graphs."""
+
+    @configclass
+    class SandSceneCfg(InteractiveSceneCfg):
+        media = MPMObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Sand",
+            spawn=newton_sim.MPMGridCfg(
+                lower=(0.0, 0.0, 0.3),
+                upper=(0.1, 0.1, 0.4),
+                voxel_size=0.05,
+                particle_placement="cell_center",
+                visible=False,
+            ),
+        )
+
+    done = torch.zeros(2, device=device, dtype=torch.bool)
+
+    before = torch.empty(2, device=device)
+
+    def snapshot(env):
+        before.copy_(env.scene["media"].data.particle_pos_w.torch[:, 0, 2])
+
+    def select(env):
+        env.transition.done.torch.copy_(done)
+
+    def check(env):
+        data = env.scene["media"].data
+        state = env.sim.backend_manager.backend.state_0
+        pos = wp.to_torch(state.particle_q).view(2, -1, 3)
+        vel = wp.to_torch(state.particle_qd).view_as(pos)
+        torch.testing.assert_close(data.particle_pos_w.torch, pos)
+        torch.testing.assert_close(data.particle_vel_w.torch, vel)
+        torch.testing.assert_close(data.particle_state_w.torch, torch.cat((pos, vel), dim=-1))
+        torch.testing.assert_close(data.root_pos_w.torch, pos.mean(1))
+        torch.testing.assert_close(data.root_vel_w.torch, vel.mean(1))
+
+    solver = MPMSolverCfg(max_iterations=3, voxel_size=0.05, max_active_cell_count=4096, separate_worlds=True)
+    stage = [Stage(fn=check, capturable=False)] if host_read else []
+    cfg = MDP2EnvCfg(
+        scene=SandSceneCfg(num_envs=2, env_spacing=2.0),
+        sim=SimulationCfg(device=device, dt=1 / 120, physics=NewtonCfg(solver_cfg=solver)),
+        task=mdp2.TaskCfg(),
+        decimation=2,
+        capture=True,
+        step=[Stage(fn=snapshot), Step.PHYSICS, *stage, Step.EVALUATE, Stage(fn=select), Step.RESET, Step.OBSERVE],
+    )
+    env = MDP2Env(cfg)
+    try:
+        env.reset()
+        for i in range(5):
+            done[0] = i == 3
+            expected = wp.to_torch(env.sim.backend_manager.backend.state_0.particle_q).view(2, -1, 3)[:, 0, 2].clone()
+            env.step(torch.zeros_like(env.actions.torch))
+            torch.testing.assert_close(before, expected)
+            # Prime the cache before capture, then let the graph supply the next read without host assistance.
+            if i != 1:
+                check(env)
+        assert env.num_graphs == 1 + int(host_read)
+
+        if not host_read:
+            # The generator replays a reset-only graph without running the environment's physics step.
+            generator = mdp.StateGenerator(cfg.task, env.scene_data, env.device)
+            for _ in range(3):
+                env.scene_data.simulate()
+                check(env)
+                generator.roll()
+                check(env)
+            assert generator.is_captured
     finally:
         env.close()

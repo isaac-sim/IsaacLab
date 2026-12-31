@@ -614,7 +614,7 @@ def test_particle_mean(count, device):
     positions = wp.from_torch(values.view(-1, 3), dtype=wp.vec3)
     velocities = wp.from_torch(-values.view(-1, 3), dtype=wp.vec3)
     state = SimpleNamespace(particle_q=positions, particle_qd=velocities)
-    manager = SimpleNamespace(backend=SimpleNamespace(state_0=state))
+    manager = SimpleNamespace(backend=SimpleNamespace(state_0=state, device=offsets.device, timestamp=0))
     data = DeformableObjectData(offsets, count, 3, device, backend_manager=manager)
 
     expected = values[:, 1:].mean(dim=1)

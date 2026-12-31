@@ -8,7 +8,7 @@ from __future__ import annotations
 import warp as wp
 
 from isaaclab.assets.deformable_object.base_deformable_object_data import BaseDeformableObjectData
-from isaaclab.utils.buffers import TimestampedBuffer
+from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_newton.physics import NewtonManager
@@ -69,6 +69,20 @@ class DeformableObjectData(BaseDeformableObjectData):
         self._root_pos_w_ta = ProxyArray(self._root_pos_w.data)
         self._root_vel_w_ta = ProxyArray(self._root_vel_w.data)
 
+    @property
+    def _timestamp(self) -> int:
+        """Backend timestamp that keys the derived-data caches."""
+        backend = self._backend_manager.backend
+        if backend.device.is_capturing:
+            # A warm cache must not suppress a gather needed on every replay.
+            backend.timestamp += 1
+        return backend.timestamp
+
+    def update(self, dt: float) -> None:
+        """Advance the cache timestamp for explicit asset updates, including external particle writes."""
+        super().update(dt)
+        self._backend_manager.backend.timestamp += 1
+
     ##
     # Defaults.
     ##
@@ -90,7 +104,7 @@ class DeformableObjectData(BaseDeformableObjectData):
     @property
     def nodal_pos_w(self) -> ProxyArray:
         """Nodal positions in simulation world frame [m]. Shape is (num_instances, particles_per_body) vec3f."""
-        if self._nodal_pos_w.timestamp < self._sim_timestamp:
+        if self._nodal_pos_w.timestamp < self._timestamp:
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particles,
@@ -99,13 +113,13 @@ class DeformableObjectData(BaseDeformableObjectData):
                 outputs=[self._nodal_pos_w.data],
                 device=self.device,
             )
-            self._nodal_pos_w.timestamp = self._sim_timestamp
+            self._nodal_pos_w.timestamp = self._timestamp
         return self._nodal_pos_w_ta
 
     @property
     def nodal_vel_w(self) -> ProxyArray:
         """Nodal velocities in simulation world frame [m/s]. Shape is (num_instances, particles_per_body) vec3f."""
-        if self._nodal_vel_w.timestamp < self._sim_timestamp:
+        if self._nodal_vel_w.timestamp < self._timestamp:
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particles,
@@ -114,7 +128,7 @@ class DeformableObjectData(BaseDeformableObjectData):
                 outputs=[self._nodal_vel_w.data],
                 device=self.device,
             )
-            self._nodal_vel_w.timestamp = self._sim_timestamp
+            self._nodal_vel_w.timestamp = self._timestamp
         return self._nodal_vel_w_ta
 
     @property
@@ -123,7 +137,7 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         Shape is (num_instances, particles_per_body) vec6f.
         """
-        if self._nodal_state_w.timestamp < self._sim_timestamp:
+        if self._nodal_state_w.timestamp < self._timestamp:
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particle_state,
@@ -132,7 +146,7 @@ class DeformableObjectData(BaseDeformableObjectData):
                 outputs=[self._nodal_state_w.data],
                 device=self.device,
             )
-            self._nodal_state_w.timestamp = self._sim_timestamp
+            self._nodal_state_w.timestamp = self._timestamp
         return self._nodal_state_w_ta
 
     ##
@@ -142,8 +156,8 @@ class DeformableObjectData(BaseDeformableObjectData):
     def get_root_pos_vel_w(self) -> tuple[ProxyArray, ProxyArray]:
         """Return both particle means, sharing one CUDA launch when both need refreshing."""
         if (
-            self._root_pos_w.timestamp < self._sim_timestamp
-            and self._root_vel_w.timestamp < self._sim_timestamp
+            self._root_pos_w.timestamp < self._timestamp
+            and self._root_vel_w.timestamp < self._timestamp
             and self._particles_per_body >= _TILE_THRESHOLD
             and self._particle_offsets.device.is_cuda
         ):
@@ -156,7 +170,8 @@ class DeformableObjectData(BaseDeformableObjectData):
                 block_dim=256,
                 device=self.device,
             )
-            self._root_pos_w.timestamp = self._root_vel_w.timestamp = self._sim_timestamp
+            self._root_pos_w.timestamp = self._root_vel_w.timestamp = self._timestamp
+            return self._root_pos_w_ta, self._root_vel_w_ta
         return self.root_pos_w, self.root_vel_w
 
     @property
@@ -165,14 +180,14 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         This quantity is computed as the mean of the nodal positions.
         """
-        if self._root_pos_w.timestamp < self._sim_timestamp:
+        if self._root_pos_w.timestamp < self._timestamp:
             particle_mean(
                 self._backend_manager.backend.state_0.particle_q,
                 self._particle_offsets,
                 self._particles_per_body,
                 self._root_pos_w.data,
             )
-            self._root_pos_w.timestamp = self._sim_timestamp
+            self._root_pos_w.timestamp = self._timestamp
         return self._root_pos_w_ta
 
     @property
@@ -181,12 +196,24 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         This quantity is computed as the mean of the nodal velocities.
         """
-        if self._root_vel_w.timestamp < self._sim_timestamp:
+        if self._root_vel_w.timestamp < self._timestamp:
             particle_mean(
                 self._backend_manager.backend.state_0.particle_qd,
                 self._particle_offsets,
                 self._particles_per_body,
                 self._root_vel_w.data,
             )
-            self._root_vel_w.timestamp = self._sim_timestamp
+            self._root_vel_w.timestamp = self._timestamp
         return self._root_vel_w_ta
+
+    def _reset_pose(self) -> None:
+        """Invalidate particle positions and derived state."""
+        reset_timestamps((self._nodal_pos_w, self._root_pos_w, self._nodal_state_w))
+
+    def _reset_velocity(self) -> None:
+        """Invalidate particle velocities and derived state."""
+        reset_timestamps((self._nodal_vel_w, self._root_vel_w, self._nodal_state_w))
+
+    def invalidate_cached_state(self) -> None:
+        self._reset_pose()
+        self._reset_velocity()
