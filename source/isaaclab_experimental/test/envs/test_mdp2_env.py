@@ -1591,8 +1591,8 @@ def test_external_action_waits_before_the_captured_physics():
         env.close()
 
 
-def test_recompose_switches_to_another_scene_and_task_while_stepping():
-    """A config built on a worker takes over mid-episode, after one that the switch rejects; one queued for a reset
+def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch):
+    """A config built on a worker takes over mid-episode, also after a switch that failed; one queued for a reset
     waits for the full reset."""
     cfg = cartpole_cfg()
     cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
@@ -1626,19 +1626,24 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping():
     )
     edited.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
 
-    wider = copy.copy(cfg)
-    pole_effort = mdp2.DirectAction(robot.joint_effort_target, subset=pole)
-    wider.task = mdp2.compose(cfg.task, mdp2.TaskCfg(actions={"pole_effort": pole_effort}))
+    step_work = MDP2RLEnv._step_work
+
+    def fail_to_bind(self):
+        if self is env:
+            raise RuntimeError("binding failed")
+        return step_work(self)
 
     env = MDP2RLEnv(cfg)
     try:
         actions = torch.zeros(NUM_ENVS, 1, device=env.device)
         env.reset(seed=7)
-        env.recompose(wider, at="step")
         deadline = time.monotonic() + 60.0
-        with pytest.raises(ValueError, match="width of the actions"):
+        with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="binding failed"):
+            patch.setattr(MDP2RLEnv, "_step_work", fail_to_bind)
+            env.recompose(edited, at="step")
             while time.monotonic() < deadline:
                 env.step(actions)
+        assert SimulationContext.open_simulations() == (env.sim,)
 
         env.recompose(edited, at="step")
         while env.cfg is not edited:
