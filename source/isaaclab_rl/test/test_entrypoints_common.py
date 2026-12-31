@@ -300,7 +300,8 @@ def test_run_summary_reports_concrete_backends(
     env_cfg, _ = resolve_task_config(task, "rsl_rl_cfg_entry_point", overrides=selectors)
     screen = _RecordingScreen()
     args_cli = argparse.Namespace(task=task, device=None, num_envs=None, visualizer=None)
-    validate_launch(env_cfg, args_cli)
+    preview = validate_launch(env_cfg, args_cli)
+    env_cfg.sim = next(cfg for cfg in preview if isinstance(cfg, SimulationCfg))
 
     rl_common.show_run_summary(screen, args_cli, env_cfg, library="rsl_rl", action="train")
 

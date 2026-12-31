@@ -113,8 +113,8 @@ def _find_owning_mpm_scene(stage: Usd.Stage) -> Usd.Prim:
 
     from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
-    sim = SimulationContext.instance()
-    if sim is not None and sim.stage is stage:
+    sim = SimulationContext.from_stage(stage)
+    if sim is not None:
         scene_prim = stage.GetPrimAtPath(sim.cfg.physics_prim_path)
         candidates = [scene_prim] if scene_prim and scene_prim.IsA(UsdPhysics.Scene) else []
     else:

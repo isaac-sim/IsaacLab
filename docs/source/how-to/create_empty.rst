@@ -76,7 +76,7 @@ instance of the simulation context.
 Before the simulation context can be created, the simulator runtime must be launched. This is done with the
 :func:`app.launch_simulation` context manager. It inspects the given configuration together with the parsed
 command-line arguments and starts the required runtimes. Here, ``OvPhysxCfg`` selects standalone PhysX,
-and the script defaults to ``--viz newton_rtx``. Use ``--viz none`` for headless simulation.
+and ``--viz newton_rtx`` opens the Newton RTX viewer.
 Everything that uses the simulator runs inside the ``with`` block, and the runtime is closed automatically
 when the block exits.
 
@@ -150,11 +150,11 @@ you can either close the window, or press ``Ctrl+C`` in the terminal.
     :alt: result of create_empty.py
 
 Passing ``--help`` to the above script will show the different command-line arguments added
-earlier by the :func:`app.add_launcher_args` function. To run the script headless, disable the visualizer:
+earlier by the :func:`app.add_launcher_args` function. To run the script headless, omit ``--viz``:
 
 .. code-block:: bash
 
-   uv run --extra ov python scripts/tutorials/00_sim/create_empty.py --viz none
+   uv run --extra ov python scripts/tutorials/00_sim/create_empty.py
 
 Now that we have a basic understanding of how to run a simulation, let's move on to the
 following tutorial where we will learn how to add assets to the stage.

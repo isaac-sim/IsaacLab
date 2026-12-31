@@ -79,7 +79,7 @@ use case.
 .. dropdown:: Newton Warp renderer
 
    - **Runtime and physics:** A lightweight, kit-less Warp ray tracer included in the base install.
-     Pairs with Newton, OvPhysX, or Isaac Sim PhysX.
+     Pairs with Newton or OvPhysX.
    - **Output coverage:** Produces RGB, albedo, depth, normals, semantic segmentation, and instance
      segmentation with direct lighting. It does not produce motion vectors or RTX material transport.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
@@ -161,12 +161,9 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
-``OVRTXRendererCfg`` to set per-camera render-product attributes.
-Import the renderer config and enums from ``isaaclab_ov.renderers``.
-Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
-``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
-one shared renderer while using different execution and shading modes.
+Set ``CameraCfg.render_settings`` with :class:`~isaaclab_ov.renderers.RtxRenderSettingsCfg`
+to override the execution and shading modes per camera. Cameras can share a renderer while
+using different modes.
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
 the configured shading mode (``FULL_MDL`` by default).
 
@@ -174,8 +171,10 @@ The ``simple_shading_*`` output names are shortcuts: they override the configure
 with Minimal and select their matching shading mode, even when path tracing was configured.
 Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
 LdrColor buffer. A camera requesting RGB alongside a simple-shading output uses Minimal for both.
-Other cameras retain their own settings. Without a shortcut, the default execution mode is
-real-time path tracing.
+Other cameras retain their own settings. By default, OVRTX uses real-time path tracing for
+``rgb``, ``rgba``, and ``rgb_hdr``. Products requesting only data such as depth, normals, or
+segmentation use Minimal with color shading disabled. Tensor processor inputs count as
+render requests. Outputs produced by processors do not.
 
 OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
 casts shadows. HDR outputs and ISP require path
@@ -392,12 +391,11 @@ The renderer system consists of:
 
 .. code-block:: python
 
-   import isaaclab.sim as sim_utils
    from isaaclab.renderers import BaseRenderer
    from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
    # Create a Newton Warp renderer (no Isaac Sim required)
-   sim_ctx = sim_utils.SimulationContext.instance()
+   sim_ctx = scene.sim  # or env.sim
    # Reuse a matching renderer or construct one through instantiate(cfg).
    renderer: BaseRenderer = sim_ctx.get_or_create_backend(NewtonWarpRendererCfg())
    assert isinstance(renderer, BaseRenderer)
@@ -447,13 +445,12 @@ Core concepts
 
   .. code-block:: python
 
-     import isaaclab.sim as sim_utils
      from isaaclab.renderers import BaseRenderer
      # Lightweight: does not import OVRTX backend dependencies
      from isaaclab_ov.renderers import OVRTXRendererCfg
 
      # Lazily loads ovrtx when instantiated; may fail if isaaclab_ov / ovrtx is not installed
-     sim_ctx = sim_utils.SimulationContext.instance()
+     sim_ctx = scene.sim  # or env.sim
      renderer: BaseRenderer = sim_ctx.get_or_create_backend(OVRTXRendererCfg())
 
 - :meth:`~isaaclab.renderers.BaseRenderer.create_render_data` registers a camera capture at a

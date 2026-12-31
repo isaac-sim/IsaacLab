@@ -22,7 +22,6 @@ for tracking IK targets. Other tasks can retain their calibrated actuator gains.
 """Parse the command-line arguments first."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_ov.physics import OvPhysxCfg
@@ -35,7 +34,6 @@ parser.add_argument("--robot", type=str, default="franka_panda", help="Name of t
 parser.add_argument("--num_envs", type=int, default=128, help="Number of environments to spawn.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -209,7 +207,7 @@ def main():
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = TableTopSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera

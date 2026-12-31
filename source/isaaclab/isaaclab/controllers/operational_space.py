@@ -243,7 +243,8 @@ class OperationalSpaceController:
                 non-finite) fall back to the current end-effector orientation when ``current_ee_pose_b`` is
                 provided, and to the identity orientation otherwise.
                 Relative pose: shape (``num_envs``, 6), containing delta position and rotation in axis-angle form.
-                Absolute wrench: shape (``num_envs``, 6), containing force and torque.
+                Absolute wrench: shape (``num_envs``, 6), containing the force [N] and torque [N m] at the
+                end-effector, expressed along the task frame axes.
 
             Impedance parameters: stiffness for ``variable_kp``, or stiffness, followed by damping ratio for
             ``variable``:
@@ -353,14 +354,9 @@ class OperationalSpaceController:
                 self.desired_ee_pose_task[:, 3:],
             )
 
-        # Transform desired wrenches to root frame
+        # The wrench and Jacobian share the end-effector point. Only their axes differ.
         if self.desired_ee_wrench_task is not None:
-            if self.desired_ee_wrench_b is None:
-                self.desired_ee_wrench_b = torch.zeros_like(self.desired_ee_wrench_task)
-            self.desired_ee_wrench_b[:, :3] = (R_task_b @ self.desired_ee_wrench_task[:, :3].unsqueeze(-1)).squeeze(-1)
-            self.desired_ee_wrench_b[:, 3:] = (R_task_b @ self.desired_ee_wrench_task[:, 3:].unsqueeze(-1)).squeeze(
-                -1
-            ) + torch.cross(current_task_frame_pose_b[:, :3], self.desired_ee_wrench_b[:, :3], dim=-1)
+            self.desired_ee_wrench_b = (self._frame_rotation[:, 0] @ self.desired_ee_wrench_task[..., None]).squeeze(-1)
 
     def compute(
         self,
@@ -383,8 +379,9 @@ class OperationalSpaceController:
                 (``num_envs``, 7), which contains the position and quaternion ``(x, y, z, w)``. Defaults to ``None``.
             current_ee_vel_b: The current end-effector velocity in root frame. It is a tensor of shape
                 (``num_envs``, 6), which contains the linear and angular velocities. Defaults to None.
-            current_ee_force_b: The current external force on the end-effector in root frame. It is a tensor of
-                shape (``num_envs``, 3), which contains the linear force. Defaults to ``None``.
+            current_ee_force_b: The contact force [N] that the end-effector exerts on its surroundings, expressed in
+                root frame. This is the force that the wrench command sets; a contact sensor on the end-effector body
+                reports the opposite force. It is a tensor of shape (``num_envs``, 3). Defaults to ``None``.
             mass_matrix: The joint-space mass/inertia matrix. It is a tensor of shape (``num_envs``, ``num_DoF``,
                 ``num_DoF``). Defaults to ``None``.
             gravity: The joint-space gravity vector. It is a tensor of shape (``num_envs``, ``num_DoF``). Defaults

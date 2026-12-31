@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Native engine, markers, visual materials and camera panels of the OVXR renderer's OVStage scene.
+"""Markers, visual materials and camera panels of the OVXR renderer's OVStage scene.
 
 These follow the OVStage path of Isaac Lab's OVRTX renderer
 (:mod:`isaaclab_ov.renderers.ovrtx_renderer` and :mod:`isaaclab_ov.renderers.visual_materials`):
@@ -13,15 +13,9 @@ the scene is written to the renderer's own OVStage, and the OVXR session renders
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import itertools
 import logging
-import os
-import threading
 import weakref
-from collections.abc import Sequence
-from dataclasses import MISSING
-from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -29,31 +23,18 @@ import numpy as np
 import ovstage
 import torch
 import warp as wp
+from isaaclab_ov.stage import add_usd_reference, xform_tensor_from_warp
 
-# The ovrtx C library links to its own USD libraries; keep it from loading the pxr Python package.
-os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
-
-from isaaclab_ov.ovstage_compat import usd_population
-from isaaclab_ov.renderers.ovrtx_compat import validate_ovrtx_installation
-from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
-from isaaclab_ov.stage import xform_tensor_from_warp
-from ovrtx import Renderer, RendererConfig, TextureStreamingMode
-
-from pxr import Sdf, Usd, UsdGeom, UsdLux
+from pxr import Sdf, UsdGeom
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.sim import BackendCfg, create_new_stage, use_stage
-from isaaclab.utils import configclass
-
-from .ovxr_gpu_publication import parse_active_cuda_gpus
+from isaaclab.sim import create_new_stage, use_stage
 
 if TYPE_CHECKING:
-    from isaaclab_ov.stage import OvstageBackend
-
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
     from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
-    from .ovxr_renderer import OvxrRenderer, OvxrRendererCfg
+    from .ovxr_renderer import OvxrRenderer
 
 logger = logging.getLogger(__name__)
 
@@ -94,158 +75,6 @@ def _camera_transforms_kernel(
     transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
 
 
-# OVRTX selects rendering GPUs once per process. None is unselected; an empty tuple requests native GPU
-# selection for a CPU simulation.
-_initial_gpu_selection: tuple[int, ...] | None = None
-_initialization_lock = threading.Lock()
-
-
-@configclass
-class _OvxrEngineCfg(BackendCfg):
-    """Native OVRTX engine of one OVXR renderer, which attaches to that renderer's own OVStage."""
-
-    class_type: type[_OvxrEngine] | str = "{DIR}.ovxr_scene:_OvxrEngine"
-    scene_key: OvxrRendererCfg = MISSING
-    """Configuration of the OVXR renderer that owns the engine's OVStage."""
-    log_file_path: str = MISSING
-    """Native renderer log destination."""
-    log_level: str = MISSING
-    """Native renderer log level."""
-    device: str = MISSING
-    """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
-    active_cuda_gpus: str | None = None
-    """Native rendering GPUs, such as ``"0,1"``, or ``None`` to render on the simulation device.
-
-    A CPU simulation without a selection uses native GPU selection.
-    """
-
-
-class _OvxrEngine:
-    """Own one native renderer, which reads its GPU transform cache and renders on the selected GPUs.
-
-    The first engine fixes the rendering GPUs for the process, including after teardown or failed
-    startup; a later engine that resolves to another selection is rejected before native startup.
-    """
-
-    def __init__(self, cfg: _OvxrEngineCfg):
-        validate_ovrtx_installation()
-        self.cfg = cfg
-        self.attached = False
-        self.render_products: set[str] = set()
-        # Resolve the wheel's native dependency here, including callers without a viewer.
-        dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
-        if dependency.exists():
-            with contextlib.suppress(OSError):
-                ctypes.CDLL(str(dependency))
-        # Select the simulation's CUDA device for rendering, matching Kit's ``activeCudaGpus`` setting.
-        # An explicit ``active_cuda_gpus`` selection takes precedence.
-        sim_device = wp.get_device(cfg.device)
-        active_cuda_gpus = (
-            cfg.active_cuda_gpus
-            if cfg.active_cuda_gpus is not None
-            else str(sim_device.ordinal)
-            if sim_device.is_cuda
-            else None
-        )
-        selection = parse_active_cuda_gpus(active_cuda_gpus) if active_cuda_gpus is not None else ()
-        native_cfg = RendererConfig(
-            active_cuda_gpus=active_cuda_gpus,
-            log_file_path=cfg.log_file_path,
-            log_level=cfg.log_level,
-            read_gpu_transforms=True,
-            keep_system_alive=True,
-            suppress_deprecation_warnings=True,
-            texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-        )
-        global _initial_gpu_selection
-        with _initialization_lock:
-            initial = _initial_gpu_selection
-            if initial is not None and selection != initial:
-                source = (
-                    "from active_cuda_gpus"
-                    if cfg.active_cuda_gpus is not None
-                    else f"for simulation device {cfg.device!r}, since active_cuda_gpus is unset"
-                )
-                raise ValueError(
-                    "OVRTX selects rendering GPUs once per process: an OVXR renderer already uses"
-                    f" {initial or 'the native default'}, but this one requests"
-                    f" {selection or 'the native default'} {source}. Every OVXR renderer in a process must"
-                    " resolve to the same GPUs; start a new process to select different rendering GPUs."
-                )
-            visible = wp.get_cuda_device_count()
-            if any(index >= visible for index in selection):
-                # Reject before the selection is reserved for the process.
-                raise ValueError(
-                    f"active_cuda_gpus {active_cuda_gpus!r} names a CUDA device this process cannot see"
-                    f" ({visible} visible)."
-                )
-            # Cache redirection and failed renderer construction can retain native system state. Reserve
-            # the selection before either call; keep_system_alive also preserves it after close.
-            _initial_gpu_selection = selection
-            # Redirection may initialize the native library and must use the same settings.
-            redirect_shader_cache(native_cfg)
-            self.renderer = Renderer(native_cfg)
-
-    def detach(self) -> None:
-        """Release the borrowed stage before it is rebuilt or destroyed."""
-        if self.attached:
-            self.renderer.detach_ovstage()
-            self.attached = False
-
-    def close(self) -> None:
-        """Destroy the engine; the simulation's backend registry releases the OVStage afterward."""
-        if self.renderer is not None:
-            # The SDK destroys bindings and detaches only if attached, including partial initialization.
-            self.renderer.destroy()
-            self.renderer = None
-            self.attached = False
-
-
-def _resolve_env_light_partitions(
-    stage: Usd.Stage,
-    env_paths: Sequence[str],
-    *,
-    copies: Sequence[tuple[str, Sequence[str]]] = (),
-) -> dict[str, str]:
-    """Resolve scene-partition tokens for environment-owned lights and their copies."""
-    partitions = {Sdf.Path(path): f"env_{index}" for index, path in enumerate(env_paths)}
-    roots: dict[Sdf.Path, list[Sdf.Path]] = {path: [] for path in partitions if stage.GetPrimAtPath(path)}
-    for source, destinations in copies:
-        source_path = Sdf.Path(source)
-        if not stage.GetPrimAtPath(source_path):
-            continue
-        roots.setdefault(source_path, []).extend(map(Sdf.Path, destinations))
-
-    assignments: dict[str, str] = {}
-    has_instance_proxy = False
-    for source_path, destinations in roots.items():
-        for prim in Usd.PrimRange(stage.GetPrimAtPath(source_path), Usd.TraverseInstanceProxies()):
-            if not prim.HasAPI(UsdLux.LightAPI):
-                continue
-            path = prim.GetPath()
-            targets = (path, *(path.ReplacePrefix(source_path, destination) for destination in destinations))
-            resolved = []
-            for target in targets:
-                ancestor = target
-                while ancestor != Sdf.Path.absoluteRootPath:
-                    if ancestor in partitions:
-                        resolved.append((str(target), partitions[ancestor]))
-                        break
-                    ancestor = ancestor.GetParentPath()
-            if prim.IsInstanceProxy():
-                if resolved:
-                    has_instance_proxy = True
-            else:
-                assignments.update(resolved)
-
-    if has_instance_proxy:
-        logger.warning(
-            "Lights inside USD instances cannot be assigned to environment scene partitions and may affect other"
-            " environments."
-        )
-    return assignments
-
-
 class _OvxrPanelRenderData:
     """One camera panel's render product, pose binding and pose buffer in the OVXR renderer's OVStage.
 
@@ -281,13 +110,6 @@ class _OvxrPanelRenderData:
             self.resources.close()
         finally:
             self.camera_xform_binding = None
-
-
-def _remove_usd_reference(scene: OvstageBackend, reference: int) -> None:
-    """Publish removal of a private USD reference at the stage's current ordinal."""
-    population = usd_population()
-    population.remove_usd(scene.stage, reference)
-    population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
 
 
 class _OvxrMarkers:
@@ -362,10 +184,7 @@ class _OvxrMarkers:
             if indices:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
-                    population = usd_population()
-                    reference = population.add_usd_reference_from_string(scene.stage, usd, self._path)
-                    self._resources.callback(_remove_usd_reference, scene, reference)
-                    population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+                    add_usd_reference(scene, self._resources, usd, self._path)
                     self._root_query = self._resources.enter_context(scene.query([self._path]))
                     self._query = self._resources.enter_context(scene.query(paths))
                     self._resources = self._resources.pop_all()

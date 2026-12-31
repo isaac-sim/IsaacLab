@@ -17,6 +17,7 @@ from isaaclab_newton.cloner import copy_newton_clone_source, newton_builder_worl
 from isaaclab_newton.cloner.newton_clone_utils import replicate_builder_mapping
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_newton.physics.collision_filter import NewtonCollisionFilter, collider_shape_map
+from isaaclab_newton.physics.newton_builder import inject_terrain_heightfields
 
 from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
@@ -136,7 +137,7 @@ def test_explicit_global_import_uses_global_world(
         _backend_registry=[],
     )
     sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(2, dtype=np.int64), np.empty((0, 2), dtype=np.bool_)
@@ -152,6 +153,20 @@ def test_explicit_global_import_uses_global_world(
     assert model.particle_count == len(points)
     np.testing.assert_array_equal(model.particle_world.numpy(), -1)
     assert "/World/Light" not in model.shape_label  # USD lights are not Newton physics entities.
+
+
+def test_heightfield_covers_the_entire_quad():
+    """Both halves of a sloped USD quad must contribute to the collision surface."""
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/Ramp")
+    mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (1, 1, 1), (0, 1, 1)])
+    mesh.CreateFaceVertexCountsAttr([4])
+    mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    mesh.GetPrim().CreateAttribute("newton:heightfield:resolution", Sdf.ValueTypeNames.Float).Set(0.5)
+
+    builder = newton.ModelBuilder()
+    inject_terrain_heightfields(stage, builder, root_paths=["/Ramp"])
+    np.testing.assert_allclose(builder.shape_source[0].data, [[0.0] * 3, [0.5] * 3, [1.0] * 3], atol=1e-6)
 
 
 def test_import_skips_registered_exclusions(monkeypatch):
@@ -185,7 +200,7 @@ def test_import_skips_registered_exclusions(monkeypatch):
         _backend_registry=[],
     )
     sim.get_or_create_backend = lambda cfg: SimulationContext.get_or_create_backend(sim, cfg)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     monkeypatch.setattr(replicate_module, "_PER_WORLD_BUILDER_HOOKS", ())
 
     env_ids, mapping = np.arange(1, dtype=np.int64), np.empty((0, 1), dtype=np.bool_)

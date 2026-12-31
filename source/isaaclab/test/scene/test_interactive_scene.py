@@ -217,7 +217,7 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
     captured: list = []
 
     def fake_replicate(plan, **_):
-        sim = sim_utils.SimulationContext.instance()
+        sim = sim_utils.SimulationContext.from_stage()
         captured.append((plan, sim.get_clone_plan()))
         root = sim.stage.GetPrimAtPath(plan.env_template.format(0))
         assert not root.GetAttribute("xformOpOrder")

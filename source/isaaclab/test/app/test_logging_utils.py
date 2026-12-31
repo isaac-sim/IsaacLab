@@ -154,7 +154,7 @@ def test_console_color_policy(
             monkeypatch.setenv(name, value)
 
         if output == "cli":
-            cli_utils.print_warning("careful", stream=stream)
+            cli_utils.print_info("careful", stream=stream)
             cli_utils.print_error("broken", stream=stream)
         else:
             if output == "fallback":

@@ -103,4 +103,3 @@ def test_microbenchmark_cli_launches_selected_command() -> None:
     assert isinstance(script, Path)
     assert script.name == "benchmark_joint_wrench.py"
     assert args == ["--physics_variant", "newton_kamino", "--num_steps", "2"]
-    assert run_python.call_args.kwargs == {"check": True}

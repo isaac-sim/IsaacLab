@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
-    "SimulationLauncher",
     "add_launcher_args",
     "launch_simulation",
     "validate_launch",
@@ -13,9 +12,4 @@ __all__ = [
 ]
 
 from .loading_screen import LoadingScreen, report_activity
-from .sim_launcher import (
-    SimulationLauncher,
-    add_launcher_args,
-    launch_simulation,
-    validate_launch,
-)
+from .sim_launcher import add_launcher_args, launch_simulation, validate_launch

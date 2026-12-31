@@ -619,8 +619,8 @@ def test_define_actuator_properties_authors_every_spawned_articulation(monkeypat
         joint.CreateBody1Rel().SetTargets([body.GetPath()])
     monkeypatch.setattr(
         SimulationContext,
-        "instance",
-        staticmethod(lambda: SimpleNamespace(cfg=SimpleNamespace(use_newton_actuators=True))),
+        "from_stage",
+        staticmethod(lambda stage=None: SimpleNamespace(cfg=SimpleNamespace(use_newton_actuators=True))),
     )
     cfg = DelayedPDActuatorCfg(
         joint_names_expr=["pd_a"], stiffness=11.0, damping=1.5, actuator_effort_limit=21.0, max_delay=2

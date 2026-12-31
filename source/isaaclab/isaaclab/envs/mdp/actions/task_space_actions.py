@@ -434,13 +434,7 @@ class OperationalSpaceControllerAction(ActionTerm):
         self._needs_gravity = self.cfg.controller_cfg.gravity_compensation
 
         # create tensors for the ee states
-        self._ee_pose_w = torch.zeros(self.num_envs, 7, device=self.device)
         self._ee_pose_b = torch.zeros(self.num_envs, 7, device=self.device)
-        self._ee_pose_b_no_offset = torch.zeros(self.num_envs, 7, device=self.device)  # The original ee without offset
-        self._ee_vel_w = torch.zeros(self.num_envs, 6, device=self.device)
-        self._ee_vel_b = torch.zeros(self.num_envs, 6, device=self.device)
-        self._ee_force_w = torch.zeros(self.num_envs, 3, device=self.device)  # Only the forces are used for now
-        self._ee_force_b = torch.zeros(self.num_envs, 3, device=self.device)  # Only the forces are used for now
 
         # create tensors for the joint states
         self._joint_pos = torch.zeros(self.num_envs, self._num_DoF, device=self.device)
@@ -591,8 +585,9 @@ class OperationalSpaceControllerAction(ActionTerm):
         self._compute_dynamic_quantities()
         self._compute_ee_jacobian()
         self._compute_ee_pose()
-        self._compute_ee_velocity()
-        self._compute_ee_force()
+        force_b = None
+        if self._contact_sensor is not None:
+            force_b = measured_ee_force(self._contact_sensor, self._sim_dt, self._asset.data.root_quat_w.torch)
         self._compute_joint_states()
         # Calculate the joint efforts. Pass ``None`` for mass matrix / gravity
         # when the controller cfg doesn't require them, instead of forwarding
@@ -602,8 +597,8 @@ class OperationalSpaceControllerAction(ActionTerm):
         self._joint_efforts[:] = self._osc.compute(
             jacobian_b=self._jacobian_b,
             current_ee_pose_b=self._ee_pose_b,
-            current_ee_vel_b=self._ee_vel_b,
-            current_ee_force_b=self._ee_force_b,
+            current_ee_vel_b=ee_velocity(self._asset, self._ee_body_idx, self._offset_pos),
+            current_ee_force_b=force_b,
             mass_matrix=self._mass_matrix if self._needs_mass_matrix else None,
             gravity=self._gravity if self._needs_gravity else None,
             current_joint_pos=self._joint_pos,
@@ -755,52 +750,16 @@ class OperationalSpaceControllerAction(ActionTerm):
 
     def _compute_ee_pose(self):
         """Computes the pose of the ee frame in root frame."""
-        # Obtain quantities from simulation
-        self._ee_pose_w[:, 0:3] = self._asset.data.body_pos_w.torch[:, self._ee_body_idx]
-        self._ee_pose_w[:, 3:7] = self._asset.data.body_quat_w.torch[:, self._ee_body_idx]
-        # Compute the pose of the ee body in the root frame
-        self._ee_pose_b_no_offset[:, 0:3], self._ee_pose_b_no_offset[:, 3:7] = math_utils.subtract_frame_transforms(
-            self._asset.data.root_pos_w.torch,
-            self._asset.data.root_quat_w.torch,
-            self._ee_pose_w[:, 0:3],
-            self._ee_pose_w[:, 3:7],
+        data = self._asset.data
+        pos, quat = math_utils.subtract_frame_transforms(
+            data.root_pos_w.torch,
+            data.root_quat_w.torch,
+            data.body_pos_w.torch[:, self._ee_body_idx],
+            data.body_quat_w.torch[:, self._ee_body_idx],
         )
-        # Account for the offset
-        if self.cfg.body_offset is not None:
-            self._ee_pose_b[:, 0:3], self._ee_pose_b[:, 3:7] = math_utils.combine_frame_transforms(
-                self._ee_pose_b_no_offset[:, 0:3], self._ee_pose_b_no_offset[:, 3:7], self._offset_pos, self._offset_rot
-            )
-        else:
-            self._ee_pose_b[:] = self._ee_pose_b_no_offset
-
-    def _compute_ee_velocity(self):
-        """Computes the velocity of the ee frame in root frame."""
-        # Match the link-origin reference point used by the pose and Jacobian.
-        self._ee_vel_w[:] = self._asset.data.body_link_vel_w.torch[:, self._ee_body_idx, :]
-        # Compute the relative velocity in the world frame
-        relative_vel_w = self._ee_vel_w - self._asset.data.root_link_vel_w.torch
-
-        # Convert ee velocities from world to root frame
-        root_quat_w = self._asset.data.root_quat_w.torch
-        self._ee_vel_b[:, 0:3] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, 0:3])
-        self._ee_vel_b[:, 3:6] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, 3:6])
-
-        # Account for the offset
-        if self.cfg.body_offset is not None:
-            # Compute offset vector in root frame
-            r_offset_b = math_utils.quat_apply(self._ee_pose_b_no_offset[:, 3:7], self._offset_pos)
-            # Adjust the linear velocity to account for the offset
-            self._ee_vel_b[:, :3] += torch.cross(self._ee_vel_b[:, 3:], r_offset_b, dim=-1)
-            # Angular velocity is not affected by the offset
-
-    def _compute_ee_force(self):
-        """Computes the contact forces on the ee frame in root frame."""
-        # Obtain contact forces only if the contact sensor is available
-        if self._contact_sensor is not None:
-            self._contact_sensor.update(self._sim_dt)
-            self._ee_force_w[:] = self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]  # type: ignore
-            # Rotate forces and torques into root frame
-            self._ee_force_b[:] = math_utils.quat_apply_inverse(self._asset.data.root_quat_w.torch, self._ee_force_w)
+        if self._offset_pos is not None:
+            pos, quat = math_utils.combine_frame_transforms(pos, quat, self._offset_pos, self._offset_rot)
+        self._ee_pose_b[:, :3], self._ee_pose_b[:, 3:] = pos, quat
 
     def _compute_joint_states(self):
         """Computes the joint states for operational space control."""
@@ -867,6 +826,26 @@ class OperationalSpaceControllerAction(ActionTerm):
                 min=self.cfg.controller_cfg.motion_damping_ratio_limits_task[0],
                 max=self.cfg.controller_cfg.motion_damping_ratio_limits_task[1],
             )
+
+
+def ee_velocity(asset: Articulation, body_idx: int, offset: torch.Tensor | None = None) -> torch.Tensor:
+    """Return the tool twist relative to the robot root at the same point as the tool Jacobian."""
+    data = asset.data
+    offset_w = None if offset is None else math_utils.quat_apply(data.body_quat_w.torch[:, body_idx], offset)
+    return math_utils.subtract_frame_velocities(
+        data.root_pos_w.torch,
+        data.root_quat_w.torch,
+        data.root_link_vel_w.torch,
+        data.body_pos_w.torch[:, body_idx],
+        data.body_link_vel_w.torch[:, body_idx],
+        offset_w,
+    )
+
+
+def measured_ee_force(sensor: ContactSensor, dt: float, root_quat_w: torch.Tensor) -> torch.Tensor:
+    """Return the force exerted by the tool in root axes. The sensor measures the reaction on the tool."""
+    sensor.update(dt)
+    return math_utils.quat_apply_inverse(root_quat_w, -sensor.data.net_normal_forces_w.torch[:, 0])
 
 
 def _resolve_task_space_clip(

@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import math
-from types import SimpleNamespace
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -50,7 +49,6 @@ parser.add_argument(
 parser.add_argument("--substeps", type=int, default=1, help="Solver substeps per frame.")
 parser.add_argument("--surface", action="store_true", help="Draw two sand surfaces in Newton GL or RTX.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 
@@ -220,7 +218,7 @@ def main() -> None:
     """Launch and run the Isaac Lab MPM granular example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as (sim_cfg, scene_cfg):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 

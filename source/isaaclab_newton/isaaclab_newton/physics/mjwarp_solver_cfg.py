@@ -58,12 +58,6 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     Newton state and solver observables and do not depend on MuJoCo Warp's internal sensor data.
     """
 
-    default_actuator_gear: float | None = None
-    """Default gear ratio for all actuators."""
-
-    actuator_gears: dict[str, float] | None = None
-    """Dictionary mapping joint names to specific gear ratios, overriding the `default_actuator_gear`."""
-
     save_to_mjcf: str | None = None
     """Optional path to save the generated MJCF model file.
 

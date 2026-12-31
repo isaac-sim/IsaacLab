@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import logging
-import math
 import os
 from abc import abstractmethod
 from dataclasses import MISSING
@@ -101,10 +100,6 @@ class DirectRLEnvWarp(DirectRLEnv):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # check that the config is valid
         validate(cfg)
@@ -122,10 +117,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             logger.warning("Seed not set for the environment. The environment creation may not be deterministic.")
 
         # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            raise RuntimeError("Simulation context already exists. Cannot create a new one.")
+        self.sim: SimulationContext = SimulationContext(self.cfg.sim)
 
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -258,35 +250,9 @@ class DirectRLEnvWarp(DirectRLEnv):
         return self.scene.num_envs
 
     @property
-    def physics_dt(self) -> float:
-        """The physics time-step (in s).
-
-        This is the lowest time-decimation at which the simulation is happening.
-        """
-        return self.cfg.sim.dt
-
-    @property
-    def step_dt(self) -> float:
-        """The environment stepping time-step (in s).
-
-        This is the time-step at which the environment steps forward.
-        """
-        return self.cfg.sim.dt * self.cfg.decimation
-
-    @property
     def device(self):
         """The device on which the environment is running."""
         return self.sim.device
-
-    @property
-    def max_episode_length_s(self) -> float:
-        """Maximum episode length in seconds."""
-        return self.cfg.episode_length_s
-
-    @property
-    def max_episode_length(self):
-        """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
 
     @property
     def episode_length_buf(self) -> torch.Tensor:
@@ -542,7 +508,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             del self.scene
 
             # self.sim.clear_all_callbacks()
-            self.sim.clear_instance()
+            self.sim.close()
             # update closing status
             self._is_closed = True
 

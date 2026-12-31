@@ -31,7 +31,7 @@ Describe the characteristic of your environment:
 
 <!-- Please complete the following description. -->
 - Commit: [e.g. 8f3b9ca]
-- Isaac Sim Version: [e.g. 6.3, this can be obtained by `cat ${ISAACSIM_PATH}/VERSION`]
+- Physics backend: [e.g. Newton, OVPhysX]
 - OS: [e.g. Ubuntu 22.04]
 - GPU: [e.g. RTX 5090]
 - CUDA: [e.g. 12.8]
@@ -44,7 +44,6 @@ Add any other context about the problem here.
 ### Checklist
 
 - [ ] I have checked that there is no similar issue in the repo (**required**)
-- [ ] I have checked that the issue is not in running Isaac Sim itself and is related to the repo
 
 ### Acceptance Criteria
 

@@ -30,14 +30,14 @@ pytestmark = [pytest.mark.integration, pytest.mark.ov]
 def test_setup_teardown(monkeypatch):
     """Setup and teardown for each test."""
     monkeypatch.setattr("isaaclab.sim.simulation_context.SimulationCfg", SimulationCfg)
-    # Setup: Clear any existing simulation context and create a fresh stage
-    SimulationContext.clear_instance()
+    # Setup: Create a fresh stage
     sim_utils.create_new_stage()
 
     # Yield for the test
     yield
 
-    SimulationContext.clear_instance()
+    for sim in SimulationContext.open_simulations():
+        sim.close()
 
 
 """
@@ -113,7 +113,7 @@ def test_stop_is_dispatched_for_lazy_class_type(physics_cfg):
         stopped.append(True)
 
     sim.backend_manager.register_callback(on_stop, PhysicsEvent.STOP, name="test_stop")
-    SimulationContext.clear_instance()
+    sim.close()
 
     assert stopped, "PhysicsEvent.STOP was not dispatched at teardown"
 
@@ -383,7 +383,7 @@ def test_post_visualization_callback_is_invoked_on_visualization_step():
     assert cb.call_count == 2
     cb.assert_called_with(None)
 
-    SimulationContext.clear_instance()
+    sim.close()
 
 
 def test_post_visualization_callback_ordering():
@@ -403,7 +403,7 @@ def test_post_visualization_callback_ordering():
 
     assert call_log == ["first", "second", "third"]
 
-    SimulationContext.clear_instance()
+    sim.close()
 
 
 def test_post_visualization_callback_replace_on_same_name():
@@ -424,7 +424,7 @@ def test_post_visualization_callback_replace_on_same_name():
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
 
-    SimulationContext.clear_instance()
+    sim.close()
 
 
 def test_remove_post_visualization_callback_stops_invocation():
@@ -446,7 +446,7 @@ def test_remove_post_visualization_callback_stops_invocation():
 
     cb.assert_not_called()
 
-    SimulationContext.clear_instance()
+    sim.close()
 
 
 def test_reset_callback_registered_before_construction_fires_on_reset():
@@ -466,4 +466,4 @@ def test_reset_callback_registered_before_construction_fires_on_reset():
     cb.assert_called_once()
     SimulationContext.remove_reset_callback("nonexistent")  # must not raise
 
-    SimulationContext.clear_instance()
+    sim.close()

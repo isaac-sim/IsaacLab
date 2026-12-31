@@ -341,7 +341,7 @@ def _is_prim_deletable(prim: Usd.Prim) -> bool:
     )
 
 
-def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
+def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None, stage: Usd.Stage | None = None) -> None:
     """Deletes all prims in the stage without populating the undo command buffer.
 
     The function will delete all prims in the stage that satisfy the predicate. If the predicate
@@ -353,6 +353,7 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
         predicate: A user defined function that takes the USD prim as an argument and
             returns a boolean indicating if the prim should be deleted. If the predicate is None,
             a default predicate will be used that deletes all prims.
+        stage: Stage to clear. Defaults to the current stage.
 
     Example:
         >>> import isaaclab.sim as sim_utils
@@ -373,8 +374,8 @@ def clear_stage(predicate: Callable[[Usd.Prim], bool] | None = None) -> None:
         # a custom predicate must also pass the deletable check
         return (predicate is None or predicate(prim)) and _is_prim_deletable(prim)
 
-    prims = get_all_matching_child_prims("/", _predicate_from_path)
-    delete_prim([prim.GetPath().pathString for prim in prims])
+    prims = get_all_matching_child_prims("/", _predicate_from_path, stage=stage)
+    delete_prim([prim.GetPath().pathString for prim in prims], stage=stage)
 
 
 def get_current_stage(fabric: bool = False) -> Usd.Stage:

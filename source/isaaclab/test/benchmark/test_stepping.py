@@ -62,7 +62,9 @@ def test_profile_physics_steps_times_complete_step_once(monkeypatch, capsys, act
     if pass_class:
         from isaaclab.sim import SimulationContext
 
-        monkeypatch.setattr(SimulationContext, "instance", lambda: SimpleNamespace(backend_manager=manager))
+        monkeypatch.setattr(
+            SimulationContext, "from_stage", lambda stage=None: SimpleNamespace(backend_manager=manager)
+        )
     synchronize = Mock(wraps=wp.synchronize)
     monkeypatch.setattr(wp, "synchronize", synchronize)
 

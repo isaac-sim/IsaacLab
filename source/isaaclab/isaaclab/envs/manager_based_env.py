@@ -20,7 +20,7 @@ from ..sim.utils.stage import use_stage
 from ..utils import validate
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, _apply_deprecated_viewer_cfg
+from .common import VecEnvObs, _apply_deprecated_viewer_cfg, batch_startup_gc
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 from .utils.io_descriptors import (
     _warn_io_descriptors_deprecated,
@@ -99,15 +99,17 @@ class ManagerBasedEnv:
     querying the :attr:`physics_dt` and the :attr:`step_dt` properties respectively.
     """
 
+    @batch_startup_gc()
     def __init__(self, cfg: ManagerBasedEnvCfg, *, sim: SimulationContext | None = None):
         """Initialize the environment.
 
         Args:
             cfg: The configuration object for the environment.
-            sim: Active context prepared with ``cfg.sim``. The environment takes ownership on successful construction.
+            sim: Open simulation prepared with ``cfg.sim``. The environment takes ownership on successful construction.
+                Defaults to None, which creates one.
 
         Raises:
-            RuntimeError: If an unrelated simulation is active or the supplied context does not match the configuration.
+            RuntimeError: If the supplied simulation is closed or was not prepared with ``cfg.sim``.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True
@@ -131,21 +133,16 @@ class ManagerBasedEnv:
         # them to sim.visualizer_cfgs so the scene camera still matches user intent.
         _apply_deprecated_viewer_cfg(self.cfg)
 
-        active = SimulationContext.instance()
-        if sim is None:
-            if active is not None:
-                raise RuntimeError("Simulation context already exists. Cannot create a new one.")
-            self.sim = SimulationContext(cfg.sim)
-        elif sim is not active or sim.cfg is not cfg.sim:
-            raise RuntimeError("Pass the active simulation context prepared with this environment's cfg.sim.")
-        else:
-            self.sim = sim
+        if sim is not None and (sim not in SimulationContext.open_simulations() or sim.cfg is not cfg.sim):
+            raise RuntimeError("Pass an open simulation context prepared with this environment's cfg.sim.")
+        self.sim = SimulationContext(cfg.sim) if sim is None else sim
 
         try:
-            self._init_sim()
+            with use_stage(self.sim.stage):  # Scene entities, events and manager terms read prims
+                self._init_sim()
         except Exception:
             if sim is None:
-                self.sim.clear_instance()
+                self.sim.close()
             raise
         self._is_closed = False
 
@@ -153,7 +150,7 @@ class ManagerBasedEnv:
         """Complete environment initialization after the SimulationContext is created.
 
         Separated from :meth:`__init__` so that the caller can tear down the
-        :class:`SimulationContext` singleton if this method raises.
+        :class:`SimulationContext` if this method raises.
         """
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -184,9 +181,7 @@ class ManagerBasedEnv:
 
         # generate scene
         with Timer("[INFO]: Time taken for scene creation", "scene_creation", activity="Creating scene"):
-            # set the stage context for scene creation steps which use the stage
-            with use_stage(self.sim.stage):
-                self.scene = InteractiveScene(self.cfg.scene, self.sim)
+            self.scene = InteractiveScene(self.cfg.scene, self.sim)
             self.sim.register_interactive_scene(self.scene)
         logger.info(f"Scene manager: {self.scene}")
 
@@ -202,10 +197,7 @@ class ManagerBasedEnv:
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
         with Timer("[INFO]: Time taken for simulation start", "simulation_start", activity="Starting physics"):
-            # since the reset can trigger callbacks which use the stage,
-            # we need to set the stage context here
-            with use_stage(self.sim.stage):
-                self.sim.reset()
+            self.sim.reset()
             # update scene to pre populate data buffers for assets and sensors.
             # this is needed for the observation manager to get valid tensors for initialization.
             # this shouldn't cause an issue since later on, users do a reset over all the environments
@@ -573,8 +565,7 @@ class ManagerBasedEnv:
             del self.recorder_manager
             del self.scene
 
-            # clear callbacks and instance
-            self.sim.clear_instance()
+            self.sim.close()
             # update closing status
             self._is_closed = True
 
