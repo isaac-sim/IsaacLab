@@ -2049,7 +2049,7 @@ def test_declarative_task_observation_layout():
     ("use", "explicit"),
     [
         (
-            mdp2.mdp.joint_pos_rel(robot, scale=2.0, history_length=3),
+            mdp2.mdp.joint_pos_rel(robot, clip=(-1.0, 1.0), scale=2.0, history_length=3),
             mdp2.Observation(
                 mdp2.mdp.joint_pos_rel,
                 inputs={
@@ -2057,6 +2057,7 @@ def test_declarative_task_observation_layout():
                     "default_joint_pos": robot.default_joint_pos,
                     "joint_ids": robot.joints(".*"),
                 },
+                clip=(-1.0, 1.0),
                 scale=2.0,
                 history_length=3,
             ),

@@ -33,6 +33,7 @@ def joint_pos(
     joints: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -41,7 +42,8 @@ def joint_pos(
     Args:
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad or m].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [rad or m] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -67,6 +69,7 @@ def joint_pos_rel(
     joints: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -75,7 +78,8 @@ def joint_pos_rel(
     Args:
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad or m].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [rad or m] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -92,6 +96,7 @@ def joint_vel(
     joints: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -100,7 +105,8 @@ def joint_vel(
     Args:
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad/s or m/s].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [rad/s or m/s] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -126,6 +132,7 @@ def joint_vel_rel(
     joints: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -134,7 +141,8 @@ def joint_vel_rel(
     Args:
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation [rad/s or m/s].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [rad/s or m/s] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -165,6 +173,7 @@ def joint_pos_limit_normalized(
     joints: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -173,7 +182,8 @@ def joint_pos_limit_normalized(
     Args:
         joints: The joints to observe, or an entity for all of its joints.
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -201,6 +211,7 @@ def joint_pos_normalized(
     one: float,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -211,7 +222,8 @@ def joint_pos_normalized(
         zero: Position [rad or m] that maps to 0.
         one: Position [rad or m] that maps to 1.
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -232,14 +244,20 @@ def _root_pos_w(
     shape=("worlds", 3),
 )
 def root_pos_w(
-    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    entity: Entity,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Root position [m] relative to the environment origin.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [m].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [m] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -286,6 +304,7 @@ def root_quat_w(
     make_quat_unique: bool,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -295,7 +314,8 @@ def root_quat_w(
         entity: The entity whose root to observe.
         make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -317,14 +337,20 @@ def _base_lin_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
 
 @typed_term(torch=_base_lin_vel_torch, warp=_base_lin_vel, shape=("worlds", 3))
 def base_lin_vel(
-    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    entity: Entity,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Root linear velocity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [m/s].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [m/s] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -346,14 +372,20 @@ def _base_ang_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
 
 @typed_term(torch=_base_ang_vel_torch, warp=_base_ang_vel, shape=("worlds", 3))
 def base_ang_vel(
-    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    entity: Entity,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Root angular velocity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation [rad/s].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [rad/s] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -381,14 +413,20 @@ def _projected_gravity(
 
 @typed_term(torch=projected_gravity_torch, warp=_projected_gravity, shape=("worlds", 3))
 def projected_gravity(
-    entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    entity: Entity,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """Direction of gravity in the root frame.
 
     Args:
         entity: The entity whose root to observe.
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -418,6 +456,7 @@ def body_incoming_wrench(
     bodies: Entity | SubsetSelector,
     *,
     noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
     scale: float | None = None,
     history_length: int = 0,
 ) -> Observation:
@@ -426,7 +465,8 @@ def body_incoming_wrench(
     Args:
         bodies: The joint wrench sensor's bodies to observe, or the sensor for all of its bodies.
         noise: Noise added to the observation [N or N·m].
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` [N or N·m] to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -476,13 +516,18 @@ def _last_action(world: int, action: int, actions: wp.array2d(dtype=float)) -> f
 
 @typed_term(torch=lambda actions: actions, warp=_last_action, shape=("worlds", "actions"))
 def last_action(
-    *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """The last actions.
 
     Args:
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -497,14 +542,20 @@ def _generated_commands(world: int, element: int, command: wp.array2d(dtype=floa
 
 @typed_term(torch=lambda command: command, warp=_generated_commands, shape=("worlds", "command"))
 def generated_commands(
-    command: FieldSelector, *, noise: UniformNoise | None = None, scale: float | None = None, history_length: int = 0
+    command: FieldSelector,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+    history_length: int = 0,
 ) -> Observation:
     """The value of a command.
 
     Args:
         command: The command, ``mdp2.commands.<name>``.
         noise: Noise added to the observation.
-        scale: Factor applied after the noise.
+        clip: Range ``(low, high)`` to clip to after the noise.
+        scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -522,12 +573,15 @@ def _one_hot_torch(value: torch.Tensor, *, size: int) -> torch.Tensor:
 
 
 @typed_term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
-def one_hot(value: FieldSelector, size: int, *, history_length: int = 0) -> Observation:
+def one_hot(
+    value: FieldSelector, size: int, *, clip: tuple[float, float] | None = None, history_length: int = 0
+) -> Observation:
     """One-hot encoding of an integer per world, all zeros for a value outside ``[0, size)``.
 
     Args:
         value: The integer, such as the subtask that a sequence runs, ``mdp2.progress.stage``.
         size: Number of columns.
+        clip: Range ``(low, high)`` to clip to.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
 
@@ -559,6 +613,7 @@ def image_rgb(
     mean: tuple[float, float, float] = (0.0, 0.0, 0.0),
     std: tuple[float, float, float] = (1.0, 1.0, 1.0),
     *,
+    clip: tuple[float, float] | None = None,
     history_length: int = 0,
 ) -> Observation:
     """A camera's color image as ``(3, height, width)``, scaled to [0, 1] and then normalized per channel.
@@ -569,5 +624,6 @@ def image_rgb(
         image: The image, ``camera.rgb``.
         mean: Mean subtracted from each channel.
         std: Standard deviation that divides each channel.
+        clip: Range ``(low, high)`` to clip to.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
