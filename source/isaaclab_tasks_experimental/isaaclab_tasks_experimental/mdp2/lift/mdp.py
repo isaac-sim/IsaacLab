@@ -579,11 +579,7 @@ def sample_object_point_cloud(asset: RigidObject, num_points: int) -> torch.Tens
 
     from pxr import UsdGeom  # noqa: PLC0415
 
-    from isaaclab.utils.mesh import (  # noqa: PLC0415
-        PRIMITIVE_MESH_TYPES,
-        create_trimesh_from_geom_mesh,
-        create_trimesh_from_geom_shape,
-    )
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape  # noqa: PLC0415
 
     points = torch.zeros(asset.num_instances, num_points, 3, device=asset.device)
     stage = asset.stage
@@ -598,14 +594,13 @@ def sample_object_point_cloud(asset: RigidObject, num_points: int) -> torch.Tens
         root = stage.GetPrimAtPath(source_paths[index])
         root_from_world = xform_cache.GetLocalToWorldTransform(root).GetInverse()
         prims = sim_utils.get_all_matching_child_prims(
-            source_paths[index], lambda prim: prim.GetTypeName() in [*PRIMITIVE_MESH_TYPES, "Mesh"], stage=stage
+            source_paths[index], lambda prim: prim.GetTypeName() in PRIMITIVE_MESH_TYPES, stage=stage
         )
 
         # Sample each shape, then thin the samples of all shapes together.
         samples = []
         for prim in prims:
-            is_mesh = prim.GetTypeName() == "Mesh"
-            mesh = create_trimesh_from_geom_mesh(prim) if is_mesh else create_trimesh_from_geom_shape(prim)
+            mesh = create_trimesh_from_geom_shape(prim)
             surface, _ = trimesh.sample.sample_surface(mesh, 2 * num_points)
             surface = torch.from_numpy(surface.astype(np.float32))
             surface = surface[_farthest_points(surface, num_points)]

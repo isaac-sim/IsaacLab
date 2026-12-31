@@ -40,7 +40,7 @@ def create_trimesh_from_geom_mesh(mesh_prim: Usd.Prim) -> trimesh.Trimesh:
 
 
 def create_trimesh_from_geom_shape(prim: Usd.Prim) -> trimesh.Trimesh:
-    """Converts a primitive object to a trimesh.
+    """Convert a USD mesh or geometric primitive to a Trimesh in its local coordinates.
 
     Args:
         prim: The prim that should be converted to a trimesh.
@@ -51,12 +51,12 @@ def create_trimesh_from_geom_shape(prim: Usd.Prim) -> trimesh.Trimesh:
         Prim transforms are not applied.
 
     Raises:
-        ValueError: If the prim is not a supported primitive. Check PRIMITIVE_MESH_TYPES for supported primitives.
+        ValueError: If the prim type is not in :data:`PRIMITIVE_MESH_TYPES`.
     """
-    if prim.GetTypeName() not in PRIMITIVE_MESH_TYPES:
-        raise ValueError(f"Prim at path '{prim.GetPath()}' is not a primitive mesh. Cannot convert to trimesh.")
-
-    return _MESH_CONVERTERS_CALLBACKS[prim.GetTypeName()](prim)
+    converter = _MESH_CONVERTERS.get(prim.GetTypeName())
+    if converter is None:
+        raise ValueError(f"Cannot convert USD type '{prim.GetTypeName()}' at '{prim.GetPath()}' to a Trimesh.")
+    return converter(prim)
 
 
 def convert_faces_to_triangles(faces: np.ndarray, point_counts: np.ndarray) -> np.ndarray:
@@ -136,14 +136,15 @@ def _create_cone_trimesh(prim: Usd.Prim) -> trimesh.Trimesh:
     return _align_length_axis(mesh, prim.GetAttribute("axis").Get())
 
 
-_MESH_CONVERTERS_CALLBACKS: dict[str, Callable[[Usd.Prim], trimesh.Trimesh]] = {
+_MESH_CONVERTERS: dict[str, Callable[[Usd.Prim], trimesh.Trimesh]] = {
     "Plane": _create_plane_trimesh,
     "Cube": _create_cube_trimesh,
     "Sphere": _create_sphere_trimesh,
     "Cylinder": _create_cylinder_trimesh,
     "Capsule": _create_capsule_trimesh,
     "Cone": _create_cone_trimesh,
+    "Mesh": create_trimesh_from_geom_mesh,
 }
 
-PRIMITIVE_MESH_TYPES = list(_MESH_CONVERTERS_CALLBACKS.keys())
-"""List of supported primitive mesh types that can be converted to a trimesh."""
+PRIMITIVE_MESH_TYPES = list(_MESH_CONVERTERS)
+"""USD prim types supported by :func:`create_trimesh_from_geom_shape`."""

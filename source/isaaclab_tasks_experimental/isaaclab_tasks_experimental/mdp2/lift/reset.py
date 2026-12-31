@@ -161,14 +161,10 @@ def _collision_meshes(root_prim: Usd.Prim, frame_of: Callable[[Usd.Prim], tuple[
 
     from pxr import UsdPhysics  # noqa: PLC0415
 
-    from isaaclab.utils.mesh import (  # noqa: PLC0415
-        PRIMITIVE_MESH_TYPES,
-        create_trimesh_from_geom_mesh,
-        create_trimesh_from_geom_shape,
-    )
+    from isaaclab.utils.mesh import PRIMITIVE_MESH_TYPES, create_trimesh_from_geom_shape  # noqa: PLC0415
 
     def collides(prim: Usd.Prim) -> bool:
-        if prim.GetTypeName() not in [*PRIMITIVE_MESH_TYPES, "Mesh"] or not prim.HasAPI(UsdPhysics.CollisionAPI):
+        if prim.GetTypeName() not in PRIMITIVE_MESH_TYPES or not prim.HasAPI(UsdPhysics.CollisionAPI):
             return False
         return UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
 
@@ -179,8 +175,7 @@ def _collision_meshes(root_prim: Usd.Prim, frame_of: Callable[[Usd.Prim], tuple[
             continue
         owner, frame_prim = frame
 
-        is_mesh = prim.GetTypeName() == "Mesh"
-        mesh = create_trimesh_from_geom_mesh(prim) if is_mesh else create_trimesh_from_geom_shape(prim)
+        mesh = create_trimesh_from_geom_shape(prim)
         mesh.apply_scale(sim_utils.resolve_prim_scale(prim))
         position, quat = sim_utils.resolve_prim_pose(prim, frame_prim)
         transform = trimesh.transformations.quaternion_matrix([quat[3], quat[0], quat[1], quat[2]])

@@ -23,7 +23,7 @@ from isaaclab.markers import VisualizationMarkers
 from isaaclab.sensors.camera import Camera
 from isaaclab.sensors.sensor_base import SensorBase
 from isaaclab.utils.math import quat_apply, quat_inv
-from isaaclab.utils.mesh import create_trimesh_from_geom_mesh
+from isaaclab.utils.mesh import create_trimesh_from_geom_shape
 
 from .visuotactile_render import GelsightRender
 from .visuotactile_sensor_data import VisuoTactileSensorData
@@ -772,7 +772,7 @@ def sample_tactile_grid(elastomer: Usd.Prim, cfg: VisuoTactileSensorCfg) -> tupl
     scale = np.linalg.norm(axes, axis=1)
 
     # In mesh coordinates the dome shifts the center of mass toward the contact face.
-    mesh = create_trimesh_from_geom_mesh(visual)
+    mesh = create_trimesh_from_geom_shape(visual)
     center = mesh.bounds.mean(axis=0)
     extents = mesh.extents * scale
     slim_axis = extents.argmin()
