@@ -217,31 +217,22 @@ def test_shutdown_signal_stays_owned_until_xr_drain_finishes(entry_namespace, ru
         signal.signal(signal.SIGINT, original)
 
 
-@pytest.mark.parametrize("new_context,drain_failed", [(True, False), (False, False), (True, True)])
-def test_partial_construction_cleans_only_the_new_context(
-    monkeypatch, entry_namespace, runtime_namespace, new_context, drain_failed
-):
-    """Failed env construction is cleaned after the XR drain, even a failed one; a preexisting context survives."""
+def test_failed_construction_drains_xr_before_launch_cleanup(entry_namespace, runtime_namespace):
+    """A drain failure preserves the original error and the launch still releases the simulation."""
     from isaaclab.app import launch_simulation
-    from isaaclab.physics import PhysicsCfg
-    from isaaclab.sim import SimulationContext
+    from isaaclab.sim import SimulationCfg, SimulationContext
 
-    previous, new = Mock(), Mock()
-    simulations = [previous]
-    new.close.side_effect = lambda: simulations.remove(new)
-    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
-    xr = SimpleNamespace(close=Mock(side_effect=RuntimeError("drain failed") if drain_failed else None))
+    xr = SimpleNamespace(close=Mock(side_effect=RuntimeError("drain failed")))
+
     failure = RuntimeError("environment construction failed")
-    with pytest.raises(RuntimeError) as caught:
-        with launch_simulation(PhysicsCfg()):
-            if new_context:
-                simulations.append(new)
+    with launch_simulation(SimulationCfg(device="cpu")) as cfg:
+        sim = SimulationContext(cfg)
+        with pytest.raises(RuntimeError) as caught:
             try:
                 raise failure
             finally:
-                runtime_namespace["close_teleop_resources"](
-                    None, entry_namespace["OvxrPresentation"](xr), {}, previous_simulations=(previous,)
-                )
+                runtime_namespace["close_teleop_resources"](None, entry_namespace["OvxrPresentation"](xr), {})
+        assert SimulationContext.from_stage(sim.stage) is sim
     assert caught.value is failure
-    assert new.close.call_count == int(new_context)
-    assert simulations == [previous]
+    assert any("drain failed" in note for note in failure.__notes__)
+    assert not sim.stage
