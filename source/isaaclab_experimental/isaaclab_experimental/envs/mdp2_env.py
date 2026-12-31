@@ -364,26 +364,28 @@ class MDP2Env:
 
     @torch.inference_mode(False)
     def _switch(self) -> None:
-        """Become the environment of the recomposed config, once it is built, or raise and stay as is."""
+        """Take over what the environment of the recomposed config built, or raise and stay as is."""
         (_, at), build = self._edit, self._next or self._build_next()
         try:
             new = build.result()
         finally:
             self._edit = self._next = None
+        old = copy.copy(self)
         try:
             wp.synchronize_device(self.device)  # The last step may still replay the graphs that closing releases
             self._carry_over(new, at)
+            new._posted = self._posted
+            self.__dict__.update(new.__dict__)  # Attributes that others set, such as Gym's spec, stay
+            # The step's work and the external workers call back into this environment, not the one that built them.
+            self._external = mdp2.external_workers(self.mdp, self.state, idle=self._idle, post=self.post)
+            self._work = self._step_work()
         except Exception:
+            self.__dict__ = old.__dict__
             new.close()
             raise
-        self.close(collect=False)  # A collection takes longer than the rest of the switch
+        old.close(collect=False)  # A collection takes longer than the rest of the switch
         if stage_utils.get_current_stage() is None:  # The old stage was the current one
-            stage_utils._context.stage = new.sim.stage
-        new._posted = self._posted
-        # Both objects share their attributes, so what the new environment bound to itself, such as its captured work
-        # and external workers, acts on this one. Attributes that others set, such as Gym's spec, stay.
-        new.__dict__ = {**self.__dict__, **new.__dict__}
-        self.__dict__ = new.__dict__
+            stage_utils._context.stage = self.sim.stage
 
     def _carry_over(self, new: MDP2Env, at: Literal["step", "reset"]) -> None:
         """Write the state of the scene and the MDP to another environment."""
@@ -949,22 +951,19 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         if not self._images or self.common_step_counter - self._image_step < self.cfg.image_interval:
             return {}
         self._image_step = self.common_step_counter
-        return {tag: image() for tag, image in self._images.items()}
+        images = {}
+        for tag, (camera, image_view) in self._images.items():
+            if camera not in self._cameras:  # The step does not render it
+                camera.update(self.step_dt, force_recompute=True)
+            images[tag] = wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
+        return images
 
-    def _camera_image(self, view: ImageViewCfg) -> Callable[[], torch.Tensor]:
-        """Return the function that composes the tiles of a scene camera's worlds. A camera that the step does not
-        render renders when it is read."""
+    def _camera_image(self, view: ImageViewCfg) -> tuple[Camera, Any]:
+        """Return a scene camera and the image view that composes the tiles of its worlds."""
         camera = self.scene.sensors.get(view.source) if isinstance(view.source, str) else None
         if not isinstance(camera, Camera):
             raise ValueError(f"Image views read scene cameras; {view.source!r} is not one.")
-        image_view = self.sim.get_or_create_backend(view, camera=camera)
-
-        def read() -> torch.Tensor:
-            if camera not in self._cameras:
-                camera.update(self.step_dt, force_recompute=True)
-            return wp.to_torch(image_view.read(self.sim.get_physics_step_count()))[..., :3]
-
-        return read
+        return camera, self.sim.get_or_create_backend(view, camera=camera)
 
     @property
     def episodes_completed(self) -> int:

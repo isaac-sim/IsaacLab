@@ -1592,7 +1592,8 @@ def test_external_action_waits_before_the_captured_physics():
 
 
 def test_recompose_switches_to_another_scene_and_task_while_stepping():
-    """A config built on a worker takes over mid-episode; one queued for a reset waits for the full reset."""
+    """A config built on a worker takes over mid-episode, after one that the switch rejects; one queued for a reset
+    waits for the full reset."""
     cfg = cartpole_cfg()
     cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
@@ -1605,9 +1606,9 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping():
     def joint_state(env):
         return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
 
-    started = []  # The joint state that each step of the new config starts from
+    started = []  # The environment and joint state that each step of the new config starts from
     edited = copy.copy(cfg)
-    edited.step = [Stage(lambda env: started.append(joint_state(env)), capturable=False), *cfg.step]
+    edited.step = [Stage(lambda stepped: started.append((stepped, joint_state(stepped))), capturable=False), *cfg.step]
     edited.scene = copy.copy(cfg.scene)
     edited.scene.cube = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
@@ -1625,18 +1626,27 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping():
     )
     edited.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
 
+    wider = copy.copy(cfg)
+    pole_effort = mdp2.DirectAction(robot.joint_effort_target, subset=pole)
+    wider.task = mdp2.compose(cfg.task, mdp2.TaskCfg(actions={"pole_effort": pole_effort}))
+
     env = MDP2RLEnv(cfg)
     try:
         actions = torch.zeros(NUM_ENVS, 1, device=env.device)
         env.reset(seed=7)
-        env.recompose(edited, at="step")
+        env.recompose(wider, at="step")
         deadline = time.monotonic() + 60.0
+        with pytest.raises(ValueError, match="width of the actions"):
+            while time.monotonic() < deadline:
+                env.step(actions)
+
+        env.recompose(edited, at="step")
         while env.cfg is not edited:
             assert time.monotonic() < deadline
             expected, length = joint_state(env), env.episode_length_buf.clone()
             _, _, terminated, truncated, _ = env.step(actions)
         assert SimulationContext.from_stage() is env.sim
-        assert torch.equal(started[0], expected)
+        assert started[0][0] is env and torch.equal(started[0][1], expected)
         assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
         assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
 
