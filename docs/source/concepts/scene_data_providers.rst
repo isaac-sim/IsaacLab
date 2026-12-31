@@ -18,11 +18,9 @@ context:
 
 .. code-block:: python
 
-   from isaaclab.sim import SimulationContext
-
-   # The SimulationContext owns the active provider; consumers fetch it instead of
+   # The SimulationContext owns the provider; consumers fetch it instead of
    # constructing one directly.
-   provider = SimulationContext.instance().get_scene_data_provider()
+   provider = env.sim.get_scene_data_provider()
 
 Architecture
 ------------

@@ -16,7 +16,7 @@ from isaaclab_experimental.mdp2.mdp.observations import projected_gravity_b, pro
 
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.string import resolve_matching_names_values
-from isaaclab.utils.warp.math import yaw_from_quat
+from isaaclab.utils.warp.math import euler_xyz_from_quat
 
 
 @wp.func
@@ -38,15 +38,13 @@ base_height = Term(torch=lambda root_link_pose_w: root_link_pose_w[:, 2], warp=_
 @wp.func
 def _base_yaw_roll(world: int, axis: int, root_link_pose_w: wp.array(dtype=wp.transformf)) -> float:
     quat = wp.transform_get_rotation(root_link_pose_w[world])
-    if axis == 0:
-        return _wrap_to_pi(yaw_from_quat(quat))
-    x, y, z, w = quat[0], quat[1], quat[2], quat[3]
-    return _wrap_to_pi(wp.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)))
+    angles = euler_xyz_from_quat(quat)
+    return angles[2] if axis == 0 else angles[0]
 
 
 def _base_yaw_roll_torch(root_link_pose_w: torch.Tensor) -> torch.Tensor:
     roll, _, yaw = math_utils.euler_xyz_from_quat(root_link_pose_w[:, 3:7])
-    return math_utils.wrap_to_pi(torch.stack((yaw, roll), dim=1))
+    return torch.stack((yaw, roll), dim=1)
 
 
 base_yaw_roll = Term(torch=_base_yaw_roll_torch, warp=_base_yaw_roll, shape=("worlds", 2))
@@ -77,7 +75,7 @@ def _base_angle_to_target(
 ) -> float:
     pose = root_link_pose_w[world]
     delta = _target_delta(pose, env_origins[world], target_x, target_y)
-    return _wrap_to_pi(wp.atan2(delta[1], delta[0]) - yaw_from_quat(wp.transform_get_rotation(pose)))
+    return _wrap_to_pi(wp.atan2(delta[1], delta[0]) - euler_xyz_from_quat(wp.transform_get_rotation(pose))[2])
 
 
 def _base_angle_to_target_torch(

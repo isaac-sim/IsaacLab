@@ -5,10 +5,12 @@
 
 """Tests for MDP2RLEnv on a headless Newton Cartpole, built from a local USD file."""
 
+import copy
 import importlib.util
 import math
 import sys
 import threading
+import time
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -43,10 +45,10 @@ from isaaclab.actuators import (
     RemotizedPDActuatorCfg,
 )
 from isaaclab.actuators.newton import read_group_parameter
-from isaaclab.assets import ArticulationCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
@@ -1585,5 +1587,124 @@ def test_external_action_waits_before_the_captured_physics():
         assert (env.state.actions.torch == 0.5).all()  # The last action is the device's, as a policy's would be
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
+    finally:
+        env.close()
+
+
+def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch):
+    """A config built on a worker takes over mid-episode, also after a switch that failed; one queued for a reset
+    waits for the full reset."""
+    cfg = cartpole_cfg()
+    cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
+    # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
+    cfg.scene.scanner = RayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/cart",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.5, size=(0.5, 0.5)),
+        mesh_prim_paths=["/World/ground"],
+    )
+
+    def joint_state(env):
+        return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
+
+    started = []  # The environment and joint state that each step of the new config starts from
+    edited = copy.copy(cfg)
+    edited.step = [Stage(lambda stepped: started.append((stepped, joint_state(stepped))), capturable=False), *cfg.step]
+    edited.scene = copy.copy(cfg.scene)
+    edited.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 3.0)),
+    )
+    height = mdp2.Reward(
+        mdp.base_height_l2,
+        inputs={"root_link_pose_w": mdp2.Entity("cube").root_link_pose_w},
+        params={"target_height": 0.0},
+    )
+    edited.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
+
+    step_work = MDP2RLEnv._step_work
+
+    def fail_to_bind(self):
+        if self is env:
+            raise RuntimeError("binding failed")
+        return step_work(self)
+
+    env = MDP2RLEnv(cfg)
+    try:
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.reset(seed=7)
+        deadline = time.monotonic() + 60.0
+        with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="binding failed"):
+            patch.setattr(MDP2RLEnv, "_step_work", fail_to_bind)
+            env.recompose(edited, at="step")
+            while time.monotonic() < deadline:
+                env.step(actions)
+        assert SimulationContext.open_simulations() == (env.sim,)
+
+        env.recompose(edited, at="step")
+        while env.cfg is not edited:
+            assert time.monotonic() < deadline
+            expected, length = joint_state(env), env.episode_length_buf.clone()
+            _, _, terminated, truncated, _ = env.step(actions)
+        assert SimulationContext.from_stage() is env.sim
+        assert started[0][0] is env and torch.equal(started[0][1], expected)
+        assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
+        assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
+
+        env.recompose(cfg, at="reset")
+        for _ in range(3):
+            env.step(actions)
+        assert env.cfg is edited
+        env.reset()
+        assert env.cfg is cfg and "cube" not in env.scene.rigid_objects
+        for _ in range(3):
+            env.step(actions)
+        assert env.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_recompose_keeps_what_the_new_config_starts_differently():
+    """A moved object and its new mass take effect, while an unchanged object and the gravity reached go on."""
+    cfg = cartpole_cfg()
+    cfg.scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 50.0)),
+    )
+    cfg.scene.falling = cfg.scene.cube.replace(prim_path="{ENV_REGEX_NS}/Falling")
+    cube = mdp2.Entity("cube")
+    cfg.task.events["double_mass"] = mdp2.Event(
+        mdp.randomize_rigid_body_mass,
+        inputs={"asset": cube, "body_ids": cube.bodies(".*")},
+        params={"mass_distribution_params": (2.0, 2.0), "operation": "scale"},
+    )
+    edited = copy.deepcopy(cfg)
+    edited.scene.cube.init_state.pos = (0.0, 0.0, 20.0)
+    edited.scene.cube.spawn.mass_props.mass = 5.0
+
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        env.scene_data.data("scene", "gravity_w").torch[:, 2] = -1.0  # As a curriculum does
+        env.scene_data.commit(env._all_envs.warp, [mdp2.FieldSelector("scene", "gravity_w")])
+        for _ in range(5):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        falling = env.scene["falling"].data.root_link_pose_w.torch.clone()
+
+        env.recompose(edited, at="reset")
+        env.reset()
+        assert (env.scene["cube"].data.root_link_pose_w.torch[:, 2] == 20.0).all()
+        assert (env.scene["cube"].data.body_mass.torch == 10.0).all()
+        torch.testing.assert_close(env.scene["falling"].data.root_link_pose_w.torch, falling)
+        assert (env.scene["cube"].data.GRAVITY_VEC_W.torch[:, 2] == -1.0).all()
     finally:
         env.close()

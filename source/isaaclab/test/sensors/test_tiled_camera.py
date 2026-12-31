@@ -81,7 +81,7 @@ def setup_camera(device) -> tuple[sim_utils.SimulationContext, CameraCfg, float]
     # Teardown
     del scene
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))

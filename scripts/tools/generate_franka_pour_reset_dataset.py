@@ -626,10 +626,9 @@ class _Generator:
             NewtonIKSolverCfg,
         )
 
-        import isaaclab.sim as sim_utils
         from isaaclab import cloner
 
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = self.env.sim.get_clone_plan()
         sources = cloner.path.get_asset_prototype_paths(plan)
         asset_ids = cloner.path.get_asset_prototypes(plan, self.env._robot.cfg.prim_path)
         source_path = next(sources[index] for index in asset_ids if sources[index] is not None)

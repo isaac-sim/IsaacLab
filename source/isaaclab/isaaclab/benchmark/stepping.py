@@ -127,7 +127,7 @@ def profile_physics_steps(
             DeprecationWarning,
             stacklevel=3,
         )
-        backend_manager = SimulationContext.instance().backend_manager
+        backend_manager = SimulationContext.from_stage().backend_manager
     step = backend_manager.step
     missing = object()
     original = vars(backend_manager).get("step", missing)

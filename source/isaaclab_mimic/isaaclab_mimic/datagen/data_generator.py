@@ -5,10 +5,12 @@
 
 """Base class for data generator."""
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
-import copy
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 from isaaclab.envs import (
     ManagerBasedRLMimicEnv,
     MimicEnvCfg,
+    SubTaskConstraintConfig,
     SubTaskConstraintCoordinationScheme,
     SubTaskConstraintType,
 )
@@ -43,105 +46,37 @@ async def _optional_lock(lock):
         yield
 
 
-def transform_source_data_segment_using_delta_object_pose(
-    src_eef_poses: torch.Tensor,
-    delta_obj_pose: torch.Tensor,
-) -> torch.Tensor:
-    """
-    Transform a source data segment (object-centric subtask segment from source demonstration) using
-    a delta object pose.
+@dataclass
+class _Coordination:
+    """One source segment and rigid transform shared by a pair for one generation attempt."""
 
-    Args:
-        src_eef_poses: pose sequence (shape [T, 4, 4]) for the sequence of end effector control poses
-            from the source demonstration
-        delta_obj_pose: 4x4 delta object pose
-
-    Returns:
-        transformed_eef_poses: transformed pose sequence (shape [T, 4, 4])
-    """
-    return PoseUtils.pose_in_A_to_pose_in_B(
-        pose_in_A=src_eef_poses,
-        pose_A_in_B=delta_obj_pose[None],
-    )
-
-
-def transform_source_data_segment_using_object_pose(
-    obj_pose: torch.Tensor,
-    src_eef_poses: torch.Tensor,
-    src_obj_pose: torch.Tensor,
-) -> torch.Tensor:
-    """
-    Transform a source data segment (object-centric subtask segment from source demonstration) such that
-    the relative poses between the target eef pose frame and the object frame are preserved. Recall that
-    each object-centric subtask segment corresponds to one object, and consists of a sequence of
-    target eef poses.
-
-    Args:
-        obj_pose: 4x4 object pose in current scene
-        src_eef_poses: pose sequence (shape [T, 4, 4]) for the sequence of end effector control poses
-            from the source demonstration
-        src_obj_pose: 4x4 object pose from the source demonstration
-
-    Returns:
-        transformed_eef_poses: transformed pose sequence (shape [T, 4, 4])
-    """
-
-    # Transform source end effector poses to be relative to source object frame
-    src_eef_poses_rel_obj = PoseUtils.pose_in_A_to_pose_in_B(
-        pose_in_A=src_eef_poses,
-        pose_A_in_B=PoseUtils.pose_inv(src_obj_pose[None]),
-    )
-
-    # Apply relative poses to current object frame to obtain new target eef poses
-    transformed_eef_poses = PoseUtils.pose_in_A_to_pose_in_B(
-        pose_in_A=src_eef_poses_rel_obj,
-        pose_A_in_B=obj_pose[None],
-    )
-    return transformed_eef_poses
+    cfg: SubTaskConstraintConfig
+    demo: int | None = None
+    transform: torch.Tensor | None = None
+    segments: dict[tuple[str, int], slice] | None = None
+    synchronous_steps: int = 0
 
 
 def get_delta_pose_with_scheme(
-    src_obj_pose: torch.Tensor,
-    cur_obj_pose: torch.Tensor,
-    task_constraint: dict,
+    src_obj_pose: torch.Tensor, cur_obj_pose: torch.Tensor | None, cfg: SubTaskConstraintConfig
 ) -> torch.Tensor:
-    """
-    Get the delta pose with the given coordination scheme.
-
-    Args:
-        src_obj_pose: 4x4 object pose in source scene
-        cur_obj_pose: 4x4 object pose in current scene
-        task_constraint: task constraint dictionary
-
-    Returns:
-        delta_pose: 4x4 delta pose
-    """
-    coord_transform_scheme = task_constraint["coordination_scheme"]
-    device = src_obj_pose.device
-    if coord_transform_scheme == SubTaskConstraintCoordinationScheme.TRANSFORM:
-        delta_pose = PoseUtils.get_delta_object_pose(cur_obj_pose, src_obj_pose)
-        # add noise to delta pose position
-    elif coord_transform_scheme == SubTaskConstraintCoordinationScheme.TRANSLATE:
-        delta_pose = torch.eye(4, device=device)
-        delta_pose[:3, 3] = cur_obj_pose[:3, 3] - src_obj_pose[:3, 3]
-    elif coord_transform_scheme == SubTaskConstraintCoordinationScheme.REPLAY:
-        delta_pose = torch.eye(4, device=device)
+    """Compute the shared source-to-scene transform, including one draw of the configured noise."""
+    if cfg.coordination_scheme == SubTaskConstraintCoordinationScheme.TRANSFORM:
+        delta = cur_obj_pose @ PoseUtils.pose_inv(src_obj_pose)
     else:
-        raise ValueError(
-            f"coordination coord_transform_scheme {coord_transform_scheme} not supported, only"
-            f" {[e.value for e in SubTaskConstraintCoordinationScheme]} are supported"
-        )
+        delta = torch.eye(4, device=src_obj_pose.device, dtype=src_obj_pose.dtype)
+        if cfg.coordination_scheme == SubTaskConstraintCoordinationScheme.TRANSLATE:
+            delta[:3, 3] = cur_obj_pose[:3, 3] - src_obj_pose[:3, 3]
 
-    pos_noise_scale = task_constraint["coordination_scheme_pos_noise_scale"]
-    rot_noise_scale = task_constraint["coordination_scheme_rot_noise_scale"]
-    if pos_noise_scale != 0.0 or rot_noise_scale != 0.0:
-        pos = delta_pose[:3, 3]
-        rot = delta_pose[:3, :3]
-        pos_new, rot_new = PoseUtils.add_uniform_noise_to_pose(pos, rot, pos_noise_scale, rot_noise_scale)
-        delta_pose = torch.eye(4, device=device)
-        delta_pose[:3, 3] = pos_new
-        delta_pose[:3, :3] = rot_new
-    return delta_pose
+    pos = cfg.coordination_scheme_pos_noise_scale
+    rot = cfg.coordination_scheme_rot_noise_scale
+    if pos:
+        delta[:3, 3] += PoseUtils.sample_uniform(-pos, pos, (3,), device=delta.device)
+    if rot:
+        angles = PoseUtils.sample_uniform(-rot, rot, (3,), device=delta.device)
+        noise = PoseUtils.matrix_from_quat(PoseUtils.quat_from_euler_xyz(*angles))
+        delta[:3, :3] = noise.to(delta.dtype) @ delta[:3, :3]
+    return delta
 
 
 class DataGenerator:
@@ -337,7 +272,7 @@ class DataGenerator:
         eef_name: str,
         subtask_ind: int,
         all_randomized_subtask_boundaries: dict,
-        runtime_subtask_constraints_dict: dict,
+        coordination: _Coordination | None,
         selected_src_demo_inds: dict,
     ) -> WaypointTrajectory:
         """Build a transformed waypoint trajectory for a single subtask of an end-effector.
@@ -348,194 +283,99 @@ class DataGenerator:
         from the robot pose instead of the first target), applies an object/coordination
         based transform to the pose sequence, and returns the result as a `WaypointTrajectory`.
 
-        Selection and transforms:
-
-        - Source demo selection is controlled by `SubTaskConfig.selection_strategy` (and kwargs) and by
-          `datagen_config.generation_select_src_per_subtask` / `generation_select_src_per_arm`.
-        - For coordination constraints, the method reuses/sets the selected source demo ID across
-          concurrent subtasks, computes `synchronous_steps`, and stores the pose `transform` used
-          to ensure consistent relative motion between tasks.
-        - Pose transforms are computed either from object poses (`object_ref`) or via a delta pose
-          provided by a concurrent task/coordination scheme.
-
-
         Args:
             env_id: Environment index used to query current robot/object poses.
             eef_name: End-effector key whose subtask trajectory is being generated.
             subtask_ind: Index of the subtask within `subtask_configs[eef_name]`.
             all_randomized_subtask_boundaries: For each EEF, an array of per-demo
                 randomized (start, end) indices for every subtask.
-            runtime_subtask_constraints_dict: In/out dictionary carrying runtime fields
-                for constraints (e.g., selected source ID, delta transform, synchronous steps).
+            coordination: Shared source and transform for a coordinated pair, if any.
             selected_src_demo_inds: Per-EEF mapping for the currently selected source demo index
                 (may be reused across arms if configured).
 
         Returns:
             WaypointTrajectory: The transformed trajectory for the selected subtask segment.
         """
-        subtask_configs = self.env_cfg.subtask_configs[eef_name]
-        # name of object for this subtask
-        subtask_object_name = self.env_cfg.subtask_configs[eef_name][subtask_ind].object_ref
-        subtask_object_pose = (
-            self.env.get_object_poses(env_ids=[env_id])[subtask_object_name][0]
-            if (subtask_object_name is not None)
-            else None
-        )
-
+        key = (eef_name, subtask_ind)
+        subtask = self.env_cfg.subtask_configs[eef_name][subtask_ind]
+        datagen = self.env_cfg.datagen_config
         is_first_subtask = subtask_ind == 0
-
-        need_source_demo_selection = is_first_subtask or self.env_cfg.datagen_config.generation_select_src_per_subtask
-
-        if not self.env_cfg.datagen_config.generation_select_src_per_arm:
-            need_source_demo_selection = need_source_demo_selection and selected_src_demo_inds[eef_name] is None
-
-        use_delta_transform = None
-        coord_transform_scheme = None
-        if (eef_name, subtask_ind) in runtime_subtask_constraints_dict:
-            if runtime_subtask_constraints_dict[(eef_name, subtask_ind)]["type"] == SubTaskConstraintType.COORDINATION:
-                # Avoid selecting source demo if it has already been selected by the concurrent task
-                concurrent_task_spec_key = runtime_subtask_constraints_dict[(eef_name, subtask_ind)][
-                    "concurrent_task_spec_key"
-                ]
-                concurrent_subtask_ind = runtime_subtask_constraints_dict[(eef_name, subtask_ind)][
-                    "concurrent_subtask_ind"
-                ]
-                concurrent_selected_src_ind = runtime_subtask_constraints_dict[
-                    (concurrent_task_spec_key, concurrent_subtask_ind)
-                ]["selected_src_demo_ind"]
-                if concurrent_selected_src_ind is not None:
-                    # The concurrent task has started, so we should use the same source demo
-                    selected_src_demo_inds[eef_name] = concurrent_selected_src_ind
-                    need_source_demo_selection = False
-                    # This transform is set at after the first data generation iteration/first
-                    # run of the main while loop
-                    use_delta_transform = runtime_subtask_constraints_dict[
-                        (concurrent_task_spec_key, concurrent_subtask_ind)
-                    ]["transform"]
-                else:
-                    assert "transform" not in runtime_subtask_constraints_dict[(eef_name, subtask_ind)], (
-                        "transform should not be set for concurrent task"
-                    )
-                    # Need to transform demo according to scheme
-                    coord_transform_scheme = runtime_subtask_constraints_dict[(eef_name, subtask_ind)][
-                        "coordination_scheme"
-                    ]
-                    if coord_transform_scheme != SubTaskConstraintCoordinationScheme.REPLAY:
-                        assert subtask_object_name is not None, (
-                            f"object reference should not be None for {coord_transform_scheme} coordination scheme"
-                        )
-
-        if need_source_demo_selection:
-            selected_src_demo_inds[eef_name] = self.select_source_demo(
+        obj = subtask.object_ref
+        needs_object = obj and (coordination is None or coordination.demo is None)
+        object_poses = self.env.get_object_poses(env_ids=[env_id]) if needs_object else {}
+        demo = selected_src_demo_inds[eef_name]
+        if coordination is not None and coordination.demo is not None:
+            demo = coordination.demo
+        elif demo is None or (datagen.generation_select_src_per_arm and datagen.generation_select_src_per_subtask):
+            demo = self.select_source_demo(
                 eef_name=eef_name,
                 eef_pose=self.env.get_robot_eef_pose(env_ids=[env_id], eef_name=eef_name)[0],
-                object_pose=subtask_object_pose,
+                object_pose=object_poses[obj][0] if obj else None,
                 src_demo_current_subtask_boundaries=all_randomized_subtask_boundaries[eef_name][:, subtask_ind],
-                subtask_object_name=subtask_object_name,
-                selection_strategy_name=self.env_cfg.subtask_configs[eef_name][subtask_ind].selection_strategy,
-                selection_strategy_kwargs=self.env_cfg.subtask_configs[eef_name][subtask_ind].selection_strategy_kwargs,
+                subtask_object_name=subtask.object_ref,
+                selection_strategy_name=subtask.selection_strategy,
+                selection_strategy_kwargs=subtask.selection_strategy_kwargs,
             )
+            if not datagen.generation_select_src_per_arm:
+                selected_src_demo_inds.update(dict.fromkeys(self.env_cfg.subtask_configs, demo))
+        selected_src_demo_inds[eef_name] = demo
+        source = self.src_demo_datagen_info_pool.datagen_infos[demo]
+        if coordination is None:
+            segment = slice(*all_randomized_subtask_boundaries[eef_name][demo, subtask_ind])
+        else:
+            if coordination.demo is None:
+                # Keep both slices fixed even if the demonstration pool grows while the other arm approaches.
+                coordination.demo = demo
+                coordination.segments = {
+                    (name, index): slice(*all_randomized_subtask_boundaries[name][demo, index])
+                    for name, index in coordination.cfg.eef_subtask_constraint_tuple
+                }
+                coordination.synchronous_steps = min(s.stop - s.start for s in coordination.segments.values())
+            segment = coordination.segments[key]
 
-        assert selected_src_demo_inds[eef_name] is not None
-        selected_src_demo_ind = selected_src_demo_inds[eef_name]
+        src_subtask_target_poses = source.target_eef_pose[eef_name][segment]
+        src_subtask_gripper_actions = source.gripper_action[eef_name][segment]
 
-        if not self.env_cfg.datagen_config.generation_select_src_per_arm and need_source_demo_selection:
-            for itrated_eef_name in self.env_cfg.subtask_configs.keys():
-                selected_src_demo_inds[itrated_eef_name] = selected_src_demo_ind
-
-        # Selected subtask segment time indices
-        selected_src_subtask_boundary = all_randomized_subtask_boundaries[eef_name][selected_src_demo_ind, subtask_ind]
-
-        if (eef_name, subtask_ind) in runtime_subtask_constraints_dict:
-            if runtime_subtask_constraints_dict[(eef_name, subtask_ind)]["type"] == SubTaskConstraintType.COORDINATION:
-                # Store selected source demo ind for concurrent task
-                runtime_subtask_constraints_dict[(eef_name, subtask_ind)]["selected_src_demo_ind"] = (
-                    selected_src_demo_ind
-                )
-                concurrent_task_spec_key = runtime_subtask_constraints_dict[(eef_name, subtask_ind)][
-                    "concurrent_task_spec_key"
-                ]
-                concurrent_subtask_ind = runtime_subtask_constraints_dict[(eef_name, subtask_ind)][
-                    "concurrent_subtask_ind"
-                ]
-                concurrent_src_subtask_inds = all_randomized_subtask_boundaries[concurrent_task_spec_key][
-                    selected_src_demo_ind, concurrent_subtask_ind
-                ]
-                subtask_len = selected_src_subtask_boundary[1] - selected_src_subtask_boundary[0]
-                concurrent_subtask_len = concurrent_src_subtask_inds[1] - concurrent_src_subtask_inds[0]
-                runtime_subtask_constraints_dict[(eef_name, subtask_ind)]["synchronous_steps"] = min(
-                    subtask_len, concurrent_subtask_len
-                )
-
-        # Get subtask segment, consisting of the sequence of robot eef poses, target poses, gripper actions
-        src_ep_datagen_info = self.src_demo_datagen_info_pool.datagen_infos[selected_src_demo_ind]
-        src_subtask_eef_poses = src_ep_datagen_info.eef_pose[eef_name][
-            selected_src_subtask_boundary[0] : selected_src_subtask_boundary[1]
-        ]
-        src_subtask_target_poses = src_ep_datagen_info.target_eef_pose[eef_name][
-            selected_src_subtask_boundary[0] : selected_src_subtask_boundary[1]
-        ]
-        src_subtask_gripper_actions = src_ep_datagen_info.gripper_action[eef_name][
-            selected_src_subtask_boundary[0] : selected_src_subtask_boundary[1]
-        ]
-
-        # Get reference object pose from source demo
-        src_subtask_object_pose = (
-            src_ep_datagen_info.object_poses[subtask_object_name][selected_src_subtask_boundary[0]]
-            if (subtask_object_name is not None)
-            else None
-        )
-
-        if is_first_subtask or self.env_cfg.datagen_config.generation_transform_first_robot_pose:
+        if is_first_subtask or datagen.generation_transform_first_robot_pose:
             # Source segment consists of first robot eef pose and the target poses. This ensures that
             # We will interpolate to the first robot eef pose in this source segment, instead of the
             # first robot target pose.
-            src_eef_poses = torch.cat([src_subtask_eef_poses[0:1], src_subtask_target_poses], dim=0)
+            src_eef_poses = torch.cat([source.eef_pose[eef_name][segment][:1], src_subtask_target_poses], dim=0)
             # Account for extra timestep added to @src_eef_poses
             src_subtask_gripper_actions = torch.cat(
                 [src_subtask_gripper_actions[0:1], src_subtask_gripper_actions], dim=0
             )
         else:
             # Source segment consists of just the target poses.
-            src_eef_poses = src_subtask_target_poses.clone()
-            src_subtask_gripper_actions = src_subtask_gripper_actions.clone()
+            src_eef_poses = src_subtask_target_poses
 
-        # Transform source demonstration segment using relevant object pose.
-        if use_delta_transform is not None:
-            # Use delta transform from concurrent task
-            transformed_eef_poses = transform_source_data_segment_using_delta_object_pose(
-                src_eef_poses, use_delta_transform
-            )
-
-        else:
-            if coord_transform_scheme is not None:
-                delta_obj_pose = get_delta_pose_with_scheme(
-                    src_subtask_object_pose,
-                    subtask_object_pose,
-                    runtime_subtask_constraints_dict[(eef_name, subtask_ind)],
-                )
-                transformed_eef_poses = transform_source_data_segment_using_delta_object_pose(
-                    src_eef_poses, delta_obj_pose
-                )
-                runtime_subtask_constraints_dict[(eef_name, subtask_ind)]["transform"] = delta_obj_pose
-            else:
-                if subtask_object_name is not None:
-                    transformed_eef_poses = transform_source_data_segment_using_object_pose(
-                        subtask_object_pose,
-                        src_eef_poses,
-                        src_subtask_object_pose,
-                    )
+        if coordination is not None:
+            if coordination.transform is None:
+                cfg = coordination.cfg
+                if cfg.coordination_scheme == SubTaskConstraintCoordinationScheme.REPLAY:
+                    src_pose, cur_pose = src_eef_poses[0], None
                 else:
-                    print(f"skipping transformation for {subtask_object_name}")
-
-                    # Skip transformation if no reference object is provided
-                    transformed_eef_poses = src_eef_poses
+                    # The first declared object reference anchors both arms, regardless of arrival order.
+                    name, index = next(
+                        k for k in coordination.segments if self.env_cfg.subtask_configs[k[0]][k[1]].object_ref
+                    )
+                    obj = self.env_cfg.subtask_configs[name][index].object_ref
+                    src_pose = source.object_poses[obj][coordination.segments[name, index].start]
+                    if not object_poses:
+                        object_poses = self.env.get_object_poses(env_ids=[env_id])
+                    cur_pose = object_poses[obj][0]
+                coordination.transform = get_delta_pose_with_scheme(src_pose, cur_pose, cfg)
+            src_eef_poses = coordination.transform @ src_eef_poses
+        elif obj:
+            src_eef_poses = PoseUtils.transform_poses_from_frame_A_to_frame_B(
+                src_eef_poses, object_poses[obj][0], source.object_poses[obj][segment.start]
+            )
 
         # Construct trajectory for the transformed segment.
         transformed_seq = WaypointSequence.from_poses(
-            poses=transformed_eef_poses,
+            poses=src_eef_poses,
             gripper_actions=src_subtask_gripper_actions,
-            action_noise=subtask_configs[subtask_ind].action_noise,
+            action_noise=subtask.action_noise,
         )
         transformed_traj = WaypointTrajectory()
         transformed_traj.add_waypoint_sequence(transformed_seq)
@@ -619,7 +459,7 @@ class DataGenerator:
         traj_to_execute.pop_first()
 
         # Return the generated trajectory
-        return traj_to_execute.get_full_sequence().sequence
+        return list(traj_to_execute)
 
     async def generate(  # noqa: C901
         self,
@@ -660,30 +500,26 @@ class DataGenerator:
         await env_reset_queue.join()
         new_initial_state = self.env.scene.get_state(is_relative=True)
 
-        # create runtime subtask constraint rules from subtask constraint configs
-        runtime_subtask_constraints_dict = {}
-        for subtask_constraint in self.env_cfg.task_constraint_configs:
-            runtime_subtask_constraints_dict.update(subtask_constraint.generate_runtime_subtask_constraints())
+        coordinated = {}
+        sequential = {}
+        for cfg in self.env_cfg.task_constraint_configs:
+            first, second = cfg.eef_subtask_constraint_tuple
+            if cfg.constraint_type == SubTaskConstraintType.COORDINATION:
+                coordinated[first] = coordinated[second] = _Coordination(cfg)
+            else:
+                sequential[second] = (first, cfg.sequential_min_time_diff)
 
         # Track if the generated trajectory was successful
         generated_success = False
 
-        # some eef-specific state variables used during generation
-        current_eef_selected_src_demo_indices = {}
-        current_eef_subtask_trajectories: dict[str, list[Waypoint]] = {}
-        current_eef_subtask_indices = {}
-        next_eef_subtask_indices_after_motion = {}
-        next_eef_subtask_trajectories_after_motion = {}
-        current_eef_subtask_step_indices = {}
-        eef_subtasks_done = {}
-        for eef_name in self.env_cfg.subtask_configs.keys():
-            current_eef_selected_src_demo_indices[eef_name] = None
-            current_eef_subtask_trajectories[eef_name] = []  # type of list of Waypoint
-            current_eef_subtask_indices[eef_name] = 0
-            next_eef_subtask_indices_after_motion[eef_name] = None
-            next_eef_subtask_trajectories_after_motion[eef_name] = None
-            current_eef_subtask_step_indices[eef_name] = None
-            eef_subtasks_done[eef_name] = False
+        arms = self.env_cfg.subtask_configs
+        command_order = sorted(arms)
+        selected_demos = dict.fromkeys(arms)
+        trajectories: dict[str, list[Waypoint]] = {name: [] for name in arms}
+        subtasks = dict.fromkeys(arms, 0)
+        steps = dict.fromkeys(arms)
+        pending: dict[str, WaypointTrajectory] = {}
+        done = set()
 
         prev_src_demo_datagen_info_pool_size = 0
 
@@ -702,172 +538,83 @@ class DataGenerator:
                     )  # shape [N, S, 2], last dim is start and end action lengths
                     prev_src_demo_datagen_info_pool_size = len(self.src_demo_datagen_info_pool.datagen_infos)
 
-                # Generate trajectory for a subtask for the eef that is currently at the beginning of a subtask
-                for eef_name, eef_subtask_step_index in current_eef_subtask_step_indices.items():
-                    if eef_subtask_step_index is None:
-                        # Trajectory stored in current_eef_subtask_trajectories[eef_name] has been executed,
-                        # So we need to determine the next trajectory
-                        # Note: This condition is the "resume-after-motion-plan" gate for skillgen. When
-                        # use_skillgen=False (vanilla Mimic), next_eef_subtask_indices_after_motion[eef_name]
-                        # remains None, so this condition is always True and the else-branch below is never taken.
-                        # The else-branch is only used right after executing a motion-planned transition (skillgen)
-                        # to resume the actual subtask trajectory.
-                        if next_eef_subtask_indices_after_motion[eef_name] is None:
-                            # This is the beginning of a new subtask, so generate a new trajectory accordingly
-                            eef_subtask_trajectory = self.generate_eef_subtask_trajectory(
-                                env_id,
-                                eef_name,
-                                current_eef_subtask_indices[eef_name],
-                                randomized_subtask_boundaries,
-                                runtime_subtask_constraints_dict,
-                                current_eef_selected_src_demo_indices,  # updated in the method
+                for name, step in steps.items():
+                    if step is not None:
+                        continue
+                    index = subtasks[name]
+                    if name in pending:
+                        # The motion planner has reached the start of this subtask.
+                        trajectory = pending.pop(name)
+                    else:
+                        trajectory = self.generate_eef_subtask_trajectory(
+                            env_id,
+                            name,
+                            index,
+                            randomized_subtask_boundaries,
+                            coordinated.get((name, index)),
+                            selected_demos,
+                        )
+                        if self.env_cfg.datagen_config.use_skillgen:
+                            attachment = None
+                            if hasattr(self.env, "get_expected_attached_object"):
+                                attachment = self.env.get_expected_attached_object(name, index, self.env.cfg)
+                            if not motion_planner.update_world_and_plan_motion(
+                                target_pose=trajectory[0].pose,
+                                expected_attached_object=attachment,
+                                env_id=env_id,
+                                step_size=getattr(motion_planner, "step_size", None),
+                                enable_retiming=getattr(motion_planner, "step_size", None) is not None,
+                            ):
+                                logger.info("Env %s: motion planning failed for %s", env_id, name)
+                                return {"success": False}
+                            pending[name] = trajectory
+                            trajectories[name] = self._convert_planned_trajectory_to_waypoints(
+                                motion_planner, trajectory[0].gripper_action
                             )
-                            # With skillgen, use a motion planner to transition between subtasks.
-                            if self.env_cfg.datagen_config.use_skillgen:
-                                # Define the goal for the motion planner: the start of the next subtask.
-                                target_eef_pose = eef_subtask_trajectory[0].pose
-                                target_gripper_action = eef_subtask_trajectory[0].gripper_action
+                            steps[name] = 0
+                            continue
 
-                                # Determine expected object attachment using environment-specific logic (optional)
-                                expected_attached_object = None
-                                if hasattr(self.env, "get_expected_attached_object"):
-                                    expected_attached_object = self.env.get_expected_attached_object(
-                                        eef_name, current_eef_subtask_indices[eef_name], self.env.cfg
-                                    )
+                    trajectories[name] = self.merge_eef_subtask_trajectory(
+                        env_id, name, index, trajectories[name], trajectory
+                    )
+                    steps[name] = 0
 
-                                # Plan motion using motion planner with comprehensive world update
-                                # and attachment handling
-                                if motion_planner:
-                                    print(f"\n--- Environment {env_id}: Planning motion to target pose ---")
-                                    print(f"Target pose: {target_eef_pose}")
-                                    print(f"Expected attached object: {expected_attached_object}")
+            # Decide who waits from one snapshot, before advancing any arm.
+            remaining = {
+                (name, index): len(trajectories[name]) - steps[name]
+                for name, index in subtasks.items()
+                if name not in pending and name not in done
+            }
+            waiting = done.copy()
+            for key, steps_left in remaining.items():
+                if key in sequential:
+                    (name, index), gap = sequential[key]
+                    # Sequential arms hold the first commanded waypoint and resume at the next one.
+                    blocked = name not in done and subtasks[name] <= index
+                    if blocked and steps[key[0]] > 0 and (gap == -1 or steps_left <= gap):
+                        waiting.add(key[0])
+                elif key in coordinated:
+                    pair = coordinated[key]
+                    first, second = pair.cfg.eef_subtask_constraint_tuple
+                    other = remaining.get(second if key == first else first)
+                    if other is None:
+                        hold = pair.cfg.coordination_synchronize_start or steps_left <= pair.synchronous_steps
+                    else:
+                        hold = steps_left <= pair.synchronous_steps < other
+                    if hold:
+                        waiting.add(key[0])
 
-                                    # This call updates the planner's world model and computes the trajectory.
-                                    planning_success = motion_planner.update_world_and_plan_motion(
-                                        target_pose=target_eef_pose,
-                                        expected_attached_object=expected_attached_object,
-                                        env_id=env_id,
-                                        step_size=getattr(motion_planner, "step_size", None),
-                                        enable_retiming=hasattr(motion_planner, "step_size")
-                                        and motion_planner.step_size is not None,
-                                    )
-
-                                    # If planning succeeds, execute the planner's trajectory first.
-                                    if planning_success:
-                                        print(f"Env {env_id}: Motion planning succeeded")
-                                        # The original subtask trajectory is stored to be executed after the transition.
-                                        next_eef_subtask_trajectories_after_motion[eef_name] = eef_subtask_trajectory
-                                        next_eef_subtask_indices_after_motion[eef_name] = current_eef_subtask_indices[
-                                            eef_name
-                                        ]
-                                        # Mark the current subtask as invalid (-1) until the transition is done.
-                                        current_eef_subtask_indices[eef_name] = -1
-
-                                        # Convert the planner's output into a sequence of waypoints to be executed.
-                                        current_eef_subtask_trajectories[eef_name] = (
-                                            self._convert_planned_trajectory_to_waypoints(
-                                                motion_planner, target_gripper_action
-                                            )
-                                        )
-                                        current_eef_subtask_step_indices[eef_name] = 0
-                                        print(
-                                            f"Generated {len(current_eef_subtask_trajectories[eef_name])} waypoints"
-                                            " from motion plan"
-                                        )
-
-                                    else:
-                                        # If planning fails, abort the data generation trial.
-                                        print(f"Env {env_id}: Motion planning failed for {eef_name}")
-                                        return {"success": False}
-                            else:
-                                # Without skillgen, transition using simple interpolation.
-                                current_eef_subtask_trajectories[eef_name] = self.merge_eef_subtask_trajectory(
-                                    env_id,
-                                    eef_name,
-                                    current_eef_subtask_indices[eef_name],
-                                    current_eef_subtask_trajectories[eef_name],
-                                    eef_subtask_trajectory,
-                                )
-                                current_eef_subtask_step_indices[eef_name] = 0
-                        else:
-                            # Motion-planned trajectory has been executed, so we are ready to move to
-                            # execute the next subtask
-                            print("Finished executing motion-planned trajectory")
-                            # It is important to pass the prev_executed_traj to merge_eef_subtask_trajectory
-                            # so that it can correctly interpolate from the last pose of the motion-planned trajectory
-                            prev_executed_traj = current_eef_subtask_trajectories[eef_name]
-                            current_eef_subtask_indices[eef_name] = next_eef_subtask_indices_after_motion[eef_name]
-                            current_eef_subtask_trajectories[eef_name] = self.merge_eef_subtask_trajectory(
-                                env_id,
-                                eef_name,
-                                current_eef_subtask_indices[eef_name],
-                                prev_executed_traj,
-                                next_eef_subtask_trajectories_after_motion[eef_name],
-                            )
-                            current_eef_subtask_step_indices[eef_name] = 0
-                            next_eef_subtask_trajectories_after_motion[eef_name] = None
-                            next_eef_subtask_indices_after_motion[eef_name] = None
-
-            # Determine the next waypoint for each eef based on the current subtask constraints
             eef_waypoint_dict = {}
-            for eef_name in sorted(self.env_cfg.subtask_configs.keys()):
-                # Handle constraints
-                step_ind = current_eef_subtask_step_indices[eef_name]
-                subtask_ind = current_eef_subtask_indices[eef_name]
-                if (eef_name, subtask_ind) in runtime_subtask_constraints_dict:
-                    task_constraint = runtime_subtask_constraints_dict[(eef_name, subtask_ind)]
-                    if task_constraint["type"] == SubTaskConstraintType._SEQUENTIAL_LATTER:
-                        min_time_diff = task_constraint["min_time_diff"]
-                        if not task_constraint["fulfilled"]:
-                            if (
-                                min_time_diff == -1
-                                or step_ind >= len(current_eef_subtask_trajectories[eef_name]) - min_time_diff
-                            ):
-                                if step_ind > 0:
-                                    # Wait at the same step
-                                    step_ind -= 1
-                                    current_eef_subtask_step_indices[eef_name] = step_ind
+            for eef_name in command_order:
+                step_ind = steps[eef_name]
+                if eef_name in waiting:
+                    step_ind = max(0, step_ind - 1)
+                eef_waypoint_dict[eef_name] = trajectories[eef_name][step_ind]
 
-                    elif task_constraint["type"] == SubTaskConstraintType.COORDINATION:
-                        synchronous_steps = task_constraint["synchronous_steps"]
-                        concurrent_task_spec_key = task_constraint["concurrent_task_spec_key"]
-                        concurrent_subtask_ind = task_constraint["concurrent_subtask_ind"]
-                        concurrent_task_fulfilled = runtime_subtask_constraints_dict[
-                            (concurrent_task_spec_key, concurrent_subtask_ind)
-                        ]["fulfilled"]
+            if motion_planner and motion_planner.visualize_spheres:
+                current_joints = self.env.scene["robot"].data.joint_pos.torch[env_id]
+                motion_planner._update_visualization_at_joint_positions(current_joints)
 
-                        if (
-                            task_constraint["coordination_synchronize_start"]
-                            and current_eef_subtask_indices[concurrent_task_spec_key] < concurrent_subtask_ind
-                        ):
-                            # The concurrent eef is not yet at the concurrent subtask, so wait at the first action
-                            # This also makes sure that the concurrent task starts at the same time as this task
-                            step_ind = 0
-                            current_eef_subtask_step_indices[eef_name] = 0
-                        else:
-                            if (
-                                not concurrent_task_fulfilled
-                                and step_ind >= len(current_eef_subtask_trajectories[eef_name]) - synchronous_steps
-                            ):
-                                # Trigger concurrent task
-                                runtime_subtask_constraints_dict[(concurrent_task_spec_key, concurrent_subtask_ind)][
-                                    "fulfilled"
-                                ] = True
-
-                            if not task_constraint["fulfilled"]:
-                                if step_ind >= len(current_eef_subtask_trajectories[eef_name]) - synchronous_steps:
-                                    if step_ind > 0:
-                                        step_ind -= 1
-                                        current_eef_subtask_step_indices[eef_name] = step_ind  # wait here
-
-                waypoint = current_eef_subtask_trajectories[eef_name][step_ind]
-
-                # Update visualization if motion planner is available
-                if motion_planner and motion_planner.visualize_spheres:
-                    current_joints = self.env.scene["robot"].data.joint_pos.torch[env_id]
-                    motion_planner._update_visualization_at_joint_positions(current_joints)
-
-                eef_waypoint_dict[eef_name] = waypoint
             multi_waypoint = MultiWaypoint(eef_waypoint_dict)
 
             await asyncio.sleep(0)
@@ -883,101 +630,40 @@ class DataGenerator:
             # Update success state
             generated_success = generated_success or exec_success
 
-            # Get the navigation state
-            if self.env_cfg.datagen_config.use_navigation_controller:
-                processed_nav_subtask = False
-                navigation_state = self.env.get_navigation_state(env_id)
-                assert navigation_state is not None, "Navigation state cannot be None when using navigation controller"
-                is_navigating = navigation_state["is_navigating"]
-                navigation_goal_reached = navigation_state["navigation_goal_reached"]
+            # Navigation changes the stride for the whole group, never an individual arm.
+            stride = 1
+            if self.env_cfg.datagen_config.use_navigation_controller and "body" not in waiting:
+                navigation = self.env.get_navigation_state(env_id)
+                navigating = bool(navigation["is_navigating"])
+                last = len(trajectories["body"]) - 1
+                if steps["body"] + 1 == last and navigating and not navigation["navigation_goal_reached"]:
+                    stride = 0
+                elif was_navigating and not navigating:
+                    stride = max(1, last - steps["body"])
+                was_navigating = navigating
 
-            for eef_name in self.env_cfg.subtask_configs.keys():
-                current_eef_subtask_step_indices[eef_name] += 1
+            for name in arms:
+                if name in waiting:
+                    continue
+                if stride > 1:
+                    steps[name] = min(steps[name] + stride, len(trajectories[name]) - 1)
+                    continue
+                steps[name] += stride
+                if steps[name] < len(trajectories[name]):
+                    continue
+                if name in pending:
+                    steps[name] = None
+                    continue
+                if pause_subtask:
+                    input(f"Pausing after subtask {subtasks[name]} of {name} execution. Press any key to continue...")
+                if subtasks[name] == len(arms[name]) - 1:
+                    done.add(name)
+                    steps[name] = len(trajectories[name])
+                else:
+                    steps[name] = None
+                    subtasks[name] += 1
 
-                # Execute locomanip navigation controller if it is enabled via the use_navigation_controller flag
-                if self.env_cfg.datagen_config.use_navigation_controller:
-                    if "body" not in self.env_cfg.subtask_configs.keys():
-                        error_msg = (
-                            'End effector with name "body" not found in subtask configs. "body" must be a valid end'
-                            " effector to use the navigation controller.\n"
-                        )
-                        logger.error(error_msg)
-                        raise RuntimeError(error_msg)
-
-                    # Repeat the last nav subtask action if the robot is navigating and hasn't reached the waypoint goal
-                    if (
-                        current_eef_subtask_step_indices["body"] == len(current_eef_subtask_trajectories["body"]) - 1
-                        and not processed_nav_subtask
-                    ):
-                        if is_navigating and not navigation_goal_reached:
-                            for name in self.env_cfg.subtask_configs.keys():
-                                current_eef_subtask_step_indices[name] -= 1
-                            processed_nav_subtask = True
-
-                    # Else skip to the end of the nav subtask if the robot has reached the waypoint goal before the end
-                    # of the human recorded trajectory
-                    elif was_navigating and not is_navigating and not processed_nav_subtask:
-                        number_of_steps_to_skip = len(current_eef_subtask_trajectories["body"]) - (
-                            current_eef_subtask_step_indices["body"] + 1
-                        )
-                        for name in self.env_cfg.subtask_configs.keys():
-                            if current_eef_subtask_step_indices[name] + number_of_steps_to_skip < len(
-                                current_eef_subtask_trajectories[name]
-                            ):
-                                current_eef_subtask_step_indices[name] = (
-                                    current_eef_subtask_step_indices[name] + number_of_steps_to_skip
-                                )
-                            else:
-                                current_eef_subtask_step_indices[name] = len(current_eef_subtask_trajectories[name]) - 1
-                        processed_nav_subtask = True
-
-                subtask_ind = current_eef_subtask_indices[eef_name]
-                if current_eef_subtask_step_indices[eef_name] == len(
-                    current_eef_subtask_trajectories[eef_name]
-                ):  # Subtask done
-                    if (eef_name, subtask_ind) in runtime_subtask_constraints_dict:
-                        task_constraint = runtime_subtask_constraints_dict[(eef_name, subtask_ind)]
-                        if task_constraint["type"] == SubTaskConstraintType._SEQUENTIAL_FORMER:
-                            constrained_task_spec_key = task_constraint["constrained_task_spec_key"]
-                            constrained_subtask_ind = task_constraint["constrained_subtask_ind"]
-                            runtime_subtask_constraints_dict[(constrained_task_spec_key, constrained_subtask_ind)][
-                                "fulfilled"
-                            ] = True
-                        elif task_constraint["type"] == SubTaskConstraintType.COORDINATION:
-                            concurrent_task_spec_key = task_constraint["concurrent_task_spec_key"]
-                            concurrent_subtask_ind = task_constraint["concurrent_subtask_ind"]
-                            # Concurrent_task_spec_idx = task_spec_keys.index(concurrent_task_spec_key)
-                            task_constraint["finished"] = True
-                            # Check if concurrent task has been finished
-                            assert (
-                                runtime_subtask_constraints_dict[(concurrent_task_spec_key, concurrent_subtask_ind)][
-                                    "finished"
-                                ]
-                                or current_eef_subtask_step_indices[concurrent_task_spec_key]
-                                >= len(current_eef_subtask_trajectories[concurrent_task_spec_key]) - 1
-                            )
-
-                    if pause_subtask:
-                        input(
-                            f"Pausing after subtask {current_eef_subtask_indices[eef_name]} of {eef_name} execution."
-                            " Press any key to continue..."
-                        )
-                    # This is a check to see if this arm has completed all the subtasks
-                    if current_eef_subtask_indices[eef_name] == len(self.env_cfg.subtask_configs[eef_name]) - 1:
-                        eef_subtasks_done[eef_name] = True
-                        # If all subtasks done for this arm, repeat last waypoint to make sure this arm does not move
-                        current_eef_subtask_trajectories[eef_name].append(
-                            current_eef_subtask_trajectories[eef_name][-1]
-                        )
-                    else:
-                        current_eef_subtask_step_indices[eef_name] = None
-                        current_eef_subtask_indices[eef_name] += 1
-
-            if self.env_cfg.datagen_config.use_navigation_controller:
-                was_navigating = copy.deepcopy(is_navigating)
-
-            # Check if all eef_subtasks_done values are True
-            if all(eef_subtasks_done.values()):
+            if len(done) == len(arms):
                 break
 
         # Set success to the recorded episode data and export to file

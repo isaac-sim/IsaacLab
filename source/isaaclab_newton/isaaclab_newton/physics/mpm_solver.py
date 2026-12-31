@@ -178,9 +178,9 @@ def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
 
 
 def mpm_solver_config(cfg: MPMSolverCfg) -> SolverImplicitMPM.Config:
-    """Return Newton's implicit MPM configuration, authored on the active physics scene first."""
+    """Return Newton's implicit MPM configuration, authored on the current stage's physics scene first."""
     scene_prim = None
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     if sim is not None:
         scene_prim = sim.stage.GetPrimAtPath(sim.cfg.physics_prim_path)
         _author_mpm_scene_config(scene_prim, cfg)

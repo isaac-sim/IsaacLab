@@ -26,7 +26,15 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import ActionType, AgentID, EnvStepReturn, ObsType, StateType, _apply_deprecated_viewer_cfg
+from .common import (
+    ActionType,
+    AgentID,
+    EnvStepReturn,
+    ObsType,
+    StateType,
+    _apply_deprecated_viewer_cfg,
+    batch_startup_gc,
+)
 from .direct_marl_env_cfg import DirectMARLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
 from .utils.video_recorder import VideoRecorder
@@ -62,6 +70,7 @@ class DirectMARLEnv(gym.Env):
     }
     """Metadata for the environment."""
 
+    @batch_startup_gc()
     def __init__(self, cfg: DirectMARLEnvCfg, render_mode: str | None = None, **kwargs):
         """Initialize the environment.
 
@@ -69,10 +78,6 @@ class DirectMARLEnv(gym.Env):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True
@@ -97,17 +102,14 @@ class DirectMARLEnv(gym.Env):
         _apply_deprecated_viewer_cfg(self.cfg)
 
         # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            raise RuntimeError("Simulation context already exists. Cannot create a new one.")
+        self.sim: SimulationContext = SimulationContext(self.cfg.sim)
 
-        # From this point on, if __init__ fails we must tear down the SimulationContext
-        # singleton so that callers (tests, training loops) can retry or proceed.
+        # From this point on, if __init__ fails we must close the SimulationContext
+        # so that callers (tests, training loops) can retry or proceed.
         try:
             self._init_sim(render_mode, **kwargs)
         except Exception:
-            self.sim.clear_instance()
+            self.sim.close()
             raise
         self._is_closed = False
 
@@ -115,7 +117,7 @@ class DirectMARLEnv(gym.Env):
         """Complete environment initialization after the SimulationContext is created.
 
         Separated from :meth:`__init__` so that the caller can tear down the
-        :class:`SimulationContext` singleton if this method raises.
+        :class:`SimulationContext` if this method raises.
         """
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -547,7 +549,7 @@ class DirectMARLEnv(gym.Env):
                 del self.event_manager
             del self.scene
 
-            self.sim.clear_instance()
+            self.sim.close()
 
             # Drop the per-agent observation/action space objects. gymnasium's wrapper
             # chain keeps the env referenced past close, so without this they leak — and

@@ -140,7 +140,7 @@ def test_replicated_joint_properties_follow_schema_precedence(monkeypatch, solve
     sim.stage = stage
     sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
     sim.backend_manager._sim, sim.backend_manager._device = sim, "cpu"
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
 
     builder, _ = newton_physics_replicate(
         sim=sim,
@@ -622,7 +622,7 @@ def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, de
     sim.cfg = SimpleNamespace(physics=physics_cfg, physics_prim_path="/physicsScene", device=device)
     sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
     sim.backend_manager._sim, sim.backend_manager._device = sim, device
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     builder, _ = newton_physics_replicate(
         sim=sim,
         sources=(root_path,),
