@@ -6,7 +6,9 @@
 """Tests for resetting MDP2 tasks to stored reset states, on an analytic scene."""
 
 import functools
+import pickle
 from collections.abc import Collection
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -500,6 +502,17 @@ def test_saved_states_load_in_later_runs_with_the_same_worlds(tmp_path):
     mdp.get_reset_states(state).save(path)
     with pytest.raises(ValueError, match="other groups"):
         grouped(mdp.FromFile(path), [5, 6, 7, 8])
+
+
+def test_saved_states_reject_unsafe_objects(tmp_path, monkeypatch):
+    # A pickled object in a reset states file is rejected, even when the environment allows full unpickling.
+    path = tmp_path / "reset_states.pt"
+    torch.save({"states": {}, "groups": None, "labels": functools.partial(print)}, path)
+    monkeypatch.delenv("TORCH_FORCE_WEIGHTS_ONLY_LOAD", raising=False)
+    monkeypatch.setenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+    ctx = SimpleNamespace(rng=SimpleNamespace(device="cpu"), cache={})
+    with pytest.raises(pickle.UnpicklingError):
+        mdp.FromFile(path)(ctx, None)
 
 
 @wp.func
