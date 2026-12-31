@@ -10,7 +10,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def tuner(monkeypatch: pytest.MonkeyPatch):
+def tuner(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     """The Ray Tune script, loaded as a module."""
     pytest.importorskip("ray.tune", exc_type=ImportError)
     pytest.importorskip("optuna")
@@ -35,18 +35,9 @@ def tuner(monkeypatch: pytest.MonkeyPatch):
     return sys.modules["tuner"]
 
 
-def write_score(run_dir: Path, step: int, score: float):
-    """Append a score to the TensorBoard log of a run folder."""
-    from tensorboard.compat.proto.event_pb2 import Event
-    from tensorboard.compat.proto.summary_pb2 import Summary
-    from tensorboard.summary.writer.event_file_writer import EventFileWriter
-
-    writer = EventFileWriter(str(run_dir))
-    writer.add_event(Event(step=step, summary=Summary(value=[Summary.Value(tag="score", simple_value=score)])))
-    writer.close()
-
-
-def test_trial_reads_metrics_from_the_run_folder_its_trainer_prints(tmp_path: Path, monkeypatch, capfd, tuner):
+def test_trial_reads_metrics_from_the_run_folder_its_trainer_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], tuner: ModuleType
+) -> None:
     """A trial finds the metrics of an RL-Games training from the trainer's console output alone."""
     pytest.importorskip("rl_games")
     from isaaclab_rl.entrypoints import run_train_cli
@@ -65,7 +56,7 @@ def test_trial_reads_metrics_from_the_run_folder_its_trainer_prints(tmp_path: Pa
         run_train_cli(["--rl_library", "rl_games", "--task", "Isaac-Cartpole", "--device", "cpu"])
     (tmp_path / "console.txt").write_text(capfd.readouterr().out, encoding="utf-8")
     (run_dir,) = (tmp_path / "logs" / "rl_games" / "cartpole").iterdir()
-    write_score(run_dir, 0, 42.0)
+    _write_score(run_dir, 0, 42.0)
 
     # Replay the trainer's console output as the job of a trial.
     (tmp_path / "trainer.py").write_text("print(open('console.txt', encoding='utf-8').read())")
@@ -79,13 +70,15 @@ def test_trial_reads_metrics_from_the_run_folder_its_trainer_prints(tmp_path: Pa
     assert result == {"score": 42.0, "done": True}
 
 
-def test_completed_trial_reports_metrics_written_between_polls(tmp_path: Path, monkeypatch, tuner):
+def test_completed_trial_reports_metrics_written_between_polls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tuner: ModuleType
+) -> None:
     """A trainer that exits between polls still contributes its last reward to Tune."""
     # Model a trainer that finishes during the polling sleep, after its previous report.
     process = SimpleNamespace(returncode=None)
 
     def finish_training(_delay: float):
-        write_score(tmp_path, 1, 42.0)
+        _write_score(tmp_path, 1, 42.0)
         process.returncode = 0
 
     monkeypatch.setattr(tuner.util, "experiment_running", lambda proc: proc.returncode is None)
@@ -96,5 +89,16 @@ def test_completed_trial_reports_metrics_written_between_polls(tmp_path: Path, m
     worker.data = {"score": 1.0, "done": False}
     worker.tensorboard_logdir = str(tmp_path)
 
-    write_score(tmp_path, 0, 1.0)
+    _write_score(tmp_path, 0, 1.0)
     assert worker.step() == {"score": 42.0, "done": True}
+
+
+def _write_score(run_dir: Path, step: int, score: float) -> None:
+    """Append a score to the TensorBoard log of a run folder."""
+    from tensorboard.compat.proto.event_pb2 import Event
+    from tensorboard.compat.proto.summary_pb2 import Summary
+    from tensorboard.summary.writer.event_file_writer import EventFileWriter
+
+    writer = EventFileWriter(str(run_dir))
+    writer.add_event(Event(step=step, summary=Summary(value=[Summary.Value(tag="score", simple_value=score)])))
+    writer.close()
