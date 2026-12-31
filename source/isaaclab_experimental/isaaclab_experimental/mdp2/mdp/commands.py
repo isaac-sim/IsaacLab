@@ -92,10 +92,13 @@ def _uniform_velocity_command_torch(
 uniform_velocity_command = Term(
     torch=_uniform_velocity_command_torch, warp=_uniform_velocity_command, shape=("worlds", 3), random=True
 )
-"""Base velocity ``(lin_vel_x, lin_vel_y, ang_vel_z)`` drawn uniformly from the given ranges.
+"""Base velocity ``(lin_vel_x, lin_vel_y, ang_vel_z)`` drawn uniformly.
 
-The velocity is zero for a fraction ``rel_standing_envs`` of the samples. For heading control, use
-:data:`heading_velocity_command`.
+Args:
+    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate.
+    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
 """
 
 
@@ -187,11 +190,19 @@ heading_velocity_command = Term(
     state={"heading_target": State(initial=float("nan"))},
     random=True,
 )
-"""Base velocity like :data:`uniform_velocity_command`, with the yaw rate steered to a target heading.
+"""Base velocity drawn uniformly, whose yaw rate steers to a target heading every step.
 
-Each sample also draws a target heading from ``heading`` for a fraction ``rel_heading_envs`` of the moving samples.
-Every step, their ``ang_vel_z`` steers the root's yaw towards it with gain ``heading_control_stiffness``, clipped to
-``ang_vel_z``, as MDP1's ``UniformVelocityCommand`` with ``heading_command``. Bind ``root_link_pose_w`` to the robot.
+MDP1's ``UniformVelocityCommand`` with ``heading_command``.
+
+Args:
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
+    heading: Range ``(low, high)`` [rad] of the target heading.
+    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
+    rel_heading_envs: Fraction of the moving samples that steer to a target heading.
+    heading_control_stiffness: Yaw rate per heading error [1/s].
 """
 
 
@@ -271,8 +282,17 @@ heading_velocity_command_steered_on_resample = Term(
 )
 """Like :data:`heading_velocity_command`, but a resample also steers the yaw rate to the new target at once.
 
-The first observation after a reset then carries the steered yaw rate of the reset pose, as MDP1's command manager
-updates the commands after a reset, instead of the drawn ``ang_vel_z``. Bind ``root_link_pose_w`` to the robot.
+The first observation after a reset then has the steered yaw rate, as in MDP1, rather than the drawn one.
+
+Args:
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    lin_vel_x: Range ``(low, high)`` [m/s] of the forward velocity.
+    lin_vel_y: Range ``(low, high)`` [m/s] of the lateral velocity.
+    ang_vel_z: Range ``(low, high)`` [rad/s] of the yaw rate, which also clips the steering.
+    heading: Range ``(low, high)`` [rad] of the target heading.
+    rel_standing_envs: Fraction of the samples that stand, with zero velocity.
+    rel_heading_envs: Fraction of the moving samples that steer to a target heading.
+    heading_control_stiffness: Yaw rate per heading error [1/s].
 """
 
 
@@ -319,8 +339,9 @@ def _uniform_pose_command_torch(
 uniform_pose_command = Term(
     torch=_uniform_pose_command_torch, warp=_uniform_pose_command, shape=("worlds", 7), random=True
 )
-"""Pose ``(x, y, z, qx, qy, qz, qw)`` in the robot's base frame, drawn uniformly from ``pose_range``.
+"""Pose ``(x, y, z, qx, qy, qz, qw)`` in the robot's root frame, drawn uniformly.
 
-``pose_range`` holds six ``(low, high)`` pairs in the order x, y, z, roll, pitch, yaw. With ``make_quat_unique``, the
-real part is non-negative.
+Args:
+    pose_range: Six ranges ``(low, high)`` [m, rad], in the order x, y, z, roll, pitch, yaw.
+    make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
 """

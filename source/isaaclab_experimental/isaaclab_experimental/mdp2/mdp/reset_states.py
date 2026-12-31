@@ -56,13 +56,14 @@ from ..terms import Implementation, Term
 
 @dataclass
 class RecordVisited:
-    """Record states that the worlds visit during training as extra reset states of their own.
+    """Record states that the worlds visit during training, as extra reset states of their own.
 
-    Each step, a world that did not terminate records its outputs with ``probability``, and only where the
-    ``record_if`` input, if bound, is above 0.5. Records go to ``num_states`` extra slots per world, the oldest
-    replaced first; they start as copies of the source's states, so that every slot can be drawn from the start, and
-    the copied states are drawn about twice as often until their copies are recorded over. A replaced slot forgets its
-    outcomes and starts at the success rate that the sampler's first score targets, so that new states are tried.
+    Records replace the oldest of the extra slots, which start as copies of the source's states. A replaced slot forgets
+    its outcomes and starts at the success rate that the sampler's first score targets, so that new states are tried.
+
+    Args:
+        num_states: Number of extra slots per world.
+        probability: Chance per step that a world records its state, unless it terminated or ``record_if`` forbids it.
     """
 
     num_states: int
@@ -73,9 +74,10 @@ class RecordVisited:
 class FromTensors:
     """Reset states given as tensors, such as demonstrations.
 
-    ``states`` maps each output to ``(num_groups, num_states, ...)`` states, ``(num_worlds, num_states, ...)`` for
-    states per world, or ``(num_states, ...)`` if shared, in the frame the event restores: poses relative to the
-    environment origins when the use binds ``env_origins``.
+    Args:
+        states: States of each output, ``(num_groups, num_states, ...)``, ``(num_worlds, num_states, ...)`` for states
+            per world, or ``(num_states, ...)`` if shared. Poses are relative to the environment origins when the use
+            binds ``env_origins``.
     """
 
     states: Mapping[str, torch.Tensor]
@@ -125,8 +127,7 @@ def _describe(groups: torch.Tensor | None) -> str:
 
 
 def prototype_groups(ctx: TermContext) -> torch.Tensor:
-    """Group the worlds by the prototype combination that the scene cloned into them, such as the object each world
-    spawned, as MDP1's lift reset does: worlds of a group share their reset states and their success statistics."""
+    """Group the worlds by the prototypes cloned into them, such as the object that each spawned."""
     layout = ctx.scene_data.sim.get_clone_plan().topology.world_prototype_layout
     return torch.as_tensor(layout, device=ctx.rng.device)
 
@@ -223,8 +224,10 @@ class StateGenerator:
         return self._runs is not None
 
     def field(self, selector: Any) -> torch.Tensor:
-        """Return the proposed values of a field of the MDP, such as a command that the generator samples. A command
-        of a subtask, such as ``commands.pick.goal``, is the generator's command of the same name, ``commands.goal``."""
+        """Return the proposed values of a field of the MDP, such as a command that the generator samples.
+
+        A command of a subtask, such as ``commands.pick.goal``, is the generator's command ``commands.goal``.
+        """
         local = dataclasses.replace(selector, field=selector.field.rpartition(".")[2])
         for key in (selector, local):
             if key in self.state.arrays:
@@ -318,8 +321,10 @@ class FromTask:
 
 @dataclass
 class FromSources:
-    """Shared reset states from several sources, one after the other, such as a :class:`FromTask` for each reset
-    strategy, whose generators may step the physics differently. Each source draws from its own random stream."""
+    """Shared reset states from several sources, one after the other, such as a :class:`FromTask` per reset strategy.
+
+    Each source draws from its own random stream.
+    """
 
     sources: Sequence[Callable[[TermContext, torch.Tensor | None], dict[str, torch.Tensor]]]
 
@@ -533,9 +538,10 @@ class ResetStates:
 
     @property
     def states(self) -> dict[str, torch.Tensor]:
-        """Copies of the stored states, ``(num_groups, size, ...)`` per output, ``(num_worlds, size, ...)`` for states
-        per world, or ``(size, ...)`` if shared. Poses are relative to the environment origins when the use binds
-        them."""
+        """Copies of the stored states, ``(num_groups, size, ...)`` per output, or ``(size, ...)`` if shared.
+
+        The groups are the worlds for states per world. Poses are relative to the environment origins, if bound.
+        """
         buffers = [buffer for buffer in (self.buffer, self.command_buffer) if buffer is not None]
         rows = {name: value.torch for buffer in buffers for name, value in buffer.states.items()}
         return (
@@ -571,8 +577,7 @@ class ResetStates:
 
     @property
     def started_from(self) -> torch.Tensor:
-        """The slot each world's episode started from, ``(num_worlds,)``; -1 for a default reset or before the first
-        reset."""
+        """The slot each world's episode started from, ``(num_worlds,)``, or -1 if none, as after a default reset."""
         indices = self.sampler.indices.torch.long()
         slots = indices - self._group * self.size
         return torch.where(wp.to_torch(self._restored) & (indices >= 0), slots, -1)
@@ -831,38 +836,28 @@ def _step(
 
 _hooks = Implementation(compute=_restore, update=_step, reset=_restore_commands)
 reset_to_states = Term(torch=_hooks, warp=_hooks, random=True, init=_init, init_after_startup=True)
-"""Reset the worlds to reset states drawn from a stored set, the MDP2 counterpart of MDP1's lift
-``conditional_reset``.
+"""Reset the worlds to reset states drawn from a stored set, as MDP1's lift ``conditional_reset``.
 
-Params:
+Bind the state to restore as the use's outputs, and place it after the other reset events, which it overwrites. Its
+commands are restored after the commands resample, so that they stand. The states and their statistics persist across
+episodes; :func:`get_reset_states` returns them.
 
-- ``source``: a callable that returns the states, such as :class:`FromTask` or :class:`FromFile`;
-- ``sampler``: a :class:`~isaaclab.envs.reset.ResetStateSamplerCfg` that weighs the states by their recent success,
-  or None to draw uniformly;
-- ``shared``: whether every world draws from one set of states rather than its own. Share states only between worlds
-  whose states fit each other: a state stored with one object spawned does not fit a world with another;
-- ``groups``: a callable that returns the group of each world, such as :func:`prototype_groups`, for one set of
-  states per group: the worlds of a group draw from its states and share their success statistics, as MDP1's lift
-  reset does per object. Without it, each world has its own states;
-- ``default_reset_probability``: the fraction of resets that keep what the earlier reset events wrote. Those episodes
-  are not credited to any slot;
-- ``record``: :class:`RecordVisited`, to store states visited during training;
-- ``strata``: for shared states, the outputs that sort them into strata, by their number of categories, such as
-  ``{"label": 8, "variant": 19}`` for a command that names the strategy that generated a state and an object's
-  ``mesh_variant_ids``: the sampler draws the categories of each output equally often, as MDP1's AlphaNIST reset does,
-  see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
-
-Inputs: ``succeeded``, the ended episode's success, credited to the slot it started from, required by a sampler
-with scores;
-``env_origins``, which stores the world-frame poses (scene fields ``*_w`` of transforms, such as
-``root_link_pose_w``) relative to the environment origins, while local ones, such as ``default_root_pose``, stay;
-``terminated`` and ``time_out`` (``mdp2.terminated``, ``mdp2.time_out``), required to credit or record, so that only
-ended episodes are credited, not those reset by hand mid-episode; and ``record_if``, a quantity above 0.5 where a state
-may be recorded.
-
-Place it after the other reset events: it overwrites the outputs they wrote. Its commands are restored after the
-commands resample, so that they stand. The states and the sampler's history
-persist across episodes; :func:`get_reset_states` returns them.
+Args:
+    succeeded: The ended episode's success, credited to the slot it started from. Samplers with scores require it.
+    env_origins: Origins of the environments, to store world-frame poses, fields named ``*_w``, relative to them.
+    terminated: Whether the episode terminated, ``mdp2.terminated``, required to credit or record.
+    time_out: Whether the episode timed out, ``mdp2.time_out``, required to credit or record.
+    record_if: Quantity above 0.5 where a state may be recorded.
+    source: Callable that returns the states, such as :class:`FromTask` or :class:`FromFile`.
+    sampler: Weighs the states by their recent success, or None to draw uniformly.
+    shared: Whether every world draws from one set of states, which must then fit every world's assets.
+    groups: Callable that returns each world's group, such as :func:`prototype_groups`. The worlds of a group share
+        their states and statistics. None gives each world its own.
+    default_reset_probability: Fraction of resets that keep what the earlier reset events wrote. Their
+        episodes are not credited to any slot.
+    record: Stores states visited during training, or None.
+    strata: For shared states, outputs that sort them into strata, with their numbers of categories. The sampler
+        draws the categories of each output equally often, see :class:`~isaaclab.envs.reset.BalancedStrataScoreCfg`.
 """
 
 

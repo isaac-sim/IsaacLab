@@ -16,6 +16,7 @@ import warp as wp
 
 from isaaclab.utils import math as math_utils
 
+from ..config import Quantity, typed_term
 from ..terms import State, Term
 
 
@@ -24,8 +25,13 @@ def _survival(world: int, time_out: wp.array(dtype=wp.bool)) -> float:
     return float(time_out[world])
 
 
-survival = Term(torch=lambda time_out: time_out.float(), warp=_survival)
-"""One for worlds whose episode reached its time limit this step, bound to ``mdp2.time_out``."""
+@typed_term(torch=lambda time_out: time_out.float(), warp=_survival)
+def survival(*, record: bool | str = False) -> Quantity:
+    """One for worlds whose episode reached its time limit this step.
+
+    Args:
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -44,7 +50,11 @@ def _episode_mean_torch(value: torch.Tensor, total: torch.Tensor, count: torch.T
 
 
 episode_mean = Term(torch=_episode_mean_torch, warp=_episode_mean, state={"total": State(), "count": State()})
-"""Mean of ``value`` over the steps of the episode so far, which is its mean over the episode at its end."""
+"""Mean of a value over the steps of the episode so far.
+
+Args:
+    value: The value to average, one per world.
+"""
 
 
 @wp.func
@@ -67,7 +77,13 @@ def _lin_vel_xy_command_error_torch(
 
 
 lin_vel_xy_command_error = Term(torch=_lin_vel_xy_command_error_torch, warp=_lin_vel_xy_command_error)
-"""Norm [m/s] of the error of the root's horizontal velocity, in the root frame, from a velocity command."""
+"""Error [m/s] of the root's planar velocity from the command, in the root frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+"""
 
 
 @wp.func
@@ -90,7 +106,13 @@ def _ang_vel_z_command_error_torch(
 
 
 ang_vel_z_command_error = Term(torch=_ang_vel_z_command_error_torch, warp=_ang_vel_z_command_error)
-"""Absolute error [rad/s] of the root's yaw rate, in the root frame, from a velocity command."""
+"""Absolute error [rad/s] of the root's yaw rate from the command, in the root frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+"""
 
 
 @wp.func
@@ -104,8 +126,16 @@ below = Term(
     torch=lambda first, second, *, first_max, second_max: ((first < first_max) & (second < second_max)).float(),
     warp=_below,
 )
-"""One where ``first`` is below ``first_max`` and ``second`` below ``second_max``, such as the episode means of the
-velocity errors below their tolerances, MDP1's velocity command success."""
+"""One where two values are both below their limits, such as the episode means of two errors.
+
+MDP1's velocity command success, with the :data:`episode_mean` of the velocity errors.
+
+Args:
+    first: First value, such as a position error.
+    second: Second value, such as an orientation error.
+    first_max: Value that the first must stay below.
+    second_max: Value that the second must stay below.
+"""
 
 
 @wp.func
@@ -130,5 +160,11 @@ def _reached_torch(
 
 
 reached = Term(torch=_reached_torch, warp=_reached, state={"reached": State()})
-"""One once ``first`` and ``second`` were below ``first_max`` and ``second_max`` together in the episode, such as the
-position and orientation errors below their tolerances, MDP1's pose command success."""
+"""One once two values were below their limits together in the episode, as MDP1's pose command success.
+
+Args:
+    first: First value, such as a position error.
+    second: Second value, such as an orientation error.
+    first_max: Value that the first must stay below.
+    second_max: Value that the second must stay below.
+"""

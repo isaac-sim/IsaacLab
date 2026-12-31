@@ -31,7 +31,11 @@ def _is_positive_torch(value: torch.Tensor) -> torch.Tensor:
 
 
 is_positive = Term(torch=_is_positive_torch, warp=_is_positive)
-"""Whether the ``value`` input, one float per world such as a quantity, is positive."""
+"""Whether a value per world is positive.
+
+Args:
+    value: The value, such as a quantity.
+"""
 
 
 @wp.func
@@ -44,7 +48,11 @@ def _is_true_torch(value: torch.Tensor) -> torch.Tensor:
 
 
 is_true = Term(torch=_is_true_torch, warp=_is_true)
-"""The ``value`` input, one bool per world, such as whether the task is done: ``mdp2.progress.done``."""
+"""One flag per world, passed through as the termination.
+
+Args:
+    value: The flag, such as whether the task is done, ``mdp2.progress.done``.
+"""
 
 
 # Joint state.
@@ -98,8 +106,13 @@ def _joint_vel_out_of_limit_torch(
     return (joint_vel[:, joint_ids].abs() > soft_joint_vel_limits[:, joint_ids]).any(-1)
 
 
-joint_vel_out_of_limit = Term(torch=_joint_vel_out_of_limit_torch, warp=_joint_vel_out_of_limit)
-"""Whether a joint speed exceeds its soft velocity limit."""
+@typed_term(torch=_joint_vel_out_of_limit_torch, warp=_joint_vel_out_of_limit)
+def joint_vel_out_of_limit(joints: Entity | SubsetSelector) -> Termination:
+    """Whether a joint speed exceeds its soft velocity limit.
+
+    Args:
+        joints: The joints to check, or an entity for all of its joints.
+    """
 
 
 # Root state.
@@ -112,11 +125,17 @@ def _root_height_below_minimum(
     return wp.transform_get_translation(root_link_pose_w[world])[2] < minimum_height
 
 
-root_height_below_minimum = Term(
+@typed_term(
     torch=lambda root_link_pose_w, *, minimum_height: root_link_pose_w[:, 2] < minimum_height,
     warp=_root_height_below_minimum,
 )
-"""Whether the root is lower than ``minimum_height`` in the world frame."""
+def root_height_below_minimum(entity: Entity, minimum_height: float) -> Termination:
+    """Whether the root is below a minimum height, in the world frame.
+
+    Args:
+        entity: The entity whose root to check.
+        minimum_height: Minimum height [m] above the world's zero height, not above the terrain.
+    """
 
 
 @wp.func
@@ -139,7 +158,13 @@ def _bad_orientation_torch(
 
 
 bad_orientation = Term(torch=_bad_orientation_torch, warp=_bad_orientation)
-"""Whether the root is tilted more than ``limit_angle`` radians from upright."""
+"""Whether the root is tilted too far from upright.
+
+Args:
+    root_link_pose_w: Root link pose in the world frame.
+    gravity_w: Gravity in the world frame, ``scene.gravity_w``.
+    limit_angle: Largest tilt [rad] allowed.
+"""
 
 
 # Contacts.
@@ -161,8 +186,14 @@ def _illegal_contact_torch(
     return contact_mask_torch(net_normal_forces_w_history, body_ids, threshold).any(-1)
 
 
-illegal_contact = Term(torch=_illegal_contact_torch, warp=_illegal_contact)
-"""Whether a normal contact force on the ``body_ids`` bodies exceeded ``threshold`` in the sensor history."""
+@typed_term(torch=_illegal_contact_torch, warp=_illegal_contact)
+def illegal_contact(bodies: Entity | SubsetSelector, threshold: float) -> Termination:
+    """Whether a normal contact force on a body exceeded a threshold in the sensor history.
+
+    Args:
+        bodies: The contact sensor's bodies to check, or the sensor for all of its bodies.
+        threshold: Force [N] above which a body counts as in contact.
+    """
 
 
 @wp.func
@@ -182,4 +213,11 @@ pose_command_success = Term(
     ),
     warp=_pose_command_success,
 )
-"""Whether position and orientation errors are each below their respective pose tolerance."""
+"""Whether the position and orientation errors are both below their thresholds.
+
+Args:
+    position_error: Position error [m], such as a :data:`position_command_error` quantity.
+    orientation_error: Orientation error [rad], such as an :data:`orientation_command_error` quantity.
+    position_threshold: Position error [m] to stay below.
+    orientation_threshold: Orientation error [rad] to stay below.
+"""

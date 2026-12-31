@@ -29,12 +29,17 @@ def _joint_pos(
     return joint_pos[world, joint_ids[joint]]
 
 
-joint_pos = Term(
-    torch=lambda joint_pos, joint_ids: joint_pos[:, joint_ids],
-    warp=_joint_pos,
-    shape=("worlds", "joint_ids"),
-)
-"""Joint positions."""
+@typed_term(torch=lambda joint_pos, joint_ids: joint_pos[:, joint_ids], warp=_joint_pos, shape=("worlds", "joint_ids"))
+def joint_pos(
+    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Joint positions.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        noise: Noise added to the observation [rad or m].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -73,12 +78,17 @@ def _joint_vel(
     return joint_vel[world, joint_ids[joint]]
 
 
-joint_vel = Term(
-    torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids],
-    warp=_joint_vel,
-    shape=("worlds", "joint_ids"),
-)
-"""Joint velocities."""
+@typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids], warp=_joint_vel, shape=("worlds", "joint_ids"))
+def joint_vel(
+    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Joint velocities.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        noise: Noise added to the observation [rad/s or m/s].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -131,12 +141,17 @@ def _joint_pos_limit_normalized_torch(
     return math_utils.scale_transform(joint_pos[:, joint_ids], limits[..., 0], limits[..., 1])
 
 
-joint_pos_limit_normalized = Term(
-    torch=_joint_pos_limit_normalized_torch,
-    warp=_joint_pos_limit_normalized,
-    shape=("worlds", "joint_ids"),
-)
-"""Joint positions scaled to [-1, 1] between the soft joint position limits."""
+@typed_term(torch=_joint_pos_limit_normalized_torch, warp=_joint_pos_limit_normalized, shape=("worlds", "joint_ids"))
+def joint_pos_limit_normalized(
+    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Joint positions scaled to [-1, 1] between their soft limits.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -151,13 +166,28 @@ def _joint_pos_normalized(
     return (joint_pos[world, joint_ids[joint]] - zero) / (one - zero)
 
 
-joint_pos_normalized = Term(
+@typed_term(
     torch=lambda joint_pos, joint_ids, *, zero, one: (joint_pos[:, joint_ids] - zero) / (one - zero),
     warp=_joint_pos_normalized,
     shape=("worlds", "joint_ids"),
 )
-"""Joint positions mapped linearly so that the param ``zero`` gives 0 and ``one`` gives 1, such as a gripper's
-openness from its open and closed positions."""
+def joint_pos_normalized(
+    joints: Entity | SubsetSelector,
+    zero: float,
+    one: float,
+    *,
+    noise: UniformNoise | None = None,
+    scale: float | None = None,
+) -> Observation:
+    """Joint positions mapped linearly between two positions, such as a gripper's openness.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        zero: Position [rad or m] that maps to 0.
+        one: Position [rad or m] that maps to 1.
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 # Root state.
@@ -175,7 +205,12 @@ root_pos_w = Term(
     warp=_root_pos_w,
     shape=("worlds", 3),
 )
-"""Root position relative to the world's environment origin."""
+"""Root position [m] relative to the environment origin.
+
+Args:
+    root_link_pose_w: Root link pose in the world frame.
+    env_origins: Origins of the environments, ``scene.env_origins``.
+"""
 
 
 @wp.func
@@ -190,7 +225,12 @@ distance_from_origin = Term(
     torch=lambda root_link_pose_w, env_origins: (root_link_pose_w[:, :2] - env_origins[:, :2]).norm(dim=1),
     warp=_distance_from_origin,
 )
-"""Horizontal distance [m] of the root from the world's environment origin, such as the distance a robot walked."""
+"""Horizontal distance [m] of the root from the environment origin.
+
+Args:
+    root_link_pose_w: Root link pose in the world frame.
+    env_origins: Origins of the environments, ``scene.env_origins``.
+"""
 
 
 @wp.func
@@ -208,8 +248,18 @@ def _root_quat_w_torch(root_link_pose_w: torch.Tensor, *, make_quat_unique: bool
     return math_utils.quat_unique(quat) if make_quat_unique else quat
 
 
-root_quat_w = Term(torch=_root_quat_w_torch, warp=_root_quat_w, shape=("worlds", 4))
-"""Root orientation ``(x, y, z, w)``, with a non-negative real part if ``make_quat_unique``."""
+@typed_term(torch=_root_quat_w_torch, warp=_root_quat_w, shape=("worlds", 4))
+def root_quat_w(
+    entity: Entity, make_quat_unique: bool, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Root orientation ``(x, y, z, w)`` in the world frame.
+
+    Args:
+        entity: The entity whose root to observe.
+        make_quat_unique: Whether to flip the quaternion so that its real part is non-negative.
+        noise: Noise added to the observation.
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -227,8 +277,15 @@ def _base_lin_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
     return math_utils.quat_apply_inverse(root_link_pose_w[:, 3:7], root_com_vel_w[:, :3])
 
 
-base_lin_vel = Term(torch=_base_lin_vel_torch, warp=_base_lin_vel, shape=("worlds", 3))
-"""Root linear velocity in the root frame."""
+@typed_term(torch=_base_lin_vel_torch, warp=_base_lin_vel, shape=("worlds", 3))
+def base_lin_vel(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+    """Root linear velocity in the root frame.
+
+    Args:
+        entity: The entity whose root to observe.
+        noise: Noise added to the observation [m/s].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -246,8 +303,15 @@ def _base_ang_vel_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
     return math_utils.quat_apply_inverse(root_link_pose_w[:, 3:7], root_com_vel_w[:, 3:6])
 
 
-base_ang_vel = Term(torch=_base_ang_vel_torch, warp=_base_ang_vel, shape=("worlds", 3))
-"""Root angular velocity in the root frame."""
+@typed_term(torch=_base_ang_vel_torch, warp=_base_ang_vel, shape=("worlds", 3))
+def base_ang_vel(entity: Entity, *, noise: UniformNoise | None = None, scale: float | None = None) -> Observation:
+    """Root angular velocity in the root frame.
+
+    Args:
+        entity: The entity whose root to observe.
+        noise: Noise added to the observation [rad/s].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -272,7 +336,12 @@ def _projected_gravity(
 
 
 projected_gravity = Term(torch=projected_gravity_torch, warp=_projected_gravity, shape=("worlds", 3))
-"""Direction of gravity in the root frame."""
+"""Direction of gravity in the root frame.
+
+Args:
+    root_link_pose_w: Root link pose in the world frame.
+    gravity_w: Gravity in the world frame, ``scene.gravity_w``.
+"""
 
 
 # Sensors.
@@ -291,13 +360,21 @@ def _body_incoming_wrench(
     return force[world, index][axis] if axis < 3 else torque[world, index][axis - 3]
 
 
-body_incoming_wrench = Term(
+@typed_term(
     torch=lambda force, torque, body_ids: torch.cat((force[:, body_ids], torque[:, body_ids]), dim=-1),
     warp=_body_incoming_wrench,
     shape=("worlds", "body_ids", 6),
 )
-"""Force [N] followed by torque [N·m] for each selected body, in the incoming joint frame, of shape
-``(worlds, bodies, 6)``."""
+def body_incoming_wrench(
+    bodies: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Force [N], then torque [N·m], of each body's incoming joint, as ``(worlds, bodies, 6)`` in the joint frame.
+
+    Args:
+        bodies: The joint wrench sensor's bodies to observe, or the sensor for all of its bodies.
+        noise: Noise added to the observation [N or N·m].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -307,13 +384,30 @@ def _height_scan(
     return pos_w[world][2] - ray_hits_w[world, ray][2] - offset
 
 
-height_scan = Term(
+@typed_term(
     torch=lambda pos_w, ray_hits_w, *, offset: pos_w[:, 2:3] - ray_hits_w[..., 2] - offset,
     warp=_height_scan,
     shape=("worlds", "rays"),
 )
-"""Height [m] of a ray caster above each of its hits, less ``offset`` [m], bound as
-``pos_w=scanner.pos_w, ray_hits_w=scanner.ray_hits_w``. Misses give minus infinity, so clip the observation."""
+def height_scan(
+    scanner: Entity,
+    offset: float,
+    *,
+    noise: UniformNoise | None = None,
+    clip: tuple[float, float] | None = None,
+    scale: float | None = None,
+) -> Observation:
+    """Height [m] of a ray caster above each of its hits.
+
+    Misses give minus infinity, so clip the observation.
+
+    Args:
+        scanner: The ray caster.
+        offset: Height [m] subtracted from each value.
+        noise: Noise added to the observation [m].
+        clip: Range ``(low, high)`` [m] to clip to after the noise.
+        scale: Factor applied after the clip.
+    """
 
 
 # Actions.
@@ -325,7 +419,11 @@ def _last_action(world: int, action: int, actions: wp.array2d(dtype=float)) -> f
 
 
 last_action = Term(torch=lambda actions: actions, warp=_last_action, shape=("worlds", "actions"))
-"""The last actions, bound to ``mdp2.last_action``."""
+"""The last actions.
+
+Args:
+    actions: The actions, ``mdp2.last_action``.
+"""
 
 
 # Commands.
@@ -337,7 +435,11 @@ def _generated_commands(world: int, element: int, command: wp.array2d(dtype=floa
 
 
 generated_commands = Term(torch=lambda command: command, warp=_generated_commands, shape=("worlds", "command"))
-"""The value of a command, bound to ``mdp2.commands.<name>``."""
+"""The value of a command.
+
+Args:
+    command: The command, ``mdp2.commands.<name>``.
+"""
 
 
 # Progress.
@@ -353,8 +455,12 @@ def _one_hot_torch(value: torch.Tensor, *, size: int) -> torch.Tensor:
 
 
 one_hot = Term(torch=_one_hot_torch, warp=_one_hot, shape=("worlds", "size"))
-"""The ``value`` input, one int per world such as the subtask that a sequence runs (``mdp2.progress.stage``), as
-``size`` columns, one where the column is the value. A value outside ``[0, size)`` gives zeros."""
+"""One-hot encoding of an integer per world, all zeros for a value outside ``[0, size)``.
+
+Args:
+    value: The integer, such as the subtask that a sequence runs, ``mdp2.progress.stage``.
+    size: Number of columns.
+"""
 
 
 # Cameras.
@@ -384,6 +490,12 @@ image_rgb = Term(
     shape=("worlds", "rgb_channels", "height", "width"),
     params={"mean": (0.0, 0.0, 0.0), "std": (1.0, 1.0, 1.0)},
 )
-"""A camera's ``rgb`` image, bound as ``image=camera.rgb``, channel first as ``(3, height, width)``: scaled to [0, 1],
-then normalized per channel as ``(value - mean) / std``. In a concatenated group with ``shape=(3 * frames, height,
-width)`` and ``history_length=frames``, it stacks the last frames, as a convolutional policy takes them."""
+"""A camera's color image as ``(3, height, width)``, scaled to [0, 1] and then normalized per channel.
+
+A concatenated group with ``shape=(3 * frames, height, width)`` and ``history_length=frames`` stacks the last frames.
+
+Args:
+    image: The image, ``camera.rgb``.
+    mean: Mean subtracted from each channel.
+    std: Standard deviation that divides each channel.
+"""

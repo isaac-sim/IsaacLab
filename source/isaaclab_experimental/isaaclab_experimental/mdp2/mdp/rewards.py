@@ -36,7 +36,7 @@ def _is_alive(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
 
 @typed_term(torch=lambda terminated: (~terminated).float(), warp=_is_alive)
 def is_alive(*, weight: float | Tunable = 1.0) -> Reward:
-    """One for worlds whose episode did not terminate this step, bound to ``mdp2.terminated``.
+    """One for worlds whose episode did not terminate this step.
 
     Args:
         weight: Weight of the reward.
@@ -50,7 +50,7 @@ def _is_terminated(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
 
 @typed_term(torch=lambda terminated: terminated.float(), warp=_is_terminated)
 def is_terminated(*, weight: float | Tunable = 1.0) -> Reward:
-    """One for worlds whose episode terminated this step, not by a time-out, bound to ``mdp2.terminated``.
+    """One for worlds whose episode terminated this step, not by a time-out.
 
     Args:
         weight: Weight of the reward, negative for a penalty.
@@ -64,11 +64,13 @@ def _is_terminated_before_time_out(
     return float(terminated[world] and not time_out[world])
 
 
-is_terminated_before_time_out = Term(
-    torch=lambda terminated, time_out: (terminated & ~time_out).float(), warp=_is_terminated_before_time_out
-)
-"""One for worlds whose episode terminated this step without a time-out, bound to ``mdp2.terminated`` and
-``mdp2.time_out``."""
+@typed_term(torch=lambda terminated, time_out: (terminated & ~time_out).float(), warp=_is_terminated_before_time_out)
+def is_terminated_before_time_out(*, weight: float | Tunable = 1.0) -> Reward:
+    """One for worlds whose episode terminated this step without also reaching its time limit.
+
+    Args:
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -81,7 +83,11 @@ def _value_torch(value: torch.Tensor) -> torch.Tensor:
 
 
 value = Term(torch=_value_torch, warp=_value)
-"""The ``value`` input itself, one float per world, such as a quantity or the state of another term."""
+"""One value per world, passed through, such as for a reward or a recorded quantity.
+
+Args:
+    value: The value, such as a quantity or the state of another term.
+"""
 
 
 @wp.func
@@ -152,8 +158,14 @@ def _joint_vel_l2(world: int, joint_vel: wp.array2d(dtype=float), joint_ids: wp.
     return total
 
 
-joint_vel_l2 = Term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].square().sum(-1), warp=_joint_vel_l2)
-"""Sum of the squared joint velocities."""
+@typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].square().sum(-1), warp=_joint_vel_l2)
+def joint_vel_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared joint velocities.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -167,10 +179,16 @@ def _joint_torques_l2(
     return total
 
 
-joint_torques_l2 = Term(
+@typed_term(
     torch=lambda applied_effort, joint_ids: applied_effort[:, joint_ids].square().sum(-1), warp=_joint_torques_l2
 )
-"""Sum of the squared efforts the actuators applied, bound to ``robot.applied_effort``."""
+def joint_torques_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared joint efforts that the actuators applied.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -182,8 +200,14 @@ def _joint_acc_l2(world: int, joint_acc: wp.array2d(dtype=float), joint_ids: wp.
     return total
 
 
-joint_acc_l2 = Term(torch=lambda joint_acc, joint_ids: joint_acc[:, joint_ids].square().sum(-1), warp=_joint_acc_l2)
-"""Sum of the squared joint accelerations."""
+@typed_term(torch=lambda joint_acc, joint_ids: joint_acc[:, joint_ids].square().sum(-1), warp=_joint_acc_l2)
+def joint_acc_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared joint accelerations.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -207,8 +231,14 @@ def _joint_deviation_l1_torch(
     return deviation.abs().sum(-1)
 
 
-joint_deviation_l1 = Term(torch=_joint_deviation_l1_torch, warp=_joint_deviation_l1)
-"""Sum of the absolute deviations of the joint positions from their defaults."""
+@typed_term(torch=_joint_deviation_l1_torch, warp=_joint_deviation_l1)
+def joint_deviation_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the absolute deviations of the joint positions from their defaults.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -233,8 +263,14 @@ def _joint_deviation_l2_torch(
     return deviation.square().sum(-1)
 
 
-joint_deviation_l2 = Term(torch=_joint_deviation_l2_torch, warp=_joint_deviation_l2)
-"""Sum of the squared deviations of the joint positions from their defaults."""
+@typed_term(torch=_joint_deviation_l2_torch, warp=_joint_deviation_l2)
+def joint_deviation_l2(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared deviations of the joint positions from their defaults.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -255,8 +291,7 @@ def _joint_pos_target_l2_torch(joint_pos: torch.Tensor, joint_ids: torch.Tensor,
 
 @typed_term(torch=_joint_pos_target_l2_torch, warp=_joint_pos_target_l2)
 def joint_pos_target_l2(joints: Entity | SubsetSelector, target: float, *, weight: float | Tunable = 1.0) -> Reward:
-    """Sum of the squared errors of the joint positions from ``target``, each wrapped to ``[-pi, pi]``, so that a
-    joint that turned a full revolution is back at its target.
+    """Sum of the squared errors of the joint positions from a target, each wrapped to ``[-pi, pi]``.
 
     Args:
         joints: The joints to compare, or an entity for all of its joints.
@@ -292,8 +327,14 @@ def _joint_pos_limits_torch(
     return (below + above).sum(-1)
 
 
-joint_pos_limits = Term(torch=_joint_pos_limits_torch, warp=_joint_pos_limits)
-"""Sum of the distances of the joint positions beyond their soft limits."""
+@typed_term(torch=_joint_pos_limits_torch, warp=_joint_pos_limits)
+def joint_pos_limits(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the distances of the joint positions beyond their soft limits.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 # Root state.
@@ -313,8 +354,14 @@ def _lin_vel_z_l2_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.Te
     return velocity[:, 2].square()
 
 
-lin_vel_z_l2 = Term(torch=_lin_vel_z_l2_torch, warp=_lin_vel_z_l2)
-"""Squared vertical velocity of the root, in the root frame."""
+@typed_term(torch=_lin_vel_z_l2_torch, warp=_lin_vel_z_l2)
+def lin_vel_z_l2(entity: Entity, *, weight: float | Tunable = 1.0) -> Reward:
+    """Squared vertical linear velocity of the root, in the root frame.
+
+    Args:
+        entity: The entity whose root to penalize.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -331,8 +378,14 @@ def _ang_vel_xy_l2_torch(root_link_pose_w: torch.Tensor, root_com_vel_w: torch.T
     return velocity[:, :2].square().sum(-1)
 
 
-ang_vel_xy_l2 = Term(torch=_ang_vel_xy_l2_torch, warp=_ang_vel_xy_l2)
-"""Squared roll and pitch rates of the root, in the root frame."""
+@typed_term(torch=_ang_vel_xy_l2_torch, warp=_ang_vel_xy_l2)
+def ang_vel_xy_l2(entity: Entity, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared roll and pitch rates of the root, in the root frame.
+
+    Args:
+        entity: The entity whose root to penalize.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -349,7 +402,12 @@ def _flat_orientation_l2_torch(root_link_pose_w: torch.Tensor, gravity_w: torch.
 
 
 flat_orientation_l2 = Term(torch=_flat_orientation_l2_torch, warp=_flat_orientation_l2)
-"""Squared horizontal components of the gravity direction in the root frame: zero when the root is level."""
+"""Sum of the squared horizontal components of the gravity direction in the root frame, zero for a level root.
+
+Args:
+    root_link_pose_w: Root link pose in the world frame.
+    gravity_w: Gravity in the world frame, ``scene.gravity_w``.
+"""
 
 
 @wp.func
@@ -358,11 +416,18 @@ def _base_height_l2(world: int, root_link_pose_w: wp.array(dtype=wp.transformf),
     return error * error
 
 
-base_height_l2 = Term(
+@typed_term(
     torch=lambda root_link_pose_w, *, target_height: (root_link_pose_w[:, 2] - target_height).square(),
     warp=_base_height_l2,
 )
-"""Squared error of the root height from ``target_height``, in the world frame: for flat ground at height zero."""
+def base_height_l2(entity: Entity, target_height: float, *, weight: float | Tunable = 1.0) -> Reward:
+    """Squared error of the root height from a target, in the world frame.
+
+    Args:
+        entity: The entity whose root to penalize.
+        target_height: Target height [m] above the world's zero height, not above the terrain.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 # Velocity tracking.
@@ -393,7 +458,14 @@ def _track_lin_vel_xy_exp_torch(
 
 
 track_lin_vel_xy_exp = Term(torch=_track_lin_vel_xy_exp_torch, warp=_track_lin_vel_xy_exp)
-"""Exponential kernel of the squared error of the root's horizontal velocity, in the root frame, from the command."""
+"""Exponential kernel of the squared error of the root's planar velocity from the command, in the root frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+    std: Width [m/s] of the kernel.
+"""
 
 
 @wp.func
@@ -419,7 +491,14 @@ def _track_ang_vel_z_exp_torch(
 
 
 track_ang_vel_z_exp = Term(torch=_track_ang_vel_z_exp_torch, warp=_track_ang_vel_z_exp)
-"""Exponential kernel of the squared error of the root's yaw rate, in the root frame, from the command."""
+"""Exponential kernel of the squared error of the root's yaw rate from the command, in the root frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+    std: Width [rad/s] of the kernel.
+"""
 
 
 @wp.func
@@ -446,7 +525,14 @@ def _track_lin_vel_xy_yaw_frame_exp_torch(
 
 
 track_lin_vel_xy_yaw_frame_exp = Term(torch=_track_lin_vel_xy_yaw_frame_exp_torch, warp=_track_lin_vel_xy_yaw_frame_exp)
-"""Exponential tracking of planar linear velocity in the gravity-aligned root yaw frame."""
+"""Exponential kernel of the squared error of the root's planar velocity from the command, in the root's yaw frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+    std: Width [m/s] of the kernel.
+"""
 
 
 @wp.func
@@ -461,7 +547,13 @@ track_ang_vel_z_world_exp = Term(
     torch=lambda command, root_com_vel_w, *, std: torch.exp(-(command[:, 2] - root_com_vel_w[:, 5]).square() / std**2),
     warp=_track_ang_vel_z_world_exp,
 )
-"""Exponential tracking of angular velocity around the world vertical axis."""
+"""Exponential kernel of the squared error of the root's yaw rate from the command, in the world frame.
+
+Args:
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    root_com_vel_w: Root center of mass velocity of the robot in the world frame.
+    std: Width [rad/s] of the kernel.
+"""
 
 
 # Actions.
@@ -476,7 +568,11 @@ def _action_l2(world: int, actions: wp.array2d(dtype=float)) -> float:
 
 
 action_l2 = Term(torch=lambda actions: actions.square().sum(-1), warp=_action_l2)
-"""Sum of the squared actions, bound to ``mdp2.last_action``."""
+"""Sum of the squared actions.
+
+Args:
+    actions: The actions, ``mdp2.last_action``.
+"""
 
 
 @wp.func
@@ -502,9 +598,12 @@ action_rate_l2 = Term(
     warp=Implementation(compute=_action_rate_l2, update=_action_rate_update),
     state={"previous_actions": State(("worlds", "actions"))},
 )
-"""Sum of the squared changes of the actions since the last step, bound to ``mdp2.last_action``.
+"""Sum of the squared changes of the actions since the last step.
 
 The previous actions are zero after a reset, as in MDP1.
+
+Args:
+    actions: The actions, ``mdp2.last_action``.
 """
 
 
@@ -552,8 +651,15 @@ def _undesired_contact_mask_torch(
     return contact_mask_torch(net_normal_forces_w_history, body_ids, threshold).sum(-1).float()
 
 
-undesired_contacts = Term(torch=_undesired_contact_mask_torch, warp=_undesired_contacts)
-"""Number of the ``body_ids`` bodies whose normal contact force exceeded ``threshold`` in the sensor history."""
+@typed_term(torch=_undesired_contact_mask_torch, warp=_undesired_contacts)
+def undesired_contacts(bodies: Entity | SubsetSelector, threshold: float, *, weight: float | Tunable = 1.0) -> Reward:
+    """Number of bodies whose normal contact force exceeded a threshold in the sensor history.
+
+    Args:
+        bodies: The contact sensor's bodies to count, or the sensor for all of its bodies.
+        threshold: Force [N] above which a body counts as in contact.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -595,9 +701,17 @@ def _feet_air_time_torch(
 
 
 feet_air_time = Term(torch=_feet_air_time_torch, warp=_feet_air_time)
-"""Sum over the ``body_ids`` feet that touched down this step of their air time minus ``threshold`` [s].
+"""Sum of the air times [s], each minus a threshold, of the feet that touched down this step.
 
-Zero for worlds whose planar velocity ``command`` is at most 0.1 m/s. Bind ``step_dt`` [s] to ``mdp2.step_dt``.
+Zero for planar velocity commands of at most 0.1 m/s.
+
+Args:
+    current_contact_time: Time [s] that each sensor body has been in contact.
+    last_air_time: Time [s] that each sensor body last spent in the air.
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    body_ids: The feet, selected from the contact sensor, such as ``contact_forces.bodies(".*FOOT")``.
+    threshold: Air time [s] subtracted from each foot's.
+    step_dt: Duration [s] of a control step, ``mdp2.step_dt``.
 """
 
 
@@ -649,10 +763,17 @@ def _feet_air_time_positive_biped_torch(
 
 
 feet_air_time_positive_biped = Term(torch=_feet_air_time_positive_biped_torch, warp=_feet_air_time_positive_biped)
-"""Reward the shorter of the swing and stance times [s] in single support, capped at ``threshold``.
+"""Shorter of the swing and stance times in single support, capped at a threshold.
 
-``overstay_scale`` penalizes time spent in the air past the threshold. Both contributions require a planar velocity
-command above 0.1 m/s.
+Zero for planar velocity commands of at most 0.1 m/s.
+
+Args:
+    current_air_time: Time [s] that each sensor body has been in the air.
+    current_contact_time: Time [s] that each sensor body has been in contact.
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    body_ids: The feet, selected from the contact sensor, such as ``contact_forces.bodies(".*FOOT")``.
+    threshold: Largest time [s] rewarded.
+    overstay_scale: Penalty per second that a foot stays in the air past the threshold.
 """
 
 
@@ -704,10 +825,16 @@ def _validate_feet_air_time_variance(ctx: TermContext, **_params) -> None:
 feet_air_time_variance = Term(
     torch=_feet_air_time_variance_torch, warp=_feet_air_time_variance, init=_validate_feet_air_time_variance
 )
-"""Sum of the sample variances [s²] across feet of the completed swing and stance times, with each time capped at
-``max_time`` [s] before the variances are taken.
+"""Sum of the variances [s²] across the feet of their last swing and stance times.
 
-``body_ids`` must select at least two feet. Zero for planar velocity commands at most 0.1 m/s.
+Zero for planar velocity commands of at most 0.1 m/s.
+
+Args:
+    last_air_time: Time [s] that each sensor body last spent in the air.
+    last_contact_time: Time [s] that each sensor body last spent in contact.
+    command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+    body_ids: The feet, at least two, selected from the contact sensor.
+    max_time: Cap [s] on each time before the variances are taken.
 """
 
 
@@ -763,7 +890,14 @@ feet_slide = Term(
     init=_align_foot_contacts,
     state={"aligned_sensor_ids": State(("body_ids",), initial=float("nan"), persistent=True)},
 )
-"""Sum the planar speeds of matched articulation feet whose normal force history exceeded 1 N."""
+"""Sum of the planar speeds [m/s] of the feet whose normal contact force exceeded 1 N in the sensor history.
+
+Args:
+    body_com_vel_w: Body center of mass velocities of the robot in the world frame.
+    net_normal_forces_w_history: Normal force history of the contact sensor.
+    body_ids: The feet, selected from the robot.
+    sensor_ids: The same feet by name, selected from the contact sensor.
+"""
 
 
 # Pose tracking.
@@ -792,7 +926,14 @@ def _position_command_error_torch(
 
 
 position_command_error = Term(torch=_position_command_error_torch, warp=_position_command_error)
-"""Position error [m] for the selected body and a pose command in the root frame."""
+"""Distance [m] of a body from the position of a pose command.
+
+Args:
+    command: Pose command ``(x, y, z, qx, qy, qz, qw)`` in the root frame.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    body_link_pose_w: Body link poses of the robot in the world frame.
+    body_ids: The body to track; only the first one selected counts.
+"""
 
 
 @wp.func
@@ -818,4 +959,11 @@ def _orientation_command_error_torch(
 
 
 orientation_command_error = Term(torch=_orientation_command_error_torch, warp=_orientation_command_error)
-"""Shortest orientation error [rad] for the selected body and a pose command in the root frame."""
+"""Shortest angle [rad] of a body from the orientation of a pose command.
+
+Args:
+    command: Pose command ``(x, y, z, qx, qy, qz, qw)`` in the root frame.
+    root_link_pose_w: Root link pose of the robot in the world frame.
+    body_link_pose_w: Body link poses of the robot in the world frame.
+    body_ids: The body to track; only the first one selected counts.
+"""

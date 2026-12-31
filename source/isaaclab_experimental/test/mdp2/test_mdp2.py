@@ -2088,6 +2088,22 @@ def test_declarative_task_observation_layout():
                 params={"offset": ((0.1, 0.1), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
             ),
         ),
+        (
+            mdp2.mdp.undesired_contacts(mdp2.Entity("contact_forces"), 1.0, weight=-1.0),
+            mdp2.Reward(
+                mdp2.mdp.undesired_contacts,
+                inputs={
+                    "net_normal_forces_w_history": mdp2.Entity("contact_forces").net_normal_forces_w_history,
+                    "body_ids": mdp2.Entity("contact_forces").bodies(".*"),
+                },
+                params={"threshold": 1.0},
+                weight=-1.0,
+            ),
+        ),
+        (
+            mdp2.mdp.survival(record="success"),
+            mdp2.Quantity(mdp2.mdp.survival, inputs={"time_out": mdp2.time_out}, record="success"),
+        ),
     ],
 )
 def test_typed_terms_bind_as_explicit_uses(use, explicit):

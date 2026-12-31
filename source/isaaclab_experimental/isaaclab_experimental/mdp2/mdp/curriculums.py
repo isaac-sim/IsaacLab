@@ -118,15 +118,19 @@ difficulty_scheduler = Term(
         "total": State(shape=(1,), checkpoint=True),
     },
 )
-"""Adaptive difficulty, like MDP1's ``DifficultyScheduler`` with ``initial_final_interpolate_fn``.
+"""Raise a world's difficulty by one after an episode that succeeded, and lower it by one otherwise.
 
-Each world's difficulty starts at ``init_difficulty``, rises by one when the episode that ended ``succeeded`` (an
-input, such as a sticky success quantity) and falls by one otherwise, unless ``promotion_only``, within
-``[min_difficulty, max_difficulty]``.
-Its ``fraction`` state is the mean difficulty over ``max_difficulty``, MDP1's ``difficulty_frac``, and its
-``progress`` state follows it once it reaches ``min_progress``: dependent terms interpolate between their initial and
-final values by either, as :data:`interpolate` does, and keep their initial values until the progress starts. The same
-in every world.
+Its ``fraction`` state is the mean difficulty over ``max_difficulty``, the same in every world, and its ``progress``
+state follows it from ``min_progress`` on. Terms read either to interpolate, as :data:`interpolate` does. MDP1's
+``DifficultyScheduler`` with ``initial_final_interpolate_fn``.
+
+Args:
+    succeeded: Whether the ended episode succeeded, above 0.5, such as a sticky success quantity.
+    init_difficulty: Difficulty that every world starts at.
+    min_difficulty: Lowest difficulty.
+    max_difficulty: Highest difficulty.
+    promotion_only: Whether to never lower the difficulty.
+    min_progress: Mean fraction at which the ``progress`` state starts to follow.
 """
 
 
@@ -145,9 +149,14 @@ step_threshold = Term(
     warp=_step_threshold,
     state={"fraction": State(persistent=True, checkpoint=True)},
 )
-"""Step schedule, like MDP1's ``modify_reward_weight``: a reset event whose ``fraction`` state turns from 0 to 1 at each
-world's first reset after ``num_steps`` control steps. Bind ``steps=mdp2.steps``. Dependent terms switch from their
-initial to their final values, as :data:`interpolate` does."""
+"""Turn the ``fraction`` state from 0 to 1 at each world's first reset after a number of control steps.
+
+Terms read it to switch between two values, as :data:`interpolate` does. MDP1's ``modify_reward_weight``.
+
+Args:
+    steps: Control steps so far, ``mdp2.steps``.
+    num_steps: Number of control steps to pass.
+"""
 
 
 @wp.func
@@ -160,8 +169,13 @@ def _interpolate_torch(fraction: torch.Tensor, *, initial: float, final: float) 
 
 
 interpolate = Term(torch=_interpolate_torch, warp=_interpolate)
-"""``initial + (final - initial) * fraction`` per world, such as a reward's scale that a curriculum's ``fraction`` or
-``progress`` ramps."""
+"""Value between an initial and a final one, such as a reward's scale that a curriculum ramps.
+
+Args:
+    fraction: Fraction of the way, such as the ``fraction`` or ``progress`` state of a curriculum.
+    initial: Value at fraction 0.
+    final: Value at fraction 1.
+"""
 
 
 @wp.func
@@ -220,12 +234,19 @@ terrain_levels = Term(
     state={"level": State(persistent=True, checkpoint=True)},
     random=True,
 )
-"""Terrain curriculum, like MDP1's ``terrain_levels_vel``: a reset event that moves each world up a terrain level when
-the ``distance`` its robot covered in the episode that ended exceeds ``promote_distance``, and down one when it is
-below the world's ``demote_distance``. Worlds that solve the last level go to a random one. Bind ``distance`` and
-``demote_distance`` to quantities, such as :data:`distance_from_origin` and :data:`commanded_distance`, which keeps a
-world commanded to stand where it is, ``level_origins=scene.level_origins``, and ``outputs={"env_origins":
-scene.env_origins}``. Its ``level`` state is each world's level."""
+"""Move a world up a terrain level when its robot walked far in the episode, and down when it did not.
+
+Worlds that solve the last level go to a random one. The ``level`` state is each world's level. MDP1's
+``terrain_levels_vel``.
+
+Args:
+    distance: Distance [m] walked in the episode, such as a :data:`distance_from_origin` quantity.
+    level_origins: Origins of each world's terrain levels, ``scene.level_origins``.
+    env_origins: Origins of the environments, ``scene.env_origins``, bound as an output.
+    demote_distance: Distance [m] below which a world moves down, such as a :data:`commanded_distance`
+        quantity, which keeps a world commanded to stand where it is.
+    promote_distance: Distance [m] above which a world moves up.
+"""
 
 
 @wp.func
@@ -238,6 +259,10 @@ def _commanded_distance_torch(command: torch.Tensor, *, duration: float, fractio
 
 
 commanded_distance = Term(torch=_commanded_distance_torch, warp=_commanded_distance)
-"""The ``fraction`` of the distance that a velocity command asks for over ``duration`` [s], the norm of its planar
-velocity times the duration [m], as MDP1's ``terrain_levels_vel`` demotes with ``fraction=0.5`` and the episode's
-length. Bind ``command`` to a velocity command, ``mdp2.commands.<name>``."""
+"""Fraction of the distance [m] that a velocity command asks for over a duration.
+
+Args:
+    command: Velocity command, ``mdp2.commands.<name>``.
+    duration: Duration [s], such as the episode's length.
+    fraction: Fraction of the distance, 0.5 in MDP1's ``terrain_levels_vel``.
+"""
