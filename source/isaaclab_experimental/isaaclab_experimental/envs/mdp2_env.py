@@ -26,7 +26,7 @@ from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from pxr import UsdGeom
 
-from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
+from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn, batch_startup_gc
 from isaaclab.envs.utils.video_recorder import VideoRecorder
 from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
 from isaaclab.scene import InteractiveScene
@@ -78,6 +78,7 @@ class MDP2Env:
     final_observations: bool = False  # Whether evaluate writes the observations of the worlds that ended
     _budgeted: bool = False  # Whether an episode budget, rather than the ended episodes, decides the worlds to reset
 
+    @batch_startup_gc()
     def __init__(self, cfg: MDP2EnvCfg) -> None:
         _check_step(cfg)
         if cfg.verify_capture:

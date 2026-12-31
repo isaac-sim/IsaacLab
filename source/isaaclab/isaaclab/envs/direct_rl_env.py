@@ -26,7 +26,7 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg
+from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg, batch_startup_gc
 from .direct_rl_env_cfg import DirectRLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
 from .utils.video_recorder import VideoRecorder
@@ -67,6 +67,7 @@ class DirectRLEnv(gym.Env):
     }
     """Metadata for the environment."""
 
+    @batch_startup_gc()
     def __init__(self, cfg: DirectRLEnvCfg, render_mode: str | None = None, **kwargs):
         """Initialize the environment.
 
