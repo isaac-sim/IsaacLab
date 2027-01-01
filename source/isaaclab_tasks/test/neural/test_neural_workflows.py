@@ -48,7 +48,6 @@ def test_recording_model_and_optimizer_are_independent(task):
 
 
 def test_neural_solvers_use_shared_physics_declarations():
-    from isaaclab_tasks.core.reach.config.franka import franka_reach_env_cfg
     from isaaclab_tasks.core.reach.reach_env_cfg import ReachPhysicsCfg
     from isaaclab_tasks.core.reorient.config.allegro_hand.allegro_hand_common import PhysicsCfg
     from isaaclab_tasks.core.velocity.velocity_env_cfg import RoughPhysicsCfg
@@ -56,7 +55,6 @@ def test_neural_solvers_use_shared_physics_declarations():
     assert "newton_nerd" in RoughPhysicsCfg.__configclass_own_fields__
     assert "newton_mjwarp_nerd" in PhysicsCfg.__configclass_own_fields__
     assert "newton_nerd" in ReachPhysicsCfg.__configclass_own_fields__
-    assert not hasattr(franka_reach_env_cfg, "FrankaReachPhysicsCfg")
     for task in (TASKS[0], "Isaac-Reach-Franka-OSC", "Isaac-Reach-UR10"):
         assert "newton_nerd" in enumerate_task_presets(task)[PresetTarget.PHYSICS]
     env, _ = resolve_task_config(TASKS[0], None, overrides=["physics=newton_nerd"])

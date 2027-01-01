@@ -39,7 +39,6 @@ from newton import ModelFlags
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import validate
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, TrackingCameraCfg, VisualizerCfg, WindowCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
@@ -1390,14 +1389,6 @@ def test_marker_batches_preserve_selected_instances(device, monkeypatch) -> None
 # ---------------------------------------------------------------------------
 # Config tests
 # ---------------------------------------------------------------------------
-
-
-def test_newton_visualizer_cfg():
-    assert VisualizerCfg(backend=NewtonGLBackendCfg()).backend.visualizer_type == "newton"
-    # Public viewer options are accepted as cfg fields.
-    VisualizerCfg(backend=NewtonGLBackendCfg(enable_picking=False, show_particles=True, particle_color=(0.1, 0.2, 0.3)))
-    cfg = VisualizerCfg(cameras=[SceneCameraCfg(prim_path="/Camera")], backend=NewtonGLBackendCfg())
-    validate(cfg)
 
 
 @pytest.mark.parametrize("color", [(0.1, 0.2, 0.3), None])

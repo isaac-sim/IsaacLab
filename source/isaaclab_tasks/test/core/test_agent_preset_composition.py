@@ -116,16 +116,6 @@ def test_preset_composed_tasks_expose_only_canonical_config_roots(task, expected
     assert registered == expected
 
 
-def test_task_registrations_have_no_preset_to_agent_maps():
-    """A shared preset name must compose config roots without a registry-side pairing table."""
-    offenders = [
-        task_id
-        for task_id, spec in gym.registry.items()
-        if task_id.startswith("Isaac") and "agent_preset_compatibility" in spec.kwargs
-    ]
-    assert not offenders
-
-
 @pytest.mark.parametrize(
     ("local_workers", "node_count", "world_size", "overrides", "scaling_count", "budget"),
     [

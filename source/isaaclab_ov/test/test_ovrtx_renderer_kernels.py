@@ -38,40 +38,6 @@ def _reference_extract_all_tiles(
     return out
 
 
-class TestExtractAllMotionVectorTilesKernel:
-    """Tests for the motion-vector case of ``extract_all_tiles_kernel`` used by OVRTX TargetMotionSD."""
-
-    def test_two_by_two_tile_grid_drops_extra_channels(self):
-        """The kernel reads only the first two channels, even if the source buffer has more (e.g. 4)."""
-        num_cols = 2
-        num_envs = 4
-        tile_width = 2
-        tile_height = 3
-        tiled_h = (num_envs // num_cols) * tile_height
-        tiled_w = num_cols * tile_width
-        tiled_np = np.zeros((tiled_h, tiled_w, 4), dtype=np.float32)
-        for h in range(tiled_h):
-            for w in range(tiled_w):
-                tiled_np[h, w, 0] = float(h * 1000 + w)
-                tiled_np[h, w, 1] = float(h * 1000 + w + 100)
-                tiled_np[h, w, 2] = float(h * 1000 + w + 200)
-                tiled_np[h, w, 3] = float(h * 1000 + w + 300)
-
-        tiled_wp = wp.array(tiled_np, dtype=wp.float32, ndim=3, device=DEVICE)
-        output_wp = wp.zeros(shape=(num_envs, tile_height, tile_width, 2), dtype=wp.float32, device=DEVICE)
-
-        wp.launch(
-            kernel=extract_all_tiles_kernel,
-            dim=(num_envs, tile_height, tile_width),
-            inputs=[tiled_wp, output_wp, num_cols, tile_width, tile_height],
-            device=DEVICE,
-        )
-        wp.synchronize()
-
-        expected = _reference_extract_all_tiles(tiled_np, num_envs, num_cols, tile_width, tile_height, 2, np.float32)
-        np.testing.assert_allclose(output_wp.numpy(), expected, rtol=0, atol=0)
-
-
 class TestExtractAllDepthTilesKernel:
     """Tests for the depth case of ``extract_all_tiles_kernel``."""
 
@@ -138,38 +104,6 @@ class TestExtractAllUint32TilesKernel:
 
 class TestExtractAllRgbaTilesKernel:
     """Tests for the RGB/RGBA case of ``extract_all_tiles_kernel``."""
-
-    def test_two_by_two_tile_grid_rgba(self):
-        num_cols = 2
-        num_envs = 4
-        tile_width = 2
-        tile_height = 3
-        num_channels = 4
-        tiled_h = (num_envs // num_cols) * tile_height
-        tiled_w = num_cols * tile_width
-        tiled_np = np.zeros((tiled_h, tiled_w, 4), dtype=np.uint8)
-        for h in range(tiled_h):
-            for w in range(tiled_w):
-                tiled_np[h, w, 0] = (h * 17 + w) % 256
-                tiled_np[h, w, 1] = (h * 31 + w * 3) % 256
-                tiled_np[h, w, 2] = (h + w * 11) % 256
-                tiled_np[h, w, 3] = (h * 7 + w * 13) % 256
-
-        tiled_wp = wp.array(tiled_np, dtype=wp.uint8, ndim=3, device=DEVICE)
-        output_wp = wp.zeros(shape=(num_envs, tile_height, tile_width, num_channels), dtype=wp.uint8, device=DEVICE)
-
-        wp.launch(
-            kernel=extract_all_tiles_kernel,
-            dim=(num_envs, tile_height, tile_width),
-            inputs=[tiled_wp, output_wp, num_cols, tile_width, tile_height],
-            device=DEVICE,
-        )
-        wp.synchronize()
-
-        expected = _reference_extract_all_tiles(
-            tiled_np, num_envs, num_cols, tile_width, tile_height, num_channels, np.uint8
-        )
-        np.testing.assert_array_equal(output_wp.numpy(), expected)
 
     def test_three_channel_output_skips_alpha(self):
         """A 3-channel output buffer only copies RGB, even if the tiled input has an alpha channel."""

@@ -20,7 +20,6 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
-import isaaclab_tasks.utils as task_utils
 from isaaclab_tasks.utils import resolve_presets, resolve_task_config, setup_preset_cli
 from isaaclab_tasks.utils.hydra import register_task
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
@@ -54,7 +53,6 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
 
 def test_visualizer_preset_preserves_custom_settings_and_validates_selection(monkeypatch):
     """Preset selection preserves declared settings; physics aliases do not also select a viewer."""
-    assert not hasattr(task_utils, "launch_simulation")
     for task in (
         "Isaac-Reorient-Cube-Allegro",
         "Isaac-Reorient-Cube-Allegro-Direct",

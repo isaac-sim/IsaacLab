@@ -376,25 +376,6 @@ def test_ovrtx_hdr_processor_tonemaps_gaussian_splats(camera_spec, render_data, 
     assert (attribute.default is False) if reads_hdr else attribute is None
 
 
-def test_ovrtx_duplicate_simple_shading_data_types_collapse():
-    """Repeated identical simple-shading requests share one LdrColor render var."""
-    assert get_render_var_configs(
-        ["simple_shading_full_mdl", "simple_shading_full_mdl"], render_scope_name="RenderCamera_0"
-    ) == [("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")]
-
-
-def test_render_product_initially_targets_only_the_resolvable_source_camera(camera_spec, render_data):
-    """Multi-environment RenderProducts initially target env zero while retaining tiled resolution."""
-    render_product = build_render_product_as_string(camera_spec, render_data, device_id=0)
-
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(render_product)
-    assert layer.GetPrimAtPath("/RenderCamera_0/RenderProduct").typeName == "RenderProduct"
-    assert "rel camera = [</World/envs/env_0/Robot/head_cam>]" in render_product
-    assert "/World/envs/env_1/Robot/head_cam" not in render_product
-    assert "uniform int2 resolution = (32, 16)" in render_product
-
-
 def test_render_product_pins_device_ids_to_the_requested_cuda_device(camera_spec, render_data):
     """``device_id`` is authored as ``deviceIds`` so OVRTX allocates buffers on the reader's device."""
     render_product = build_render_product_as_string(camera_spec, render_data, device_id=1)

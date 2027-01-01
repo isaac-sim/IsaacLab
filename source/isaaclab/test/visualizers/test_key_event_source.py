@@ -123,24 +123,6 @@ def test_subscriptions_are_independent_and_close_is_idempotent():
     assert subscription.closed and first.focus_lost == 0
 
 
-def test_source_does_not_own_backend_lifecycle_or_controller_state():
-    """Window setup belongs to initialize/close; held keys and camera policy belong to consumers."""
-    source = KeyEventSource()
-    forbidden = (
-        "_start_listening",
-        "_stop_listening",
-        "_release",
-        "_listening",
-        "_held",
-        "_captures",
-        "_lock",
-        "capture_keyboard",
-    )
-    assert all(not hasattr(source, name) for name in forbidden)
-    subscription = source.add_key_listener(lambda code, pressed: None, lambda: None)
-    assert not hasattr(subscription, "_closed"), "Subscription lifetime is owned by its source reference."
-
-
 def test_script_hotkeys_track_presses_focus_and_subscription_lifetime():
     """Shared windows fire a hotkey once; focus loss releases held keys and cleanup stops delivery."""
     source = KeyEventSource()

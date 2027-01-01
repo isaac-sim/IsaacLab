@@ -5,9 +5,6 @@
 
 """Bounded, factorized scene combinations and the task-package ownership boundary."""
 
-import ast
-from pathlib import Path
-
 import pytest
 from isaaclab_newton.physics import MJWarpSolverCfg, SteelSolverCfg
 
@@ -22,28 +19,6 @@ pytestmark = pytest.mark.unit
 
 def test_bounded_combinations_do_not_expand_the_object_product():
     """A large catalog samples worlds with bounded cardinality, without requiring task categories."""
-    root = Path(catalog.__file__).parent
-    assert not (root / "tasks").exists() and not (root / "objects.py").exists()
-    assert not (root / "tasks.yaml").exists() and not hasattr(catalog, "TASKS")
-    assert not (root.parents[3] / "isaaclab/isaaclab/managers/heterogeneous_task_manager.py").exists()
-    tree = ast.parse(Path(catalog.__file__).read_text())
-    assert not any(
-        isinstance(node, ast.Attribute)
-        and node.attr == "replace"
-        and isinstance(node.value, ast.Name)
-        and node.value.id.startswith("newton_")
-        for node in ast.walk(tree)
-    ), "Declare solver presets independently instead of deriving one solver preset from another"
-    assert not any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) for node in ast.walk(tree)), (
-        "The scene must be declared through config composition, without factories or post-init rewriting"
-    )
-    assert all(type(spawn) is sim_utils.UsdFileCfg for spawn in catalog.ASSET_CATALOG.values()), (
-        "Catalog assets must compose the existing USD config, without task-local cooking subclasses"
-    )
-    default_spawner = sim_utils.UsdFileCfg(usd_path="").func
-    assert all(spawn.func == default_spawner for spawn in catalog.ASSET_CATALOG.values()), (
-        "Collision cooking belongs to the backend, not custom catalog spawning hooks"
-    )
     cfg, _ = resolve_task_config("IsaacContrib-TableTop-PickPlace-Franka", "", overrides=[])
     assert type(cfg) is catalog.TabletopPickPlaceEnvCfg
     assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)

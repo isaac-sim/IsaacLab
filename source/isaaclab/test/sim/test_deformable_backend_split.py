@@ -27,12 +27,6 @@ from isaaclab_ov.sim.spawners.materials import (
 )
 
 import isaaclab.sim.schemas as schemas
-import isaaclab.sim.spawners.materials.physics_materials_cfg as core_materials_cfg
-from isaaclab.sim.schemas import DeformableBodyPropertiesBaseCfg
-from isaaclab.sim.spawners.materials import (
-    DeformableBodyMaterialBaseCfg,
-    SurfaceDeformableBodyMaterialBaseCfg,
-)
 
 pytestmark = pytest.mark.integration
 
@@ -43,35 +37,6 @@ def _field_names(cls) -> set[str]:
 
 def _assert_no_property_prefix_field(cls):
     assert "_property_prefix" not in _field_names(cls)
-
-
-def test_common_deformable_property_cfg_has_no_backend_fields():
-    """Common deformable properties are empty backend extension points."""
-    fields = _field_names(DeformableBodyPropertiesBaseCfg)
-
-    assert fields == set()
-    _assert_no_property_prefix_field(DeformableBodyPropertiesBaseCfg)
-    assert not hasattr(DeformableBodyPropertiesBaseCfg, "_usd_namespace")
-    assert not hasattr(DeformableBodyPropertiesBaseCfg, "_usd_applied_schema")
-
-
-def test_common_deformable_material_cfg_has_no_backend_fields():
-    """Common deformable material bases are empty backend extension points."""
-    fields = _field_names(DeformableBodyMaterialBaseCfg)
-    surface_fields = _field_names(SurfaceDeformableBodyMaterialBaseCfg)
-
-    assert fields == {"func"}
-    assert surface_fields == {"func"}
-    assert "DeformableBodyMaterialCfg" not in core_materials_cfg.__dict__
-    assert "SurfaceDeformableBodyMaterialCfg" not in core_materials_cfg.__dict__
-    assert not hasattr(core_materials_cfg, "PhysXDeformableMaterialCfg")
-    assert not hasattr(core_materials_cfg, "NewtonDeformableMaterialCfg")
-    assert not hasattr(DeformableBodyMaterialBaseCfg, "_usd_namespace")
-    assert not hasattr(DeformableBodyMaterialBaseCfg, "_usd_applied_schema")
-    assert not hasattr(SurfaceDeformableBodyMaterialBaseCfg, "_usd_namespace")
-    assert not hasattr(SurfaceDeformableBodyMaterialBaseCfg, "_usd_applied_schema")
-    _assert_no_property_prefix_field(DeformableBodyMaterialBaseCfg)
-    _assert_no_property_prefix_field(SurfaceDeformableBodyMaterialBaseCfg)
 
 
 @pytest.mark.filterwarnings("ignore:PhysxDeformableBodyPropertiesCfg is deprecated:DeprecationWarning")

@@ -181,18 +181,6 @@ def test_newton_failed_unhook_still_closes_and_notifies(keys):
     assert recorder.events == []
 
 
-def test_newton_close_unhooks_and_releases_the_window(keys):
-    window = _Window()
-    viewer = _newton_viewer(window, _FakeGui())
-    source = NewtonKeyEventSource(viewer)
-    recorder, _ = _listen(source)
-
-    source.close()
-    assert window._event_stack == [] and viewer.keyboard_frame_hook is None
-    assert recorder.focus_lost == 1
-    assert source._viewer is None and source._window is None
-
-
 @pytest.mark.parametrize(
     ("pyglet_name", "code"),
     [

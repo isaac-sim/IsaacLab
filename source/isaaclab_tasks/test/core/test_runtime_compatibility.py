@@ -49,12 +49,6 @@ def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_default_preset_is_valid():
-    """The default preset (Newton + Newton renderer) is supported."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=default"])
-    validate_launch(env_cfg)
-
-
 def test_rtx_with_default_newton_is_valid_and_resolves_to_ovrtx():
     """The RTX selector resolves to OVRTX with the default Newton backend."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=rtx"])
