@@ -338,8 +338,8 @@ class RenderContext:
     ) -> None:
         """Render prepared cameras in batches grouped by renderer instance.
 
-        Camera poses must be updated before this call. Requests are used only for this
-        submission; the context does not retain cameras or manage sensor timing.
+        Requests are used only for this submission; the context does not retain cameras or
+        manage sensor timing.
 
         Args:
             requests: Tuples of renderer, capture data path, and output camera data.
@@ -356,7 +356,9 @@ class RenderContext:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
         for renderer, cameras in groups.values():
-            renderer.render(*(render_data for render_data, _ in cameras))
+            data_paths = [render_data for render_data, _ in cameras]
+            renderer.update_camera_poses(data_paths)
+            renderer.render(*data_paths)
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 

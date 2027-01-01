@@ -29,7 +29,8 @@ from ...utils.math import (
     quat_from_matrix,
 )
 from ...utils.warp import ProxyArray
-from ...utils.warp.memory import resolve_1d_indices, resolve_ids
+from ...utils.warp.launch_cache import _WarpLaunchCache
+from ...utils.warp.memory import make_masked_fill, resolve_1d_indices, resolve_ids
 from ..sensor_base import SensorBase
 from .camera_cfg import ExposureCfg, render_data_types
 from .camera_data import CameraData, RenderBufferKind
@@ -135,40 +136,34 @@ for _dtype in (wp.float32, wp.float64):
 
 
 @wp.kernel
-def _camera_update_state_kernel(
-    pos_src: wp.array(dtype=wp.vec3f),
-    quat_src: wp.array(dtype=wp.quatf),
-    pos_dst: wp.array(dtype=wp.vec3f),
-    quat_world_dst: wp.array(dtype=wp.quatf),
-    frame: wp.array(dtype=wp.int64),
-    pose_pending: wp.array(dtype=wp.bool),
-    env_mask: wp.array(dtype=wp.bool),
-    env_ids: wp.array(dtype=wp.int32),
-    use_env_ids: bool,
-    use_env_mask: bool,
-    update_pose: bool,
-    frame_op: int,
+def _camera_render_poses_kernel(
+    transforms: wp.array(dtype=wp.transformf),
+    positions: wp.array(dtype=wp.vec3f),
+    orientations: wp.array(dtype=wp.quatf),
 ):
-    """Update camera state for all, indexed, or masked cameras.
+    """Convert frame view transforms (-Z forward, +Y up) to world-convention camera poses (+X forward, +Z up)."""
+    camera = wp.tid()
+    positions[camera] = wp.transform_get_translation(transforms[camera])
+    orientations[camera] = wp.transform_get_rotation(transforms[camera]) * wp.quatf(-0.5, 0.5, 0.5, 0.5)
 
-    ``frame_op`` uses 0 for no-op, 1 for increment, and 2 for reset.
-    """
-    src_id = wp.tid()
-    dst_id = src_id
-    if use_env_ids:
-        dst_id = env_ids[src_id]
-    if use_env_mask and not env_mask[dst_id]:
-        return
 
-    if update_pose:
-        pose_pending[dst_id] = False
-        pos_dst[dst_id] = pos_src[src_id]
-        quat_world_dst[dst_id] = quat_src[src_id] * wp.quatf(-0.5, 0.5, 0.5, 0.5)
-    if frame_op == 1:
-        frame[dst_id] = frame[dst_id] + wp.int64(1)
-    elif frame_op == 2:
-        frame[dst_id] = wp.int64(0)
-        pose_pending[dst_id] = True
+@wp.kernel
+def _camera_record_poses_kernel(
+    positions: wp.array(dtype=wp.vec3f),
+    orientations: wp.array(dtype=wp.quatf),
+    pose_mask: wp.array(dtype=wp.bool),
+    frame_mask: wp.array(dtype=wp.bool),
+    recorded_positions: wp.array(dtype=wp.vec3f),
+    recorded_orientations: wp.array(dtype=wp.quatf),
+    frame: wp.array(dtype=wp.int64),
+):
+    """Record the poses of one mask of cameras, and advance the frames of another, optional one."""
+    camera = wp.tid()
+    if pose_mask[camera]:
+        recorded_positions[camera] = positions[camera]
+        recorded_orientations[camera] = orientations[camera]
+    if frame_mask and frame_mask[camera]:
+        frame[camera] = frame[camera] + wp.int64(1)
 
 
 class Camera(SensorBase):
@@ -393,6 +388,11 @@ class Camera(SensorBase):
         """A tuple containing (height, width) of the camera sensor."""
         return (self.cfg.height, self.cfg.width)
 
+    @property
+    def _pose_version(self) -> Any:
+        """Version that changes whenever :meth:`_read_render_poses` may give different poses."""
+        return self._view.pose_version
+
     """
     Configuration
     """
@@ -553,6 +553,23 @@ class Camera(SensorBase):
         )
         return positions.torch, orientations
 
+    def get_render_poses(self) -> tuple[ProxyArray, ProxyArray, Any]:
+        """Current world poses that a renderer draws the cameras from.
+
+        A camera that did not move since the last call costs one comparison. :attr:`data` keeps the poses of its images
+        instead.
+
+        Returns:
+            Positions [m] of dtype ``wp.vec3f`` and orientations (x, y, z, w) of dtype ``wp.quatf``, world convention,
+            each of shape (N,) and refreshed in place, and a version that compares equal while they are unchanged.
+        """
+        # A replayed graph does not compare versions, so a recorded one always holds the read.
+        version = object() if wp.get_device(self._device).is_capturing else self._pose_version
+        if version != self._render_pose_version:
+            self._read_render_poses()
+            self._render_pose_version = version
+        return self._render_pos_w, self._render_quat_w, version
+
     def set_world_poses(
         self,
         positions: torch.Tensor | None = None,
@@ -595,11 +612,10 @@ class Camera(SensorBase):
         idx_wp = self._resolve_env_ids_wp(env_ids)
         with self._view.xform_world_space_writer() as writer:
             writer.set_poses(pos_wp, ori_wp, idx_wp)
-        # write through to the data buffers so explicitly set poses are never stale,
-        # regardless of :attr:`CameraCfg.update_latest_camera_pose`
-        self._update_poses(env_ids=idx_wp, frame_op=0)
-        wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
-        self._data_dirty = True
+        # write through to the data buffers so explicitly set poses are never stale
+        env_mask = self._resolve_indices_and_mask(idx_wp)
+        self._record_poses(env_mask)
+        self._invalidate_buffers(env_mask)
 
     def set_world_poses_from_view(
         self, eyes: torch.Tensor, targets: torch.Tensor, env_ids: Sequence[int] | None = None
@@ -657,11 +673,10 @@ class Camera(SensorBase):
                 wp.from_torch(orientations.contiguous(), dtype=wp.vec4f),
                 idx_wp,
             )
-        # write through to the data buffers so explicitly set poses are never stale,
-        # regardless of :attr:`CameraCfg.update_latest_camera_pose`
-        self._update_poses(env_ids=idx_wp, frame_op=0)
-        wp.indexedarray(self._is_outdated, idx_wp).fill_(True)
-        self._data_dirty = True
+        # write through to the data buffers so explicitly set poses are never stale
+        env_mask = self._resolve_indices_and_mask(idx_wp)
+        self._record_poses(env_mask)
+        self._invalidate_buffers(env_mask)
 
     """
     Operations
@@ -684,9 +699,13 @@ class Camera(SensorBase):
         reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=reset_mask)
         self._invalidate_buffers(reset_mask)
-        # Reset events can move cameras after sensors reset. Read poses at the next capture.
-        self._update_camera_state(env_mask=reset_mask, frame_op=2)
-        self._has_pending_poses = True
+        wp.launch(
+            make_masked_fill(wp.int64, 1),
+            self._view.count,
+            [0, reset_mask, None],
+            [self._frame.warp],
+            device=self._device,
+        )
 
     """
     Implementation.
@@ -740,8 +759,6 @@ class Camera(SensorBase):
         self._ALL_INDICES = wp.array(np.arange(self._view.count, dtype=np.int32), device=self._device)
         # Create frame count buffer
         self._frame = ProxyArray(wp.zeros(self._view.count, device=self._device, dtype=wp.int64))
-        self._pose_pending = wp.zeros(self._view.count, device=self._device, dtype=wp.bool)
-        self._has_pending_poses = False
 
         # Convert all encapsulated prims to Camera. Newton keeps only source USD camera prims.
         self._sensor_prims.clear()
@@ -760,20 +777,16 @@ class Camera(SensorBase):
         data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
         self._renderer.create_render_data(render_spec, data_path=data_path)
         self._render_data = data_path
+        provider.cameras_by_data_path[data_path] = self
 
         # Create internal buffers (includes intrinsic matrix and pose init)
         self._create_buffers()
         self._invalidate_buffers(self._ALL_ENV_MASK)
 
     def _prepare_camera(self, env_mask: wp.array) -> None:
-        """Advance capture frames and refresh requested poses before rendering."""
-        if self.cfg.update_latest_camera_pose:
-            self._update_poses(env_mask=env_mask, frame_op=1)
-        else:
-            if self._has_pending_poses:
-                self._update_poses(env_mask=self._pose_pending)
-            self._update_camera_state(env_mask=env_mask, frame_op=1)
-        self._has_pending_poses = False
+        """Advance capture frames and record the poses that the renderer is about to draw."""
+        # A capture replaces the images of all environments, including those that were not due for one.
+        self._record_poses(self._ALL_ENV_MASK, frame_mask=env_mask)
         self._renderer.prepare_capture(self._render_data, self._data, self._frame)
 
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -922,7 +935,11 @@ class Camera(SensorBase):
         # the renderer: allocate warp buffers and populate them.
         self._data.create_buffers(self._view.count, str(self._device))
         self._initialize_intrinsics()
-        self._update_poses()
+        self._render_pos_w = ProxyArray(wp.empty_like(self._data.pos_w.warp))
+        self._render_quat_w = ProxyArray(wp.empty_like(self._data.quat_w_world.warp))
+        self._render_pose_version = None
+        self._launch_cache = _WarpLaunchCache(self._device)
+        self._record_poses(self._ALL_ENV_MASK)
         # A processor may publish an output under the name of a render output that it reads.
         self._render_outputs = dict(self._data.output)
         self._renderer.set_outputs(self._render_data, self._render_outputs)
@@ -1013,63 +1030,25 @@ class Camera(SensorBase):
         self._intrinsic_pending = ProxyArray(wp.empty_like(self._data.intrinsic_matrices.warp))
         self._intrinsic_parameters_pending = ProxyArray(wp.empty_like(self._intrinsic_parameters))
 
-    def _update_poses(
-        self, env_ids: Sequence[int] | wp.array | None = None, env_mask: wp.array | None = None, frame_op: int = 0
-    ):
-        """Computes the pose of the camera in the world frame with ROS convention.
-
-        This methods uses the ROS convention to resolve the input pose. In this convention,
-        we assume that the camera front-axis is +Z-axis and up-axis is -Y-axis.
-        """
-        # check camera prim exists
-        if len(self._sensor_prims) == 0:
-            raise RuntimeError("Camera prim is None. Please call 'sim.play()' first.")
-
-        # get the poses from the view (returns ProxyArray)
-        env_ids_wp = None if env_mask is not None else self._resolve_env_ids_wp(env_ids)
-        pos_w, quat_w = self._view.get_world_poses(env_ids_wp)
-        self._update_camera_state(
-            env_ids=env_ids_wp,
-            env_mask=env_mask,
-            pos_src=pos_w.warp.view(wp.vec3f),
-            quat_src=quat_w.warp.view(wp.quatf),
-            update_pose=True,
-            frame_op=frame_op,
+    def _read_render_poses(self) -> None:
+        """Read the current poses of all cameras from the frame view into the render pose buffers."""
+        self._launch_cache.launch(
+            "render_poses",
+            wp.launch,
+            _camera_render_poses_kernel,
+            self._view.count,
+            inputs=[self._view.get_world_transforms().warp],
+            outputs=[self._render_pos_w.warp, self._render_quat_w.warp],
         )
-        # notify renderer of updated poses (guarded in case called before initialization completes)
-        if self._render_data is not None:
-            self._renderer.update_sensor_pose(self._render_data, self._data.pos_w, self._data.quat_w_world)
 
-    def _update_camera_state(
-        self,
-        env_ids: wp.array | None = None,
-        env_mask: wp.array | None = None,
-        pos_src: wp.array | None = None,
-        quat_src: wp.array | None = None,
-        update_pose: bool = False,
-        frame_op: int = 0,
-    ):
-        """Update camera pose and frame counters through one Warp kernel."""
-        count = env_ids.shape[0] if env_ids is not None else self._view.count
-        if count == 0:
-            return
+    def _record_poses(self, pose_mask: wp.array, frame_mask: wp.array | None = None) -> None:
+        """Record the current poses of the masked cameras in :attr:`data`, and advance the frames of ``frame_mask``."""
+        positions, orientations, _ = self.get_render_poses()
         wp.launch(
-            _camera_update_state_kernel,
-            dim=count,
-            inputs=[
-                pos_src if pos_src is not None else self._data.pos_w.warp,
-                quat_src if quat_src is not None else self._data.quat_w_world.warp,
-                self._data.pos_w.warp,
-                self._data.quat_w_world.warp,
-                self._frame.warp,
-                self._pose_pending,
-                env_mask if env_mask is not None else self._ALL_ENV_MASK,
-                env_ids if env_ids is not None else self._ALL_INDICES,
-                env_ids is not None,
-                env_mask is not None,
-                update_pose,
-                frame_op,
-            ],
+            _camera_record_poses_kernel,
+            dim=self._view.count,
+            inputs=[positions.warp, orientations.warp, pose_mask, frame_mask],
+            outputs=[self._data.pos_w.warp, self._data.quat_w_world.warp, self._frame.warp],
             device=self._device,
         )
 
@@ -1102,6 +1081,7 @@ class Camera(SensorBase):
             self._close_tensor_processors()
         finally:
             if self._render_data is not None:
+                self._sim.get_scene_data_provider().cameras_by_data_path.pop(self._render_data, None)
                 self._renderer.cleanup(self._render_data)
             self._render_data = None
             # call parent

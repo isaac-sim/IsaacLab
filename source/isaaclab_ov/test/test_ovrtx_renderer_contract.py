@@ -215,7 +215,9 @@ def _simulation_registry(monkeypatch):
     sim.backend_manager.get_simulation_time = lambda: sim.simulation_time
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
-        backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
+        backend=types.SimpleNamespace(transform_paths=[]),
+        get_geometry_points=lambda: {},
+        cameras_by_data_path={},
     )
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
@@ -458,6 +460,20 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     assert not renderer._camera_render_data
     cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     assert _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+
+
+def test_ovrtx_render_moves_every_camera_before_a_shared_step(monkeypatch):
+    """The step serves all cameras, so each one takes its current pose first."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[("auto", 32), ("auto", 16)])
+    _install_step(renderer, lambda products: False)
+    first, second = renderer._camera_render_data
+    cameras = {path: types.SimpleNamespace(get_render_poses=lambda: (None, None, 1)) for path in (first, second)}
+    provider = types.SimpleNamespace(cameras_by_data_path=cameras)
+    monkeypatch.setattr(renderer._sim, "get_scene_data_provider", lambda: provider)
+    moved = []
+    monkeypatch.setattr(renderer, "update_sensor_pose", lambda path, positions, orientations: moved.append(path))
+    renderer.render(first)
+    assert moved == [first, second]
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
@@ -1832,6 +1848,69 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
     assert not renderer.backend.unrendered
     # One warning after each failed try, and one for each split sensor at the end.
     assert len(caplog.records) == 2 * len(too_large)
+
+
+@pytest.mark.parametrize("use_ovstage", [False, True], ids=["legacy", "ovstage"])
+def test_ovrtx_cameras_read_one_step_until_the_scene_changes(monkeypatch, use_ovstage):
+    """A step serves each camera once, and every kind of scene change makes the next read step again."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage, 2, [("auto", 32), ("auto", 16)])
+    submissions = _install_step(renderer, lambda products: False)
+    first, second = renderer._camera_render_data
+    sim = renderer._sim
+    renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=1))
+    renderer._object_xform_binding = renderer._geometry_points_binding = MagicMock()
+    renderer._geometry_paths = []
+    renderer._sdp = types.SimpleNamespace(
+        backend=types.SimpleNamespace(transform_paths=[], transforms_timestamp=0, geometry_timestamp=0),
+        get_transforms=lambda output, **kwargs: setattr(output, "matrices", wp.empty(0, wp.mat44d, "cpu")) or True,
+        get_geometry_points=lambda: {},
+    )
+    positions = wp.zeros(2, dtype=wp.vec3f, device="cpu")
+    orientations = wp.array([(0, 0, 0, 1)] * 2, dtype=wp.quatf, device="cpu")
+    monkeypatch.setattr(wp, "get_stream", lambda device: types.SimpleNamespace(cuda_stream=1))
+    monkeypatch.setattr(wp, "Event", MagicMock())
+    monkeypatch.setattr(wp, "record_event", MagicMock())
+    monkeypatch.setattr(ovrtx_renderer_module, "OVRTXMarkers", MagicMock())
+    marker, undrawn_marker = MagicMock(), MagicMock(translations=None)
+    write_materials = ovrtx_renderer_module.OVRTXVisualMaterialWriter(renderer, ())
+    renderer.meshes["mesh"] = MagicMock()
+
+    def advance(name: str) -> None:
+        setattr(renderer._sdp.backend, name, getattr(renderer._sdp.backend, name) + 1)
+
+    def read(camera: str) -> None:
+        renderer.update_transforms()
+        renderer.update_geometries()
+        renderer.render(camera)
+
+    def steps_of_second_read(change: Callable[[], None]) -> int:
+        renderer.marker_groups = (undrawn_marker,)
+        renderer.reset(first)
+        read(first)
+        change()
+        submissions.clear()
+        read(second)
+        return len(submissions)
+
+    changes = {
+        "same camera again": lambda: renderer.render(second),
+        "camera pose": lambda: renderer.update_sensor_pose(second, positions, orientations),
+        "pose of the other camera": lambda: renderer.update_sensor_pose(first, positions, orientations),
+        "simulation time": lambda: setattr(sim, "simulation_time", 0.1),
+        "bodies": lambda: advance("transforms_timestamp"),
+        "geometry": lambda: advance("geometry_timestamp"),
+        "calibration": lambda: renderer.update_sensor_intrinsics(
+            second, None, types.SimpleNamespace(warp=wp.zeros((5, 2), dtype=wp.float32, device="cpu"))
+        ),
+        "camera reset": lambda: renderer.reset(second),
+        "material": lambda: write_materials({"color": None}),
+        "visible environments": lambda: renderer.set_environment_visibility([True, True]),
+        "mesh": lambda: renderer.log_mesh("mesh"),
+        "marker": lambda: setattr(renderer, "marker_groups", (marker,)),
+        "removed marker": lambda: renderer.markers.update({marker: MagicMock()}),
+    }
+    assert steps_of_second_read(lambda: None) == 0
+    assert {name: steps_of_second_read(change) for name, change in changes.items()} == dict.fromkeys(changes, 1)
 
 
 def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererCfg | None" = None) -> OVRTXRenderer:

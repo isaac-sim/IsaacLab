@@ -126,13 +126,10 @@ class CameraCfg(SensorBaseCfg):
     """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
-    """Whether to update the latest camera pose when fetching the camera's data. Defaults to False.
+    """Deprecated and ignored. Defaults to False.
 
-    If True, the latest camera pose is updated in the camera's data which will slow down performance
-    due to the use of :class:`FrameView`.
-    If False, the pose is read at initialization and the first capture after a reset, including
-    changes made by reset events. Explicit pose setters take effect immediately and are preserved
-    at that capture. Parent motion between resets is not tracked in the camera data.
+    .. deprecated:: 3.2
+        Every image is rendered from the current camera pose, which :attr:`CameraData.pos_w` reports.
     """
 
     semantic_filter: str | list[str] = "*:*"
@@ -246,6 +243,15 @@ class CameraCfg(SensorBaseCfg):
 
     def __post_init__(self):
         """Translate deprecated camera fields into renderer settings at construction."""
+        if self.update_latest_camera_pose:
+            warnings.warn(
+                "CameraCfg.update_latest_camera_pose is deprecated and will be removed in a future release. Remove it:"
+                " every image is rendered from the current camera pose.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            # Reset to default so that a copied configuration does not warn again.
+            self.update_latest_camera_pose = False
         # A renderer preset has no settings or capabilities until task selection.
         if not isinstance(self.renderer_cfg, RendererCfg):
             return

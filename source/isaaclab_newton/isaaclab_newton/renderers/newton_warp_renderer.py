@@ -555,6 +555,7 @@ class NewtonWarpRenderer(BaseRenderer):
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is not None:
             self._camera_render_data.pop(path).graph = None
+            self._camera_pose_versions.pop(path, None)
 
     def close(self) -> None:
         """Release borrowed native handles and SDP bindings after camera cleanup."""

@@ -808,13 +808,6 @@ class _IsaacLabOvxrApplicationInterface(OvxrApplicationInterface):
 
         def prepare() -> None:
             nonlocal snapshot
-            if self._camera_feeds:
-                sensors = self._env.unwrapped.scene.sensors
-                for camera in self._camera_feeds:
-                    # OVXR presentation bypasses Camera's image-update path. Refresh only poses
-                    # after simulation/reset kinematics, before publishing the matching scene.
-                    # Camera has no public pose-only refresh; its pose update renders and counts no frame.
-                    sensors[camera.name]._update_poses(env_ids=None)
             if anchor_epoch is not None:
                 epoch, _ = anchor_epoch
                 reference = self._bootstrap.get_world_transform(self._external_anchor.external_reference_path)

@@ -101,9 +101,6 @@ class FoveatedCameraCfg(CameraCfg):
     width: int = 1
     height: int = 1
 
-    update_latest_camera_pose: bool = True
-    """Update the camera pose every frame. Newton and OVRTX require it: their pose update applies the gaze."""
-
     def __post_init__(self):
         super().__post_init__()
         # Reject incompatible geometry before the renderer creates the retina.

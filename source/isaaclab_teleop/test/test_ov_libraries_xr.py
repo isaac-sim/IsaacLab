@@ -53,9 +53,6 @@ class _FakePublisher:
     def publication_required(self, _publication_id):
         return self.required
 
-    def validate_panel_samples(self) -> None:
-        """Stands in for the publisher's camera panel sample check, which runs before an ordinal is reserved."""
-
     def write_complete_scene(self, ordinal, publication_id, *, force=False):
         self.calls.append((ordinal, publication_id, threading.get_native_id()))
         if self.fail is not None:
@@ -69,7 +66,6 @@ class _FakePublisher:
             return None
         if prepare is not None:
             prepare()
-        self.validate_panel_samples()
         ordinal = ordinals.reserve()
         try:
             self.write_complete_scene(ordinal, publication_id, force=force)
@@ -553,73 +549,6 @@ def test_headless_attach_does_not_import_the_desktop_mirror(xr_module, monkeypat
     assert host._cfg.desktop_mirror is None
     binding = host.attach_on_render_thread(host.offer_render_owner_transfer())
     assert binding.frame_consumers == ()
-
-
-def test_selected_camera_poses_follow_motion_and_reset_before_publication(xr_module, monkeypatch):
-    host, bootstrap, env = _make_host(xr_module, monkeypatch)
-    names = ("head", "left_wrist", "right_wrist")
-    events = []
-
-    class PoseOnlyCamera:
-        live = 0
-        cached = -1
-        fail = False
-
-        def _update_poses(self, env_ids=None):
-            assert env_ids is None
-            if self.fail:
-                raise RuntimeError("pose unavailable")
-            self.cached = self.live
-            events.append(self)
-
-        @property
-        def data(self):
-            pytest.fail("Publication must not fetch/render camera images")
-
-    cameras = {name: PoseOnlyCamera() for name in (*names, "unselected")}
-    env.scene = SimpleNamespace(stage=None, sensors=cameras, env_prim_paths=["/World/envs/env_0"])
-    host._camera_feeds = tuple(
-        xr_module.OvLibrariesXrCameraFeedCfg(name, SimpleNamespace(width=720, height=450)) for name in names
-    )
-    bootstrap.lease.auxiliary_render_product_paths = tuple(f"/Render/{name}" for name in names)
-    binding = host.attach_on_render_thread(host.offer_render_owner_transfer())
-    published = []
-    bootstrap.publisher.write_complete_scene = lambda *_args, **_kwargs: published.append(
-        tuple(cameras[name].cached for name in names)
-    )
-
-    for identity, positions in ((1, (0, 2, 3)), (("reset", 1, 1), (0, -2, -3)), (2, (0, 4, 5))):
-        for name, value in zip(names, positions, strict=True):
-            cameras[name].live = value
-        with host.publication_guard():
-            host.publish_complete_scene(identity)
-        assert published[-1] == positions
-    assert events == [cameras[name] for name in names] * 3
-    assert cameras["unselected"].cached == -1
-
-    bootstrap.publisher.required = False
-    with host.publication_guard():
-        host.publish_complete_scene(2)
-    assert len(events) == 9  # Reused scene/cadence gaps do not resample poses.
-
-    bootstrap.publisher.required = True
-    cameras["left_wrist"].fail = True
-    reserved = list(binding.ordinal_ledger.reserved)
-    with host.publication_guard(), pytest.raises(RuntimeError, match="pose unavailable"):
-        host.publish_complete_scene(3)
-    assert binding.ordinal_ledger.reserved == reserved
-    assert len(published) == 3
-    cameras["left_wrist"].fail = False
-
-    def reject_camera_state() -> None:
-        assert tuple(cameras[name].cached for name in names) == (0, 4, 5)
-        raise RuntimeError("camera sample unavailable")
-
-    bootstrap.publisher.validate_panel_samples = reject_camera_state
-    with host.publication_guard(), pytest.raises(RuntimeError, match="camera sample unavailable"):
-        host.publish_complete_scene(3)
-    assert binding.ordinal_ledger.reserved == reserved
-    assert len(published) == 3
 
 
 def test_host_abandons_failed_write_and_failed_publish(xr_module, monkeypatch):

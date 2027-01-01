@@ -154,7 +154,8 @@ def test_sample_set_publication_and_sensor_mask_follow_the_published_frame(monke
         monkeypatch, coords, {"distance_to_camera": (1, torch.float32)}, render, mask_to_sensor_fov=True
     )
     camera._view = SimpleNamespace(count=2, close=lambda: None)
-    camera._data.quat_w_ros = ProxyArray.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2), dtype=wp.quatf)
+    orientations = ProxyArray.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2), dtype=wp.quatf)
+    camera.get_render_poses = lambda: (None, orientations, None)
     published = camera._data.output["distance_to_camera"]
     assert published.torch.shape == (2, len(coords), 1, 1)
     assert published.warp.ptr != camera._flat_render_output["distance_to_camera"].warp.ptr

@@ -111,8 +111,6 @@ H2_TABLETOP_ROBOT_CFG = H2_SHARPA_CFG.replace(
 """H2 + Sharpa robot in the starting pose shared by both tabletop tasks."""
 
 LEFT_WRIST_CAMERA_CFG = CameraCfg(
-    # The camera rides the hand, so read its pose at every capture.
-    update_latest_camera_pose=True,
     prim_path="{ENV_REGEX_NS}/Robot/left_hand_C_MC/left_wrist_camera",
     update_period=0.02,
     height=480,
@@ -227,9 +225,7 @@ class H2TabletopSceneCfg(InteractiveSceneCfg):
 
     robot = H2_TABLETOP_ROBOT_CFG
 
-    front_camera = H2_HEAD_CAMERA_CFG.replace(
-        height=240, width=320, renderer_cfg=OVRTXRendererCfg(), update_latest_camera_pose=True
-    )
+    front_camera = H2_HEAD_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
     left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
     right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
 

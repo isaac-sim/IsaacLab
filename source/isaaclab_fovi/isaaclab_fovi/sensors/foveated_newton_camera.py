@@ -177,7 +177,7 @@ class FoveatedNewtonCamera(FoveatedCamera):
     def _update_buffers_impl(self, env_mask: wp.array):
         """Render, then mask and publish the updated environments, pooling high-resolution samples if enabled.
 
-        Newton redraws every environment's render buffer, each at the pose and gaze it last received. The sensor mask,
+        Newton redraws every environment's render buffer, each at its current pose and gaze. The sensor mask,
         its visibility record and the published buffers, which the camera owns, change only for the updated
         environments.
         """

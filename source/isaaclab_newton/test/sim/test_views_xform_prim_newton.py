@@ -169,7 +169,10 @@ def test_body_local_frame_resolves_from_body_labels_after_reset(device):
 
         cube = scene["cube"]
         pose = torch.tensor([[1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0]], device=device).repeat(num_envs, 1)
+        version = label_view.pose_version
+        assert label_view.pose_version == version
         cube.write_root_pose_to_sim_index(root_pose=pose)
+        assert label_view.pose_version != version
         torch.testing.assert_close(
             label_view.get_world_poses()[0].torch, pose[:, :3] + torch.tensor(CHILD_OFFSET, device=device)
         )
