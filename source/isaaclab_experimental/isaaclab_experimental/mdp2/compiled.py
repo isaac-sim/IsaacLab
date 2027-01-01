@@ -211,6 +211,7 @@ class MDP:
     # Whether a reset restarts the random streams of a world from the number of the episode it starts, see rng.restart
     episode_streams: bool = False
     launches: Launches | None = None  # Set by finalize, None for an MDP that was only validated
+    recorded_state: Mapping[str, FieldSelector] = MappingProxyType({})  # Reset event state by episode record name
 
     @property
     def num_worlds(self) -> int:
