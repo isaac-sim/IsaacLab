@@ -45,10 +45,10 @@ def _lift_goal_error(
     """Return lift global IDs and object-to-goal position error [m]."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_rows = robot_cfg.instance_ids[object_cfg.env_ids]
+    robot_ids = object_cfg.aligned_ids[robot_cfg.name]
     command = env.command_manager.get_command(command_name)[object_cfg.env_ids]
     goal_pos_w, _ = math_utils.combine_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows], robot.data.root_quat_w.torch[robot_rows], command[:, :3]
+        robot.data.root_pos_w.torch[robot_ids], robot.data.root_quat_w.torch[robot_ids], command[:, :3]
     )
     error = torch.linalg.norm(object_asset.data.root_pos_w.torch - goal_pos_w, dim=-1)
     return object_cfg.env_ids, error
@@ -61,11 +61,10 @@ def lift_ee_object_distance(
     std: float,
 ) -> torch.Tensor:
     """Reward the lift OpenArm for bringing its TCP close to the object."""
-    env_ids, tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
+    tcp_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.0))
     object_asset: RigidObject = env.scene[object_cfg.name]
-    distance = torch.linalg.norm(
-        object_asset.data.root_pos_w.torch[object_cfg.instance_ids[env_ids]] - tcp_pos_w, dim=-1
-    )
+    object_ids = robot_cfg.aligned_ids[object_cfg.name]
+    distance = torch.linalg.norm(object_asset.data.root_pos_w.torch[object_ids] - tcp_pos_w, dim=-1)
     return robot_cfg.scatter_to_envs(1.0 - torch.tanh(distance / std))
 
 
@@ -104,7 +103,7 @@ class _LiftSuccessTerm(ManagerTermBase):
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear success for reset lift environments."""
         object_cfg: SceneEntitySelectionCfg = self.cfg.params["object_cfg"]
-        selected = env_ids[object_cfg.instance_ids[env_ids] >= 0]
+        _, selected = object_cfg.select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -159,12 +158,12 @@ def _cabinet_frames(
     cabinet_cfg: SceneEntitySelectionCfg,
 ) -> tuple[torch.Tensor, ...]:
     """Return aligned cabinet-task TCP, handle, and fingertip poses."""
-    env_ids, ee_pos, ee_quat = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
-    _, handle_pos, handle_quat = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
-    _, left_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=1)
-    _, right_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=2)
-    cabinet_rows = cabinet_cfg.instance_ids[env_ids]
-    return env_ids, ee_pos, ee_quat, handle_pos[cabinet_rows], handle_quat[cabinet_rows], left_pos, right_pos
+    ee_pos, ee_quat = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
+    handle_pos, handle_quat = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
+    left_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=1)
+    right_pos, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.046), body_index=2)
+    cabinet_ids = robot_cfg.aligned_ids[cabinet_cfg.name]
+    return ee_pos, ee_quat, handle_pos[cabinet_ids], handle_quat[cabinet_ids], left_pos, right_pos
 
 
 def cabinet_approach_ee_handle(
@@ -174,11 +173,11 @@ def cabinet_approach_ee_handle(
     threshold: float,
 ) -> torch.Tensor:
     """Reward cabinet environments for approaching the drawer handle."""
-    env_ids, ee_pos, _, handle_pos, _, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
+    ee_pos, _, handle_pos, _, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
     distance = torch.linalg.norm(handle_pos - ee_pos, dim=-1)
     reward = torch.square(1.0 / (1.0 + distance**2))
     reward = torch.where(distance <= threshold, 2.0 * reward, reward)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return robot_cfg.scatter_to_envs(reward.nan_to_num_(posinf=0.0, neginf=0.0))
 
 
 def cabinet_align_ee_handle(
@@ -187,24 +186,24 @@ def cabinet_align_ee_handle(
     cabinet_cfg: SceneEntitySelectionCfg,
 ) -> torch.Tensor:
     """Reward cabinet environments for aligning the TCP with the drawer handle."""
-    env_ids, _, ee_quat, _, handle_quat, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
+    _, ee_quat, _, handle_quat, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
     ee_rot = math_utils.matrix_from_quat(ee_quat)
     handle_rot = math_utils.matrix_from_quat(handle_quat)
     align_z = torch.sum(ee_rot[..., 2] * -handle_rot[..., 0], dim=-1)
     align_x = torch.sum(ee_rot[..., 0] * -handle_rot[..., 1], dim=-1)
     reward = 0.5 * (torch.sign(align_z) * align_z**2 + torch.sign(align_x) * align_x**2)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return robot_cfg.scatter_to_envs(reward.nan_to_num_(posinf=0.0, neginf=0.0))
 
 
 def _cabinet_grasp_alignment(
     env: ManagerBasedRLEnv,
     robot_cfg: SceneEntitySelectionCfg,
     cabinet_cfg: SceneEntitySelectionCfg,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return cabinet IDs, grasp mask, handle position, and fingertip positions."""
-    env_ids, _, _, handle_pos, _, left_pos, right_pos = _cabinet_frames(env, robot_cfg, cabinet_cfg)
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return grasp mask, handle position, and fingertip positions."""
+    _, _, handle_pos, _, left_pos, right_pos = _cabinet_frames(env, robot_cfg, cabinet_cfg)
     graspable = (right_pos[:, 2] < handle_pos[:, 2]) & (left_pos[:, 2] > handle_pos[:, 2])
-    return env_ids, graspable, handle_pos, torch.stack((left_pos, right_pos), dim=1)
+    return graspable, handle_pos, torch.stack((left_pos, right_pos), dim=1)
 
 
 def cabinet_align_grasp(
@@ -213,7 +212,7 @@ def cabinet_align_grasp(
     cabinet_cfg: SceneEntitySelectionCfg,
 ) -> torch.Tensor:
     """Reward cabinet environments when the fingers straddle the drawer handle."""
-    env_ids, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+    graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
     return robot_cfg.scatter_to_envs(graspable.float())
 
 
@@ -224,10 +223,10 @@ def cabinet_approach_gripper(
     offset: float,
 ) -> torch.Tensor:
     """Reward cabinet environments for placing both fingers around the handle."""
-    env_ids, graspable, handle_pos, fingertips = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+    graspable, handle_pos, fingertips = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
     distances = torch.abs(fingertips[..., 2] - handle_pos[:, None, 2])
     reward = graspable * torch.sum(offset - distances, dim=-1)
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return robot_cfg.scatter_to_envs(reward.nan_to_num_(posinf=0.0, neginf=0.0))
 
 
 def cabinet_grasp_handle(
@@ -238,13 +237,13 @@ def cabinet_grasp_handle(
     open_joint_pos: float,
 ) -> torch.Tensor:
     """Reward closing the cabinet Franka fingers near the drawer handle."""
-    env_ids, ee_pos, _, handle_pos, _, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
+    ee_pos, _, handle_pos, _, _, _ = _cabinet_frames(env, robot_cfg, cabinet_cfg)
     robot: Articulation = env.scene[robot_cfg.name]
     distance = torch.linalg.norm(handle_pos - ee_pos, dim=-1)
     reward = (distance <= threshold) * torch.sum(
         open_joint_pos - robot.data.joint_pos.torch[:, robot_cfg.joint_ids], dim=-1
     )
-    return robot_cfg.scatter_to_envs(torch.nan_to_num(reward, nan=0.0, posinf=0.0, neginf=0.0))
+    return robot_cfg.scatter_to_envs(reward.nan_to_num_(posinf=0.0, neginf=0.0))
 
 
 class CabinetOpenDrawerBonus(ManagerTermBase):
@@ -258,7 +257,7 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
     def reset(self, env_ids: torch.Tensor) -> None:
         """Log and clear episode statistics for reset cabinet environments."""
         cabinet_cfg: SceneEntitySelectionCfg = self.cfg.params["cabinet_cfg"]
-        selected = env_ids[cabinet_cfg.instance_ids[env_ids] >= 0]
+        _, selected = cabinet_cfg.select(env_ids)
         if selected.numel() == 0:
             return
         log = self._env.extras.setdefault("log", {})
@@ -280,7 +279,9 @@ class CabinetOpenDrawerBonus(ManagerTermBase):
         drawer_limits = cabinet.data.soft_joint_pos_limits.torch[:, cabinet_cfg.joint_ids][:, 0]
         drawer_pos = torch.nan_to_num(drawer_pos, nan=0.0, posinf=0.0, neginf=0.0)
         drawer_pos = torch.maximum(torch.minimum(drawer_pos, drawer_limits[:, 1]), drawer_limits[:, 0])
-        env_ids, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+        graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+        env_ids = robot_cfg.env_ids
+        drawer_pos = drawer_pos[robot_cfg.aligned_ids[cabinet_cfg.name]]
         self.succeeded[env_ids] |= drawer_pos > success_threshold
         self.best_drawer_pos[env_ids] = torch.maximum(self.best_drawer_pos[env_ids], drawer_pos)
         return robot_cfg.scatter_to_envs((graspable.float() + 1.0) * drawer_pos)
@@ -294,7 +295,8 @@ def cabinet_multi_stage_open(
     """Reward easy, medium, and hard drawer-opening milestones."""
     cabinet: Articulation = env.scene[cabinet_cfg.name]
     drawer_pos = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids][:, 0]
-    _, graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+    graspable, _, _ = _cabinet_grasp_alignment(env, robot_cfg, cabinet_cfg)
+    graspable = graspable[cabinet_cfg.aligned_ids[robot_cfg.name]]
     reward = (drawer_pos > 0.01) * 0.5
     reward += (drawer_pos > 0.2) * graspable
     reward += (drawer_pos > 0.3) * graspable

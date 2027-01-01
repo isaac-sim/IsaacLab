@@ -25,7 +25,7 @@ def task_encoding(env: ManagerBasedRLEnv, task_asset_cfgs: tuple[SceneEntitySele
     """Return a one-hot identity for the selected manipulation task."""
     encoding = torch.zeros(env.num_envs, len(task_asset_cfgs), device=env.device)
     for task_id, asset_cfg in enumerate(task_asset_cfgs):
-        encoding[asset_cfg.instance_ids >= 0, task_id] = 1.0
+        encoding[asset_cfg.env_ids, task_id] = 1.0
     return encoding
 
 
@@ -55,14 +55,17 @@ def lift_object_pose_b(
     """Return the lift object's pose in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_rows = robot_cfg.instance_ids[object_cfg.env_ids]
+    robot_ids = object_cfg.aligned_ids[robot_cfg.name]
     pos_b, quat_b = math_utils.subtract_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows],
-        robot.data.root_quat_w.torch[robot_rows],
+        robot.data.root_pos_w.torch[robot_ids],
+        robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
         object_asset.data.root_quat_w.torch,
     )
-    return object_cfg.scatter_to_envs(torch.cat((pos_b, quat_b), dim=-1))
+    pose = pos_b.new_zeros((env.num_envs, 7))
+    pose[object_cfg.env_ids, :3] = pos_b
+    pose[object_cfg.env_ids, 3:] = quat_b
+    return pose
 
 
 def lift_object_position_b(
@@ -73,10 +76,10 @@ def lift_object_position_b(
     """Return the lift object's position [m] in the OpenArm root frame."""
     robot: Articulation = env.scene[robot_cfg.name]
     object_asset: RigidObject = env.scene[object_cfg.name]
-    robot_rows = robot_cfg.instance_ids[object_cfg.env_ids]
+    robot_ids = object_cfg.aligned_ids[robot_cfg.name]
     pos_b, _ = math_utils.subtract_frame_transforms(
-        robot.data.root_pos_w.torch[robot_rows],
-        robot.data.root_quat_w.torch[robot_rows],
+        robot.data.root_pos_w.torch[robot_ids],
+        robot.data.root_quat_w.torch[robot_ids],
         object_asset.data.root_pos_w.torch,
     )
     return object_cfg.scatter_to_envs(pos_b)
@@ -85,14 +88,10 @@ def lift_object_position_b(
 def cabinet_drawer_state(env: ManagerBasedRLEnv, cabinet_cfg: SceneEntitySelectionCfg) -> torch.Tensor:
     """Return top-drawer position and velocity in global environment order."""
     cabinet: Articulation = env.scene[cabinet_cfg.name]
-    values = torch.cat(
-        (
-            cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids],
-            cabinet.data.joint_vel.torch[:, cabinet_cfg.joint_ids],
-        ),
-        dim=-1,
-    )
-    return cabinet_cfg.scatter_to_envs(values)
+    position = cabinet.data.joint_pos.torch[:, cabinet_cfg.joint_ids]
+    velocity = cabinet.data.joint_vel.torch[:, cabinet_cfg.joint_ids]
+    state = torch.cat((position, velocity), dim=-1)
+    return cabinet_cfg.scatter_to_envs(state)
 
 
 def cabinet_ee_to_handle(
@@ -101,12 +100,8 @@ def cabinet_ee_to_handle(
     cabinet_cfg: SceneEntitySelectionCfg,
 ) -> torch.Tensor:
     """Return the vector [m] from the cabinet Franka TCP to the drawer handle."""
-    env_ids, ee_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
-    _, handle_pos_w, _ = offset_body_pose(
-        env,
-        cabinet_cfg,
-        (0.305, 0.0, 0.01),
-        (0.5, -0.5, -0.5, 0.5),
-    )
-    values = handle_pos_w[cabinet_cfg.instance_ids[env_ids]] - ee_pos_w
-    return robot_cfg.scatter_to_envs(values)
+    ee_pos_w, _ = offset_body_pose(env, robot_cfg, (0.0, 0.0, 0.1034))
+    handle_pos_w, _ = offset_body_pose(env, cabinet_cfg, (0.305, 0.0, 0.01), (0.5, -0.5, -0.5, 0.5))
+    cabinet_ids = robot_cfg.aligned_ids[cabinet_cfg.name]
+    offset = handle_pos_w[cabinet_ids] - ee_pos_w
+    return robot_cfg.scatter_to_envs(offset)

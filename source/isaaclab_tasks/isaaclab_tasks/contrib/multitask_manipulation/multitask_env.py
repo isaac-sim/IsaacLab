@@ -10,14 +10,12 @@ import torch
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.utils import index_fill_
 
-from .selection_utils import SceneEntitySelectionCfg
-
 
 class MultitaskManipulationEnv(ManagerBasedRLEnv):
     """Manager-based manipulation environment whose assets occupy partial physics views."""
 
     def _reset_idx(self, env_ids: torch.Tensor | slice) -> None:
-        """Reset global environments through each asset's view-row mapping.
+        """Reset only the instances present in the requested environments.
 
         Args:
             env_ids: Global environment IDs to reset.
@@ -25,11 +23,7 @@ class MultitaskManipulationEnv(ManagerBasedRLEnv):
         global_env_ids = self.scene._ALL_INDICES[env_ids]
 
         self.curriculum_manager.compute(env_ids=global_env_ids)
-        for asset_name, asset in (*self.scene.articulations.items(), *self.scene.rigid_objects.items()):
-            rows, _ = self._get_entity_selection(asset_name).select(global_env_ids)
-            if rows.numel() > 0:
-                asset.reset(rows)
-
+        # The multitask reset event clears each asset using the same local IDs as its state writes.
         if "reset" in self.event_manager.available_modes:
             env_step_count = self._sim_step_counter // self.cfg.decimation
             self.event_manager.apply(mode="reset", env_ids=global_env_ids, global_env_step_count=env_step_count)
@@ -49,11 +43,3 @@ class MultitaskManipulationEnv(ManagerBasedRLEnv):
             self.extras["log"].update(manager.reset(global_env_ids))
 
         index_fill_(self.episode_length_buf, global_env_ids, 0)
-
-    def _get_entity_selection(self, asset_name: str) -> SceneEntitySelectionCfg:
-        """Return the cached selection configuration for a complete scene asset."""
-        cache: dict[str, SceneEntitySelectionCfg] = self.__dict__.setdefault("_scene_entity_selections", {})
-        if asset_name not in cache:
-            cache[asset_name] = SceneEntitySelectionCfg(asset_name)
-            cache[asset_name].resolve(self.scene)
-        return cache[asset_name]

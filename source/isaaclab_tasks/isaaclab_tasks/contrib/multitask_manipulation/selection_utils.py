@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import field
 from typing import TYPE_CHECKING
 
@@ -37,34 +38,50 @@ class SceneEntitySelectionCfg(SceneEntityCfg):
     instance_ids: torch.Tensor = field(default_factory=lambda: torch.empty(0, dtype=torch.long), init=False, repr=False)
     """Physics-view instance row of each environment, or ``-1`` if absent, shape ``(num_envs,)``."""
 
+    aligned_ids: dict[str, slice | torch.Tensor] = field(default_factory=dict, init=False, repr=False)
+    """Indices for reading each paired asset in this entity's environment order."""
+
     def resolve(self, scene: InteractiveScene):
-        """Resolve entity members and its environment-to-instance mapping."""
+        """Resolve names and prepare the indices for this physics view."""
         super().resolve(scene)
-        entity: BaseArticulation | BaseRigidObject | BaseRigidObjectCollection = scene[self.name]
-        self.env_ids = _view_env_ids(entity, scene.cloner_cfg.clone_template)
+        entity = scene[self.name]
+        template = scene.cloner_cfg.clone_template
+        ids = view_env_ids(entity, template)
+        if len(set(ids)) != len(ids) or any(i < 0 or i >= scene.num_envs for i in ids):
+            raise ValueError(f"Expected one instance per environment for '{self.name}'.")
+        self.env_ids = torch.tensor(ids, dtype=torch.long, device=entity.device)
         self.instance_ids = torch.full((scene.num_envs,), -1, dtype=torch.long, device=entity.device)
-        self.instance_ids[self.env_ids] = torch.arange(entity.num_instances, dtype=torch.long, device=entity.device)
+        self.instance_ids[self.env_ids] = torch.arange(len(ids), device=entity.device)
 
-    def select(self, env_ids: torch.Tensor, *, strict: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
-        """Map global environment IDs to physics-view instance rows.
+        # A matching view can be read directly. Only a different order needs a gather.
+        self.aligned_ids = {}
+        for task in scene.cloner_cfg.clone_combinations:
+            if self.name not in task.assets:
+                continue
+            for name in task.assets:
+                if name == self.name:
+                    continue
+                other = view_env_ids(scene[name], template)
+                if ids == other:
+                    self.aligned_ids[name] = slice(None)
+                    continue
+                positions = {env_id: i for i, env_id in enumerate(other)}
+                if len(other) != len(ids) or positions.keys() != set(ids):
+                    raise ValueError(f"Assets in {task.assets} must share the same environments.")
+                self.aligned_ids[name] = torch.tensor([positions[i] for i in ids], device=entity.device)
 
-        Args:
-            env_ids: Global environment IDs to select. Moved to the resolved entity's device.
-            strict: Whether to reject environments that do not contain the entity. Defaults to False.
-
-        Returns:
-            A tuple containing selected instance rows and their aligned global environment IDs on the
-            resolved entity's device.
-
-        Raises:
-            ValueError: If ``strict`` is enabled and an environment does not contain the entity.
-        """
-        env_ids = env_ids.to(self.instance_ids.device)
-        instance_ids = self.instance_ids[env_ids]
-        selected = instance_ids >= 0
-        if strict and not bool(selected.all()):
-            raise ValueError(f"Environments {env_ids[~selected].tolist()} contain no '{self.name}'.")
-        return instance_ids[selected], env_ids[selected]
+    def select(
+        self, env_ids: Sequence[int] | slice | torch.Tensor, *, strict: bool = False
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return local and global IDs in request order. Strict selection rejects missing instances."""
+        if isinstance(env_ids, torch.Tensor):
+            env_ids = env_ids.to(self.instance_ids.device)
+        indices = self.instance_ids[env_ids, ...]
+        present = indices >= 0
+        if strict and not bool(present.all()):
+            raise ValueError(f"Some requested environments contain no '{self.name}'.")
+        indices = indices[present]
+        return indices, self.env_ids[indices]
 
     def scatter_to_envs(self, values: torch.Tensor, *, fill_value: float | int | bool = 0) -> torch.Tensor:
         """Scatter physics-view values into global environment order.
@@ -86,18 +103,20 @@ class SceneEntitySelectionCfg(SceneEntityCfg):
             raise ValueError(f"Expected {self.env_ids.numel()} values for '{self.name}', got {values.shape[0]}.")
 
         result = values.new_full((self.instance_ids.numel(), *values.shape[1:]), fill_value)
-        result[self.env_ids.to(values.device)] = values
-        return result
+        return result.index_copy_(0, self.env_ids.to(values.device), values)
 
 
-def _view_env_ids(
+def view_env_ids(
     entity: BaseArticulation | BaseRigidObject | BaseRigidObjectCollection, env_template: str
-) -> torch.Tensor:
-    """Read the global environment ID of every physics-view instance row."""
+) -> list[int]:
+    """Read the global environment IDs in physics-view order."""
+    view = entity.root_view
+    if hasattr(view, "world_ids"):
+        return view.world_ids.numpy().tolist()
     env_ids = []
-    for prim_path in entity.root_view.prim_paths[: entity.num_instances]:
+    for prim_path in view.prim_paths[: entity.num_instances]:
         matched = cloner_path.match(prim_path, env_template)
         if matched is None:
             raise ValueError(f"Prim path '{prim_path}' is not under the environment template '{env_template}'.")
         env_ids.append(int(matched.instance))
-    return torch.tensor(env_ids, dtype=torch.long, device=entity.device)
+    return env_ids

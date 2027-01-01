@@ -16,7 +16,7 @@ import torch
 from isaaclab.managers import ActionTerm
 from isaaclab.utils import index_fill_
 
-from ..selection_utils import SceneEntitySelectionCfg
+from ..selection_utils import view_env_ids
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -38,8 +38,8 @@ class _SelectedJointAction(ActionTerm):
         joint_ids, self._joint_names = self._asset.find_joints(cfg.joint_names, preserve_order=True, as_proxy=True)
         self._joint_ids = joint_ids.torch
         self._num_joints = len(joint_ids)
-        self._asset_cfg = SceneEntitySelectionCfg(cfg.asset_name)
-        self._asset_cfg.resolve(env.scene)
+        env_ids = view_env_ids(self._asset, env.scene.cloner_cfg.clone_template)
+        self._env_ids = torch.tensor(env_ids, dtype=torch.long, device=self.device)
         self._raw_actions = torch.zeros(env.num_envs, self.action_dim, device=self.device)
 
     @property
@@ -72,7 +72,7 @@ class SelectedJointPositionAction(_SelectedJointAction):
             limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
             if torch.any(limits[..., 0] + self._joint_limit_margin > limits[..., 1] - self._joint_limit_margin):
                 raise ValueError("joint_limit_margin leaves an empty target range for at least one joint.")
-        self._processed_actions = torch.zeros(len(self._asset_cfg.env_ids), self.action_dim, device=self.device)
+        self._processed_actions = torch.zeros(self._asset.num_instances, self.action_dim, device=self.device)
 
     @property
     def action_dim(self) -> int:
@@ -82,7 +82,7 @@ class SelectedJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Scale global actions and align them with the articulation physics view."""
         self._raw_actions[:] = actions
-        self._processed_actions = actions[self._asset_cfg.env_ids] * self.cfg.scale
+        self._processed_actions = actions[self._env_ids] * self.cfg.scale
         if not self.cfg.relative:
             self._processed_actions += self._asset.data.default_joint_pos.torch[:, self._joint_ids]
 
@@ -108,7 +108,7 @@ class SelectedBinaryJointPositionAction(_SelectedJointAction):
 
     def __init__(self, cfg: SelectedBinaryJointPositionActionCfg, env: ManagerBasedEnv) -> None:
         super().__init__(cfg, env)
-        self._processed_actions = torch.zeros(len(self._asset_cfg.env_ids), self._num_joints, device=self.device)
+        self._processed_actions = torch.zeros(self._asset.num_instances, self._num_joints, device=self.device)
         self._open_command = torch.full((self._num_joints,), cfg.open_command, device=self.device)
         self._close_command = torch.full((self._num_joints,), cfg.close_command, device=self.device)
 
@@ -120,9 +120,7 @@ class SelectedBinaryJointPositionAction(_SelectedJointAction):
     def process_actions(self, actions: torch.Tensor) -> None:
         """Choose open or closed targets from the sign of selected actions."""
         self._raw_actions[:] = actions
-        self._processed_actions = torch.where(
-            actions[self._asset_cfg.env_ids] < 0.0, self._close_command, self._open_command
-        )
+        self._processed_actions = torch.where(actions[self._env_ids] < 0.0, self._close_command, self._open_command)
 
     def apply_actions(self) -> None:
         """Write selected binary joint targets."""

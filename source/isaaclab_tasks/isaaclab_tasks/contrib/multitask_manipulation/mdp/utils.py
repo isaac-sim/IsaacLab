@@ -26,22 +26,21 @@ def offset_body_pose(
     offset_pos: tuple[float, float, float],
     offset_quat: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
     body_index: int = 0,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return selected global IDs and an offset body pose in the world frame.
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return an offset body pose in the world frame.
 
     Args:
         env: Manager-based RL environment.
-        asset_cfg: Selection-aware entity containing exactly one body.
+        asset_cfg: Articulation and selected bodies.
         offset_pos: Child-frame translation [m].
         offset_quat: Child-frame quaternion in ``(x, y, z, w)`` order.
         body_index: Index into the resolved body selection.
 
     Returns:
-        Global environment IDs, positions [m], and quaternions for the selected view rows.
+        Positions [m] and quaternions in physics view order.
     """
     asset: Articulation = env.scene[asset_cfg.name]
     pose = asset.data.body_link_pose_w.torch[:, asset_cfg.body_ids][:, body_index]
     pos = pose.new_tensor(offset_pos).expand(len(pose), -1)
     quat = pose.new_tensor(offset_quat).expand(len(pose), -1)
-    pos_w, quat_w = math_utils.combine_frame_transforms(pose[:, :3], pose[:, 3:7], pos, quat)
-    return asset_cfg.env_ids, pos_w, quat_w
+    return math_utils.combine_frame_transforms(pose[:, :3], pose[:, 3:7], pos, quat)
