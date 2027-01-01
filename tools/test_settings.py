@@ -82,7 +82,10 @@ job's ``TEST_JOBS`` slots; a file never gets more workers than the job has slots
 LONG_RUNNING_TESTS = {"test_nerd_solver.py", "test_contact_sensor.py"}
 """Start long single-worker files early so shorter tests can fill the remaining slots."""
 
-EXCLUSIVE_TESTS = ["test_system_check.py"]  # The real CPU benchmark skips noisy measurements.
+EXCLUSIVE_TESTS = [
+    "test_ovrtx_renderer_contract.py",  # One test needs about 13 GB of GPU memory.
+    "test_system_check.py",  # The real CPU benchmark skips noisy measurements.
+]
 """Test files that run with no other test file alongside them, when a job runs several files at once."""
 
 CUROBO_PLANNER_TESTS = [
