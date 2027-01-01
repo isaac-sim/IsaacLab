@@ -248,6 +248,7 @@ Guidelines for modifications:
 * Sudarshan Sridhar
 * Sujal
 * Sylvester Kaczmarek
+* T1Amoo
 * Tianqi Tang
 * Tiffany Chen
 * Trushant Adeshara
