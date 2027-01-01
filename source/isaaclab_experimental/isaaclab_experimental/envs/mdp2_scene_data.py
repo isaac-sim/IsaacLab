@@ -85,8 +85,10 @@ class InteractiveSceneData:
         # scene writes, such as OvPhysX, write between the graphs. Newton actuators that it cannot capture, such as
         # networks loaded from Torch checkpoints, run on the host: the physics, which steps them, and the scene reset,
         # which resets them, then run between the graphs. The scene reset also resets the cameras' renderers.
+        # Newton retains live solver views even when a reset, such as single-world MPM, runs eagerly.
+        self._is_newton = scene.physics_backend == "newton"
         self.writes_capturable = sim.backend_manager.supports_write_capture()
-        actuators = sim.backend_manager.backend.actuators if self.writes_capturable else None
+        actuators = sim.backend_manager.backend.actuators if self._is_newton else None
         self.actuators_capturable = actuators is None or actuators.is_all_graphable
         self.reset_capturable = (
             self.actuators_capturable
@@ -131,7 +133,7 @@ class InteractiveSceneData:
         for name, asset in assets.items():
             reads = _ARTICULATION_READS if name in scene.articulations else _ROOT_READS
             views = {field: read(asset) for field, read in reads.items()}
-            if not self.writes_capturable:
+            if not self._is_newton:
                 self._reads[name] = reads
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
@@ -197,7 +199,7 @@ class InteractiveSceneData:
                     ),
                 }
 
-            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and self.writes_capturable:
+            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and self._is_newton:
                 views["mesh_variant_ids"] = asset.mesh_variant_ids
                 fields["mesh_variant_ids"] = FieldSchema((), wp.int32, writable=True)
                 # Every world selects, those outside the mask variant -1, which Newton leaves unchanged.
@@ -306,7 +308,7 @@ class InteractiveSceneData:
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=True)
-            if self.writes_capturable:
+            if self._is_newton:
                 # The asset data holds Newton's own gravity of every world.
                 gravity = next(iter(assets.values())).data.GRAVITY_VEC_W
             else:
@@ -362,8 +364,8 @@ class InteractiveSceneData:
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
-        """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
-        capture in a CUDA graph on Newton."""
+        """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Capturable
+        when the backend supports scene write capture."""
         written = [selector for selector in fields if selector in self._writers]
         for selector in written:
             self._writers[selector](mask)
@@ -376,7 +378,7 @@ class InteractiveSceneData:
         """Set the gravity of the masked worlds, which Newton's view already holds. Where the scene has one gravity,
         as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
-        if self.schema.capturable_commit:
+        if self._is_newton:
             from newton import ModelFlags  # noqa: PLC0415
 
             manager.add_model_change(ModelFlags.MODEL_PROPERTIES)

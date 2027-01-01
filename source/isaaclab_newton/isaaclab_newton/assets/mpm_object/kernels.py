@@ -3,13 +3,49 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels that read and write the material parameters of MPM particles."""
+"""Warp kernels that read and write the world selections and material parameters of MPM particles."""
 
 from typing import Any
 
 import warp as wp
 
-from ..deformable_object.kernels import particle_env
+from ..deformable_object.kernels import particle_env, vec6f
+
+
+@wp.func
+def _write_particle(value: wp.vec3f, index: int, dst: wp.array[wp.vec3f], velocity: wp.array[wp.vec3f]):
+    dst[index] = value
+
+
+@wp.func
+def _write_particle(value: vec6f, index: int, dst: wp.array[wp.vec3f], velocity: wp.array[wp.vec3f]):  # noqa: F811
+    dst[index] = wp.vec3f(value[0], value[1], value[2])
+    velocity[index] = wp.vec3f(value[3], value[4], value[5])
+
+
+@wp.kernel(enable_backward=False)
+def scatter_mpm_state(
+    src: wp.array2d(dtype=Any),
+    selection: wp.array(dtype=Any),
+    offsets: wp.array(dtype=wp.int32),
+    full_data: bool,
+    particle_world: wp.array(dtype=wp.int32),
+    world_mask: wp.array(dtype=wp.bool),
+    dst: wp.array(dtype=wp.vec3f),
+    velocity: wp.array(dtype=wp.vec3f),
+):
+    """Scatter one field or packed state and mark each written world in the same launch."""
+    row, node = wp.tid()
+    env = particle_env(selection, row)
+    if env < 0:
+        return
+    particle = offsets[env] + node
+    value = src[env if full_data else row, node]
+    _write_particle(value, particle, dst, velocity)
+    if node == 0 and world_mask:
+        world = particle_world[particle]
+        if world >= 0:
+            world_mask[world] = True
 
 
 @wp.func

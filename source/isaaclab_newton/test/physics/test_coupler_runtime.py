@@ -15,10 +15,12 @@ import numpy as np
 import pytest
 import warp as wp
 from isaaclab_newton.physics import (
+    MPMSolverCfg,
     NewtonBackend,
     NewtonBackendCfg,
     NewtonCfg,
     NewtonManager,
+    VBDSolverCfg,
     XPBDSolverCfg,
 )
 from isaaclab_newton.physics.coupling import (
@@ -27,6 +29,7 @@ from isaaclab_newton.physics.coupling import (
     CouplerProxyCfg,
     CouplerProxyMappingCfg,
 )
+from isaaclab_newton.physics.newton_builder import create_builder
 from newton import CollisionPipeline, Mesh, ModelBuilder
 from newton.solvers import SolverXPBD
 from newton.solvers.experimental.coupled import SolverCoupledADMM, SolverCoupledProxy
@@ -249,3 +252,39 @@ def test_fault_detection_uses_parent_and_entry_local_state_indices():
     backend.forward()
     wp.to_torch(backend.solver_ops.native.entry_state("left").joint_q)[0] = float("inf")
     assert backend.get_non_finite_worlds().numpy().tolist() == [True, False]
+
+
+def test_mpm_history_reset_preserves_vbd_particle_state():
+    """Restart sand history in one world without undoing the cloth state authored in that same world."""
+    cfg = CouplerProxyCfg(
+        entries=[
+            CouplerEntryCfg(
+                name="sand",
+                solver_cfg=MPMSolverCfg(separate_worlds=True, max_active_cell_count=1024, voxel_size=0.05),
+                particles=[0, 2],
+                in_place=True,
+            ),
+            CouplerEntryCfg(name="cloth", solver_cfg=VBDSolverCfg(), particles=[1, 3]),
+        ]
+    )
+    builder = create_builder(NewtonCfg(solver_cfg=cfg))
+    for world in range(2):
+        builder.begin_world()
+        for x in (0.0, 1.0):
+            builder.add_particle(pos=(x, 0.0, float(world)), vel=(0.0, 0.0, 0.0), mass=1.0, radius=0.025)
+        builder.end_world()
+    cfg.class_type.prepare_builder(cfg, builder)
+    manager = _bind_coupler(builder, cfg)
+    backend = manager.backend
+    state = backend.state_0
+    state.particle_q.fill_(wp.vec3(4.0))
+    state.particle_qd.fill_(wp.vec3(5.0))
+    state.mpm.particle_Jp.fill_(0.5)
+    backend.solver.entry_state("sand").mpm.particle_Jp.fill_(0.5)
+    backend.particle_world_mask.assign([True, False, False])
+    backend.invalidate_particle_state()
+    manager.forward()
+
+    np.testing.assert_array_equal(state.particle_q.numpy(), 4.0)
+    np.testing.assert_array_equal(state.particle_qd.numpy(), 5.0)
+    np.testing.assert_array_equal(state.mpm.particle_Jp.numpy()[[0, 2]], [1.0, 0.5])

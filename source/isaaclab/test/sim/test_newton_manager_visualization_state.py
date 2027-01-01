@@ -128,7 +128,7 @@ def test_native_publication_reuses_clean_fk_and_refreshes_writes_and_swaps(monke
         body_f=wp.zeros(1, dtype=wp.spatial_vectorf, device="cpu"),
     )
     owner = NewtonManager(NewtonCfg())
-    solver_ops = SimpleNamespace(reset=Mock(), eval_fk=Mock())
+    solver_ops = SimpleNamespace(reset=Mock(), eval_fk=Mock(), reset_after_fk=False)
     eval_fk = solver_ops.eval_fk
     owner._device = "cpu"
     backend = NewtonSceneDataBackend(owner)

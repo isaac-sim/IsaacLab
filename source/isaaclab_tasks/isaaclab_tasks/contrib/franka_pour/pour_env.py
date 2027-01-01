@@ -28,7 +28,6 @@ import newton
 import torch
 import warp as wp
 from isaaclab_newton.cloner import newton_builder_world_hook
-from isaaclab_newton.physics import reset_mpm_solver_state
 
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.utils import index_fill_
@@ -511,7 +510,7 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._particle_region_cache_step = step
         return source, target, spilled
 
-    def _reset_from_dataset(self, env_ids: torch.Tensor, world_mask: torch.Tensor) -> None:
+    def _reset_from_dataset(self, env_ids: torch.Tensor) -> None:
         """Restore exact dataset rows and clear all per-world solver history."""
         rows = self.reset_dataset_row_id[env_ids]
         # The curriculum value-validates forced overrides before assigning rows; random and
@@ -572,13 +571,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._media.write_particle_pos_to_sim_index(particle_position, env_ids=env_ids)
         self._media.write_particle_velocity_to_sim_index(particle_velocity, env_ids=env_ids)
 
-        # Public particle writers restore both Newton state buffers. This masked solver reset then
-        # clears MPM stress/deformation and every private contact/collider history for the worlds.
-        reset_mpm_solver_state(
-            self.sim.backend_manager.backend,
-            world_mask=wp.from_torch(world_mask, dtype=wp.bool),
-            flags=newton.StateFlags.BODY | newton.StateFlags.PARTICLE,
-        )
         self._particle_region_cache = None
         self._particle_region_cache_step = -1
         self._particle_pos_e_cache = None
@@ -594,7 +586,4 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         if num_envs == 0:
             return
-        # Newton reset masks include one trailing slot for global (world -1) entities.
-        world_mask = torch.zeros(self.num_envs + 1, device=self.device, dtype=torch.bool)
-        index_fill_(world_mask[: self.num_envs], env_ids, True)
-        self._reset_from_dataset(env_ids, world_mask)
+        self._reset_from_dataset(env_ids)
