@@ -102,11 +102,13 @@ def test_window_without_the_rtx_camera_shows_a_disabled_renderer_toggle():
     visualizer = NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))
     imgui = Mock()
     imgui.is_item_hovered.return_value = True
+    imgui.get_cursor_pos_x.return_value = imgui.calc_item_width.return_value = 0.0
+    imgui.get_style.return_value.item_inner_spacing.x = 0.0
 
     visualizer._draw_rtx_unavailable(imgui)
 
     imgui.begin_disabled.assert_called_once()
     imgui.end_disabled.assert_called_once()
     assert [call.args[0] for call in imgui.radio_button.call_args_list] == ["OpenGL", "RTX"]
-    assert "opt-in" in imgui.set_tooltip.call_args.args[0]
+    assert any("opt-in" in call.args[0] for call in imgui.set_tooltip.call_args_list)
     assert any("--viz newton_rtx" in str(call.args) for call in imgui.text_wrapped.call_args_list)

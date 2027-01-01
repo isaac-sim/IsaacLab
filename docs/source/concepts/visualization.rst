@@ -275,9 +275,9 @@ Visualizer Overview
 
       **RTX rendering**
 
-      The **Renderer** selector in the Rendering Options section switches the main view to the OVRTX path tracer for
-      photorealistic rendering. It is available when the scene has the OVRTX viewer camera, which
-      is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
+      The **Renderer** selector in the **Viewport** section switches the main view to the OVRTX path tracer for
+      photorealistic rendering. It is available when the scene has the OVRTX viewer camera, which is off by default
+      because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
       ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed); without it
       the selector is greyed out and says how to enable it. Set
       ``NewtonGLBackendCfg(initial_renderer="rtx")`` to start in RTX. RTX rendering is slightly slower than OpenGL.
@@ -488,9 +488,9 @@ Multiple visualizers can display the same sensor with different tile selections.
 Attach a camera to a robot body to follow its motion, or select an existing view such as the Galbot
 task's wrist-mounted and ego cameras. The view is supported in the Newton,
 Rerun, and Viser visualizers. **Newton**
-provides a **Camera Source** selector in the sidebar for switching between perspective and scene-camera
+provides a **Camera** selector in the **Controls** tab for switching between perspective and scene-camera
 views. A perspective view can also be a *tracking camera* that follows a robot or frames an environment.
-Selecting a scene sensor in **Camera Source** shows its channel: the **Channel** selector lists the
+Selecting a scene sensor in **Camera** shows its channel: the **Channel** selector lists the
 sensor's outputs (RGB, depth, normals, or segmentation), and depth, normals, and segmentation are
 converted to colors for display. When the sensor is declared once per environment, **Tiled Envs**
 sets how many of its feeds are tiled into the window.
@@ -571,6 +571,16 @@ Live plots stream per-step scalar data into the visualizer.
 
 Live Plot windows start hidden or collapsed, except for Rerun, where the Live Plots can be
 collapsed by selecting the "eye" icon. Supported on Newton, Rerun, and Viser.
+
+In the Newton visualizer, plots live in the **Live Plots** tab of the right-hand panel, next to **Controls** and **Scene**.
+They are grouped by manager, rewards and terminations share one graph, and every group starts collapsed.
+
+The **Camera** section also sets the free camera's **Camera Speed**. The **Recording** section records a video
+(mp4, needs ffmpeg from the ``video`` extra) or takes a screenshot (png) of the window. Each has an **Include HUD**
+option: off records the view alone, on records the window with its panels. Select **Start**, then **Stop** and
+**Save** to keep a clip, or **Capture** for a screenshot. The folder, file prefix, **Auto-number** and **Timestamp**
+settings name the files, which go to ``<folder>/video`` and ``<folder>/screenshot``.
+**Open Folder** shows the folder in the file manager of the machine running the simulation.
 
 **What's plotted:** per-episode total reward and episode length, plus any active manager
 term for manager-based environments (e.g. ``joint_pos``).
@@ -742,7 +752,7 @@ share button in the native UI.
 
 **Choosing how many environments are drawn**
 
-Every Newton viewer has a **Visible Envs** slider in its left panel that sets how many
+Every Newton viewer has a **Visible Envs** slider in the **Controls** tab that sets how many
 environments are drawn. It changes only what is rendered, not the simulation. In the RTX view the OVRTX renderer is
 shared with scene cameras, so the hidden environments also drop out of their images while the RTX view is shown;
 the HUD notes this next to the slider. Deformable (soft) objects are not hidden in the RTX view.

@@ -60,6 +60,7 @@ from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublish
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 
 from .newton_key_event_source import NewtonKeyEventSource
+from .newton_recording_card import NewtonRecordingCard
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance
 
 logger = logging.getLogger(__name__)
@@ -117,10 +118,58 @@ def hud_warning(imgui: Any, text: str) -> None:
     imgui.pop_style_color()
 
 
+_VIEW_SECTION_TIPS = {
+    "Viewport": "Choose the camera this window looks through, and how the window draws the scene",
+}
+
+_BUTTON_TINTS = {
+    "pause": (0.26, 0.41, 0.6),
+    "resume": (0.77, 0.49, 0.31),
+    "reset": (0.77, 0.49, 0.31),
+}
+"""Soft tints for the workspace playback buttons: blue pause, and one warm orange for resume and reset."""
+
+_PLOT_SECTION_TITLES = {
+    "episode": "Episode",
+    "reward_manager": "Rewards",
+    "termination_manager": "Terminations",
+    "observation_manager": "Observations",
+    "action_manager": "Actions",
+    "command_manager": "Commands",
+    "curriculum_manager": "Curriculum",
+}
+"""Live-plot section titles by manager name, in display order."""
+
+_PLOT_Y_LABELS = {
+    "reward_manager": "Reward",
+    "termination_manager": "Done (0/1)",
+    "episode/mean_reward": "Reward",
+    "episode/episode_length": "Steps",
+}
+"""Y-axis labels by manager or plotted name; anything else is labelled ``Value``."""
+
+_PLOT_COMBINED = ("reward_manager", "termination_manager")
+"""Managers whose terms share a unit, so they also get one combined graph."""
+
+_PLOT_HEIGHT = 240
+"""Height of one live plot in points (before DPI scaling), axis ticks included."""
+
+_NARROW_WINDOW = 740
+"""Window width in points (before DPI scaling) up to which Newton's workspace leaves out its right pane."""
+
+_PLOT_X_AXIS_NOTE = "X axis: samples, newest on the right. One sample per live-plot update."
+
+
 def hover_tooltip(imgui: Any, text: str) -> None:
     """Show ``text`` while the last item is hovered, including when it is disabled."""
     if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
         imgui.set_tooltip(text)
+
+
+def _edit_color(imgui: Any, label: str, color: tuple) -> tuple[bool, tuple[float, float, float]]:
+    """Draw a color field; returns whether it changed and the color as a plain tuple."""
+    changed, updated = imgui.color_edit3(label, list(color))
+    return changed, tuple(float(c) for c in updated)[:3]
 
 
 def marker_tooltip(prim_path: str) -> str:
@@ -193,6 +242,10 @@ class NewtonViewerGL(ViewerGL):
     _overlay_capture = None
     """Publisher that also receives the line and arrow overlays, while the OVRTX view draws them."""
     _view_controls = None
+    _pending_env_count: int | None = None
+    """Visible-environment count dragged on the slider and not yet applied."""
+    _view_sections: tuple = ()
+    """``(title, draw)`` pairs the owner supplies for the workspace: the renderer and the camera controls."""
 
     PICKING_ARROW_SCALE = 4.0
     """Screen-space size of the arrow drawn while dragging a body in the OpenGL view, relative to a contact arrow."""
@@ -247,6 +300,7 @@ class NewtonViewerGL(ViewerGL):
         self._metadata = metadata or {}
         self.window_cfg = window_cfg
         self._live_plots_callback = None
+        self._live_plot_tooltip_fn = None
         self.marker_groups = ()
         self._close_requested = False
         backend = self._metadata.get("physics_backend", "Unknown")
@@ -260,10 +314,28 @@ class NewtonViewerGL(ViewerGL):
         draw_texture = getattr(self.renderer, "render_texture", None)
 
         def render_texture(texture_id, texture_width=0, texture_height=0, **kwargs):
-            screen = self.renderer._screen_width / max(self.renderer._screen_height, 1)
-            if self.image_matches_camera and texture_height and abs(texture_width / texture_height / screen - 1) < 0.1:
-                texture_width = texture_height = 0  # Stretch a nearly matching aspect instead of drawing black bars.
-            draw_texture(texture_id, texture_width, texture_height, **kwargs)
+            # The image is drawn into the scene area: the docked viewport in the workspace, not the whole window.
+            renderer = self.renderer
+            x, y, width, height = renderer._get_scene_viewport()
+            cover = max(width / texture_width, height / texture_height) if texture_width and texture_height else 0
+            cropped = cover * max(texture_width / width, texture_height / height) - 1 if cover else 0
+            if not self.image_matches_camera or not cover or cropped >= 0.25:
+                # A bigger mismatch is fitted inside the area with margins, so the view keeps most of the image.
+                draw_texture(texture_id, texture_width, texture_height, **kwargs)
+                return
+            # Fill the area without black bars by drawing past its edges, which the panels or the window cut off.
+            draw_width, draw_height = round(texture_width * cover), round(texture_height * cover)
+            rect = getattr(renderer, "_workspace_rect", None)
+            renderer._workspace_rect = (
+                x - (draw_width - width) // 2,
+                y - (draw_height - height) // 2,
+                draw_width,
+                draw_height,
+            )
+            try:
+                draw_texture(texture_id, **kwargs)
+            finally:
+                renderer._workspace_rect = rect
 
         if draw_texture is not None:
             self.renderer.render_texture = render_texture
@@ -271,15 +343,20 @@ class NewtonViewerGL(ViewerGL):
         if self.gui is not None:
             from imgui_bundle import implot
 
-            self._patch_viewer_panel()
             # Keep camera keys active while ImGui captures mouse input for its controls.
             self.gui.is_capturing = self.gui.should_ignore_keyboard_input
             self._implot = implot
             self._implot_ctx = implot.create_context()
             implot.set_imgui_context(self.gui.ui.imgui.get_current_context())
-            # Live plots are drawn in the sidebar, not Newton's floating window.
-            self.gui._render_scalar_plots = lambda: None
-        self.register_ui_callback(self._render_training_controls, position="side")
+            if self.gui.workspace_enabled:
+                # The docked workspace draws "panel" callbacks in its Controls tab and keeps them across model switches.
+                self.register_ui_callback(self._draw_workspace_controls, position="panel")
+                self._install_layout_before_first_draw(self.gui)
+            else:
+                self._patch_viewer_panel()
+                # Live plots are drawn in the sidebar, not Newton's floating window.
+                self.gui._render_scalar_plots = lambda: None
+                self.register_ui_callback(self._render_training_controls, position="side")
 
     @property
     def camera_speed(self) -> float:
@@ -391,7 +468,7 @@ class NewtonViewerGL(ViewerGL):
                     elif viewer.image_matches_camera:
                         viewer._draw_model_overlays(imgui, rtx=True)
                         imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
-                        hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+                        hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
                     else:
                         viewer._draw_model_overlays(imgui)
             if viewer.marker_groups:
@@ -405,7 +482,7 @@ class NewtonViewerGL(ViewerGL):
                 imgui.separator()
                 _c, viewer.vsync = imgui.checkbox("VSync", viewer.vsync)
                 if viewer._view_controls is not None:
-                    # these controls draw the rendering callbacks in their Lighting & Appearance group
+                    # these controls draw the rendering callbacks in their Lighting group
                     viewer._view_controls(imgui)
                 else:
                     for callback in _g._ui_callbacks.get("rendering", []):
@@ -415,38 +492,7 @@ class NewtonViewerGL(ViewerGL):
             imgui.set_next_item_open(False, imgui.Cond_.appearing)
             if imgui.collapsing_header("Controls"):
                 imgui.separator()
-                picking = viewer.picking_enabled and (
-                    not viewer._fullscreen_image_active or viewer.image_matches_camera
-                )
-                sections = [
-                    (
-                        "Camera",
-                        [
-                            "WASD - Move",
-                            "Shift + WASD - Move 2x faster",
-                            "QE - Up / down",
-                            "Left Click - Look around",
-                            "Middle Click - Orbit",
-                            "Shift + Middle Click - Pan",
-                            "Ctrl + Middle Click - Dolly",
-                            "Scroll - Dolly",
-                            "Ctrl + Scroll - FOV zoom",
-                            "F - Frame the model",
-                        ],
-                    ),
-                    (
-                        "Objects",
-                        ["Right Click - Pick and drag"] if picking else [],
-                    ),
-                    (
-                        "Playback",
-                        [
-                            "Space - Pause / resume rendering",
-                            ". - Step a frame (rendering paused)",
-                        ],
-                    ),
-                    ("Window", ["H - Show / hide the UI"]),
-                ]
+                sections = viewer._shortcut_sections()
                 for title, lines in sections:
                     if not lines:
                         continue
@@ -476,17 +522,25 @@ class NewtonViewerGL(ViewerGL):
         following = owner.tracking_env_only
         if following:
             imgui.begin_disabled()
-        changed, new_count = imgui.slider_int("##VisibleEnvs", owner.visible_env_count, 1, owner.visible_env_limit)
+        # Every change rebuilds the viewer's shape batches, so a drag applies the count once, when the slider is
+        # released, and shows the dragged value until then.
+        shown = self._pending_env_count if self._pending_env_count is not None else owner.visible_env_count
+        changed, new_count = imgui.slider_int("##VisibleEnvs", shown, 1, owner.visible_env_limit)
         if following:
             imgui.end_disabled()
             imgui.text_disabled("Showing only the tracking camera's env")
+            self._pending_env_count = None
             return
         if changed:
-            owner.set_visible_env_count(new_count)
+            self._pending_env_count = new_count
+        if imgui.is_item_deactivated_after_edit() and self._pending_env_count is not None:
+            if self._pending_env_count != owner.visible_env_count:
+                owner.set_visible_env_count(self._pending_env_count)
+            self._pending_env_count = None
         if imgui.is_item_hovered():
             imgui.set_tooltip("Number of environments drawn in the viewer; simulation is unaffected")
         if getattr(owner, "rtx_rendering", False):
-            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: visible envs also affects RTX sensor cameras.")
 
     def _draw_marker_controls(self, imgui) -> None:
         """Draw one toggle per visualization marker group the task registers."""
@@ -620,10 +674,390 @@ class NewtonViewerGL(ViewerGL):
         _c, self.show_inertia_boxes = imgui.checkbox("Show Inertia Boxes", self.show_inertia_boxes)
         tip("Draw each body's inertia as a box")
 
-    def _render_training_controls(self, imgui):
-        """Render the Isaac Lab playback controls inside the Simulation section."""
+    def _shortcut_sections(self) -> list[tuple[str, list[str]]]:
+        """Return the keyboard and mouse reference as ``(title, lines)`` sections; empty ones are skipped by callers."""
+        picking = self.picking_enabled and (not self._fullscreen_image_active or self.image_matches_camera)
+        sections = [
+            (
+                "Camera",
+                [
+                    "WASD - Move",
+                    "Shift + WASD - Move 2x faster",
+                    "QE - Up / down",
+                    "Left Click - Look around",
+                    "Middle Click - Orbit",
+                    "Shift + Middle Click - Pan",
+                    "Ctrl + Middle Click - Dolly",
+                    "Scroll - Dolly",
+                    "Ctrl + Scroll - FOV zoom",
+                    "F - Frame the model",
+                ],
+            ),
+            (
+                "Objects",
+                ["Right Click - Pick and drag"] if picking else [],
+            ),
+            (
+                "Playback",
+                [
+                    "Space - Pause / resume rendering",
+                    ". - Step a frame (rendering paused)",
+                ],
+            ),
+            ("Window", ["H - Show / hide the UI"]),
+        ]
+        return sections
+
+    @property
+    def uses_workspace(self) -> bool:
+        """Whether Newton's docked workspace (not the legacy sidebar) is the active GUI."""
+        return self.gui is not None and self.gui.workspace_enabled
+
+    def _install_layout_before_first_draw(self, gui) -> None:
+        """Create Newton's workspace, which it otherwise creates while drawing, so the first frame has our layout.
+
+        A narrow window never draws the right pane, so the layout cannot wait for a callback in that pane.
+        """
+        render_ui = gui._render_ui
+
+        def render_with_layout():
+            if gui.workspace is None and gui.is_available:
+                from newton._src.viewer.gui.workspace import ViewerWorkspace  # noqa: PLC0415
+
+                gui.workspace = ViewerWorkspace(gui)
+                self._install_workspace_layout(gui.workspace)
+            render_ui()
+
+        gui._render_ui = render_with_layout
+
+    def _install_workspace_layout(self, ws) -> None:
+        """Put the whole workspace in one right-hand panel with three tabs.
+
+        **Controls** (selected first) holds the Isaac Lab cards, **Scene** the scene tree with Properties and Newton's
+        Environment group (up axis, gravity, and wind) below it, and **Live Plots** the plots. The left pane is hidden,
+        which gives the viewport its width. Newton's Solver tab is not shown. Selecting an object in the viewport
+        switches to **Scene** so its Properties show. Newton draws the right pane with its ``_inspector``, so this
+        replaces that with a panel built from Newton's own panel methods. It also keeps the docked Plots window closed.
+
+        Newton leaves the right pane out of a narrow window, so the panel moves to the left pane there. Its timeline bar
+        is hidden: playback and single steps need a loop that asks the viewer when to step, which Isaac Lab's does not.
+        """
+        if getattr(ws, "_isaaclab_layout", False):
+            return
+        ws._isaaclab_layout = True
+        needed = (
+            "_explorer", "_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "_environment",
+            "_set_history", "_window", "draw", "dockspace", "widgets",
+        )  # fmt: skip
+        missing = [name for name in needed if not hasattr(ws, name)]
+        if missing or not hasattr(ws.dockspace, "plots_name"):
+            # Newton renamed part of the workspace; keep its own layout rather than fail while drawing.
+            logger.warning(
+                "[NewtonViewerGL] Workspace layout not installed; Newton has no %s.", missing or "plots_name"
+            )
+            return
+        dockspace, widgets, plot_logger = ws.dockspace, ws.widgets, ws.viewer._plot_logger
+        explorer, dock_draw = ws._explorer, dockspace.draw
+
+        def draw_scene():
+            imgui = ws.gui.ui.imgui
+            height = imgui.get_content_region_avail().y
+            if imgui.begin_child("##panel_scene", imgui.ImVec2(0, height * 0.55)):
+                explorer()
+            imgui.end_child()
+            if imgui.begin_child("##panel_properties", imgui.ImVec2(0, 0)):
+                imgui.separator_text("Properties")
+                ws._properties()
+                ws._environment()
+            imgui.end_child()
+
+        def draw_panel():
+            imgui = ws.gui.ui.imgui
+            if not imgui.begin_tab_bar("##panel_tabs"):
+                return
+            callbacks = ws._custom_callbacks()
+            focus = bool(callbacks) and not ws._custom_tab_shown
+            ws._custom_tab_shown |= focus
+            if (
+                callbacks
+                and widgets.tab_item("Controls", accent=True, flags=imgui.TabItemFlags_.set_selected if focus else 0)[0]
+            ):
+                for callback in callbacks:
+                    callback(imgui)
+                imgui.end_tab_item()
+            # A pick in the viewport (or a jump from elsewhere) raises this flag; show the object's Properties.
+            show_scene = imgui.TabItemFlags_.set_selected if getattr(ws, "_focus_properties", False) else 0
+            if widgets.tab_item("Scene", flags=show_scene)[0]:
+                ws._focus_properties = False
+                draw_scene()
+                imgui.end_tab_item()
+            if (plot_logger._scalar_buffers or plot_logger._array_buffers) and widgets.tab_item("Live Plots")[0]:
+                ws.gui.ui.draw_section("Plots", lambda: self._draw_workspace_plots(imgui))
+                imgui.end_tab_item()
+            imgui.end_tab_bar()
+
+        def draw_dockspace(rect):
+            dockspace._open[dockspace.plots_name] = False
+            return dock_draw(rect)
+
+        def draw_left_pane():
+            if narrow:
+                draw_panel()
+            else:
+                explorer()
+
+        def draw_workspace():
+            nonlocal narrow
+            was_narrow, narrow = narrow, ws.gui.ui.imgui.get_io().display_size[0] <= _NARROW_WINDOW * ws.widgets.scale
+            if narrow != was_narrow:
+                ws.show_left = narrow
+            height, TimelineView.compact_height = TimelineView.compact_height, 0  # no space for the hidden bar
+            try:
+                draw()
+            finally:
+                TimelineView.compact_height = height
+
+        def draw_window(name, *args, **kwargs):
+            return window(name, *args, **kwargs) and name != "##workspace_timeline"
+
+        from newton._src.viewer.gui.timeline import TimelineView  # noqa: PLC0415
+
+        narrow, draw, window = False, ws.draw, ws._window
+        ws._set_history(None)
+        ws._set_history = lambda history: None  # without a history, Newton binds no timeline and records no frames
+        ws._inspector, ws._explorer = draw_panel, draw_left_pane
+        ws.draw, ws._window = draw_workspace, draw_window
+        ws.show_left = False
+        dockspace.draw = draw_dockspace
+
+    def _plot_signals(self, imgui, plot_id: str, title: str, signals: list[tuple[str, str]], y_label: str) -> None:
+        """Draw one graph with a line per ``(legend label, logged name)`` and a closed-by-default legend."""
+        plots, implot = self._plot_logger, self._implot
+        scale = self.gui.ui.dpi_scale
+        size = imgui.ImVec2(-1, _PLOT_HEIGHT * scale)
+        if not implot.begin_plot(f"##{plot_id}", size, implot.Flags_.no_legend.value):
+            return
+        auto = implot.AxisFlags_.auto_fit.value
+        implot.setup_axes("", y_label, auto, auto)
+        implot.setup_finish()
+        colors = []
+        for label, name in signals:
+            array = plots._scalar_arrays.get(name)
+            if array is None:
+                history = plots._scalar_buffers[name]
+                array = np.full(plots._plot_history_size, np.nan, dtype=np.float32)
+                array[len(array) - len(history) :] = history
+                plots._scalar_arrays[name] = array
+            implot.plot_line(label, array)
+            colors.append(implot.get_last_item_color())
+        implot.end_plot()
+        # A lone line is named by its section header; several lines get a legend that stays closed until
+        # asked for, since one row per line would eat the vertical space the graph needs.
+        if len(signals) > 1 and imgui.tree_node(f"{title} Legend###legend/{plot_id}"):
+            swatch, gap = 10 * scale, 14 * scale
+            used = 0.0
+            for i, ((label, _), color) in enumerate(zip(signals, colors)):
+                width = swatch + 4 * scale + imgui.calc_text_size(label).x + gap
+                if i and used + width <= imgui.get_content_region_avail().x:
+                    imgui.same_line()
+                else:
+                    used = 0.0
+                imgui.color_button(
+                    f"##swatch/{plot_id}/{i}",
+                    color,
+                    imgui.ColorEditFlags_.no_tooltip.value | imgui.ColorEditFlags_.no_drag_drop.value,
+                    imgui.ImVec2(swatch, swatch),
+                )
+                imgui.same_line(0, 4 * scale)
+                imgui.text(label)
+                used += width
+            imgui.tree_pop()
+
+    def _draw_workspace_plots(self, imgui) -> None:
+        """Draw the Live Plots tab: a sub-panel per manager, vector components sharing one graph.
+
+        Reward and termination terms share a unit, so those panels start with one combined graph.
+        """
+        plots = self._plot_logger
+        if self._implot is None:
+            plots.draw_content(self.gui.ui)
+            return
+        sections: dict[str, dict[str, list[str]]] = {}
+        for name in plots._scalar_buffers:
+            base, bracket, component = name.rpartition("[")
+            if not bracket or not component.endswith("]") or not component[:-1].isdigit():
+                base = name
+            sections.setdefault(base.partition("/")[0], {}).setdefault(base, []).append(name)
+        order = list(_PLOT_SECTION_TITLES)
+        for manager in sorted(sections, key=lambda m: order.index(m) if m in order else len(order)):
+            terms = sections[manager]
+            title = _PLOT_SECTION_TITLES.get(manager, manager.replace("_", " ").title())
+            imgui.set_next_item_open(False, imgui.Cond_.appearing)
+            shown = imgui.collapsing_header(f"{title} ({len(terms)})###plots/{manager}")
+            hover_tooltip(imgui, _PLOT_X_AXIS_NOTE)
+            if not shown:
+                continue
+            combined = manager in _PLOT_COMBINED and len(terms) > 1
+            if combined:
+                signals = [(name[len(manager) + 1 :], name) for names in terms.values() for name in names]
+                self._plot_signals(imgui, f"{manager}/all", title, signals, _PLOT_Y_LABELS[manager])
+            per_term = not combined or imgui.tree_node(f"Per Term Plots###plots/{manager}/terms")
+            if not per_term:
+                continue
+            for base, names in terms.items():
+                label = base.rsplit("/", 1)[-1]
+                imgui.set_next_item_open(False, imgui.Cond_.appearing)
+                shown = imgui.collapsing_header(f"{label}###plots/{base}")
+                if self._live_plot_tooltip_fn is not None:
+                    hover_tooltip(imgui, f"{self._live_plot_tooltip_fn(base)}\n{_PLOT_X_AXIS_NOTE}")
+                if shown:
+                    y_label = _PLOT_Y_LABELS.get(base, _PLOT_Y_LABELS.get(manager, "Value"))
+                    self._plot_signals(
+                        imgui, base, label, [(name[len(base) :] or label, name) for name in names], y_label
+                    )
+            if combined:
+                imgui.tree_pop()
+        width = imgui.get_content_region_avail().x
+        for name, array in plots._array_buffers.items():
+            if imgui.collapsing_header(name):
+                plots._render_array_heatmap(imgui, name, array, width - 20, dpi_scale=self.gui.ui.dpi_scale)
+
+    def draw_sky_and_shadow_toggles(self, imgui) -> None:
+        """Draw the sky and shadow toggles, which the workspace otherwise has only in the viewport's display menu."""
+        for name, label in (("draw_sky", "Sky"), ("draw_shadows", "Shadows")):
+            self._edit_display_option(self.renderer, name, imgui.checkbox, label)
+            imgui.same_line()
+        imgui.new_line()
+
+    def _ui_populate_rendering_panel(self, imgui) -> None:
+        """Draw Newton's color options, naming the lower sky color for what it changes."""
+        if self.gui is None or not self.gui.workspace_enabled:
+            super()._ui_populate_rendering_panel(imgui)
+            return
+        for name, label, tip in (
+            ("_light_color", "Light Color", "Color of the light on the scene"),
+            ("sky_upper", "Sky Color", "Color of the upper sky"),
+            ("sky_lower", "Horizon Color", "Color of the lower sky, and of the fog that hides distant objects"),
+        ):
+            self._edit_display_option(self.renderer, name, lambda text, color: _edit_color(imgui, text, color), label)
+            hover_tooltip(imgui, tip)
+
+    def _draw_overlay_toggles(self, imgui) -> None:
+        """Draw the model overlay toggles (joints, contacts, COM and so on), as the old sidebar did.
+
+        Newton's own copies live in the viewport's Guides menu, which is easy to miss.
+        """
+        if self._fullscreen_image_active and not self.image_matches_camera:
+            imgui.text_disabled("OpenGL only")
+            hover_tooltip(imgui, "Switch the Renderer to OpenGL to draw joints, contacts, and other overlays")
+        elif self.image_matches_camera:
+            self._draw_model_overlays(imgui, rtx=True)
+            imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
+            hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
+        else:
+            self._draw_model_overlays(imgui)
+
+    def _draw_workspace_controls(self, imgui) -> None:
+        """Draw the Isaac Lab sections in the Controls tab of Newton's docked workspace."""
+        widgets = self.gui.workspace.widgets
+        with widgets.group("Simulation") as opened:
+            hover_tooltip(imgui, "Pause, resume, or reset the simulation")
+            if opened:
+                imgui.text_disabled(f"Physics: {self._backend_display}")
+                imgui.push_item_width(-1)
+                self._render_training_controls(imgui, full_width=True)
+                if self._has_environment_controls():
+                    self._render_environment_controls(imgui)
+                imgui.pop_item_width()
+        for title, draw in self._view_sections:
+            with widgets.group(title) as opened:
+                hover_tooltip(imgui, _VIEW_SECTION_TIPS.get(title, ""))
+                if opened:
+                    imgui.push_item_width(-110 * widgets.scale)  # leave room for the label after each field
+                    draw(imgui)
+                    imgui.pop_item_width()
+        if self.model is not None or self.marker_groups:
+            with widgets.group("Debug Visuals", default_open=False) as opened:
+                hover_tooltip(imgui, "Task markers, and physics overlays such as joints, contacts and centers of mass")
+                if opened:
+                    if self.marker_groups:
+                        imgui.separator_text("Task Markers")
+                        self._draw_marker_controls(imgui)
+                    if self.model is not None:
+                        imgui.separator_text("Physics Overlays")
+                        self._draw_overlay_toggles(imgui)
+        owner = self._owner
+        if owner is not None:
+            with widgets.group("Recording", default_open=False) as opened:
+                hover_tooltip(imgui, "Record a video or take a screenshot of the window, with or without the HUD")
+                if opened:
+                    if owner._recording_card is None:
+                        owner._recording_card = NewtonRecordingCard(owner)
+                    owner._recording_card.draw(imgui)
+        # Newton's articulation Selection API; the legacy sidebar drew it, and the workspace has no copy.
+        # The panel draws its own plain header, so the card replaces it while the body draws.
+        with widgets.group("Selection API", default_open=False) as opened:
+            hover_tooltip(imgui, "Select articulations by name pattern and inspect their joints, links, and attributes")
+            if opened:
+                draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
+                skipped = set()
+
+                def outer_header_open(*args, **kwargs):
+                    if "header" not in skipped:  # only the panel's own header is forced open
+                        skipped.add("header")
+                        return True
+                    return draw_header(*args, **kwargs)
+
+                def outer_header_stay(*args, **kwargs):
+                    if "open" not in skipped:
+                        skipped.add("open")
+                        return None
+                    return set_next_open(*args, **kwargs)
+
+                imgui.collapsing_header, imgui.set_next_item_open = outer_header_open, outer_header_stay
+                try:
+                    self.gui._render_selection_panel()
+                finally:
+                    imgui.collapsing_header, imgui.set_next_item_open = draw_header, set_next_open
+        with widgets.group("Key Bindings", default_open=False) as opened:
+            hover_tooltip(imgui, "What each camera, keyboard, and mouse control does")
+            if opened:
+                for title, lines in self._shortcut_sections():
+                    if not lines:
+                        continue
+                    imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*widgets.accent))
+                    imgui.text(title)
+                    imgui.pop_style_color()
+                    for line in lines:
+                        imgui.text_disabled(line)
+
+    @staticmethod
+    def _tinted_button(imgui, label: str, size: tuple, rgb: tuple[float, float, float] | None) -> bool:
+        """Draw a button, tinted with ``rgb`` (lighter on hover and press) when one is given."""
+        if rgb is None:
+            return imgui.button(label, *size)
+        for color, lift in (
+            (imgui.Col_.button, 0.0),
+            (imgui.Col_.button_hovered, 0.08),
+            (imgui.Col_.button_active, 0.16),
+        ):
+            imgui.push_style_color(color, imgui.ImVec4(*(min(1.0, c + lift) for c in rgb), 1.0))
+        try:
+            return imgui.button(label, *size)
+        finally:
+            imgui.pop_style_color(3)
+
+    def _render_training_controls(self, imgui, full_width: bool = False):
+        """Render the Isaac Lab playback controls inside the Simulation section.
+
+        ``full_width`` is the docked workspace's styling: full-width buttons tinted by what they do.
+        """
+        size = (imgui.ImVec2(-1, 0),) if full_width else ()
+        running, paused = _BUTTON_TINTS["pause"], _BUTTON_TINTS["resume"]
+
         pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
-        if imgui.button(pause_label):
+        tint = (paused if self._paused_training else running) if full_width else None
+        if self._tinted_button(imgui, pause_label, size, tint):
             self._paused_training = not self._paused_training
         hover_tooltip(
             imgui,
@@ -631,11 +1065,12 @@ class NewtonViewerGL(ViewerGL):
         )
 
         rendering_label = "Resume Rendering" if self._paused else "Pause Rendering"
-        if imgui.button(rendering_label):
+        tint = (paused if self._paused else running) if full_width else None
+        if self._tinted_button(imgui, rendering_label, size, tint):
             self._paused = not self._paused
         hover_tooltip(imgui, "Freeze or resume the window image (Space). The simulation keeps running")
 
-        if imgui.button("Reset Episode"):
+        if self._tinted_button(imgui, "Reset Episode", size, _BUTTON_TINTS["reset"] if full_width else None):
             self._reset_requested = True
         hover_tooltip(imgui, "Reset every environment on the next step")
 
@@ -799,6 +1234,8 @@ class NewtonVisualizerBase(BaseVisualizer):
     """Whether an off-screen capture has swapped the displayed view, so the window controls must not act on it."""
     _hidden_warned: frozenset = frozenset()
     """Tracking views already reported as framing an environment the window does not draw."""
+    _recording_card: NewtonRecordingCard | None = None
+    """Recording card of the docked workspace; created when its section is first drawn."""
     _rtx_appearance: RtxAppearance | None = None
 
     # The OpenGL window overrides these; the standalone RTX window has no OpenGL view to switch to.
@@ -806,7 +1243,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     rtx_rendering: bool = False
     sensor_view_selected: bool = False
     _sensor_ui_callbacks: tuple[Callable[[Any, Camera], None], ...] = ()
-    """Callbacks that draw a scene sensor's own controls in the Camera Sensor section; see
+    """Callbacks that draw a scene sensor's own controls in the Viewport card; see
     :meth:`register_sensor_ui_callback`."""
 
     _track_env_only = False
@@ -883,10 +1320,11 @@ class NewtonVisualizerBase(BaseVisualizer):
                     "gravity": sim.cfg.gravity,
                 },
                 window_cfg=self.cfg.window,
-                legacy_gui=True,  # Isaac Lab draws its own sidebar; Newton's docked workspace skips it.
+                legacy_gui=False,  # Newton's docked workspace hosts the Isaac Lab controls in its Controls tab.
             )  # fmt: skip
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._viewer._view_controls = self._draw_streaming_view_controls
+        self._viewer._view_sections = (("Viewport", self._draw_streaming_view_controls),)
         self._viewer.camera_keys_suspended = not self._camera_keys_enabled
         if not self._runtime_headless:
             # keyboard input is optional: a failure here must not stop the visualizer from starting
@@ -980,58 +1418,66 @@ class NewtonVisualizerBase(BaseVisualizer):
         """Whether *view* is a tracking camera."""
         return isinstance(view.cfg.source, TrackingCameraCfg)
 
+    def _draw_renderer_choice(self, imgui, opengl: bool, rtx: bool, tips: tuple[str, str]) -> tuple[bool, bool]:
+        """Draw the Renderer row, labeled on the right like the fields around it; returns which choice was clicked."""
+        label_x = imgui.get_cursor_pos_x() + imgui.calc_item_width() + imgui.get_style().item_inner_spacing.x
+        clicked_opengl = imgui.radio_button("OpenGL", opengl)
+        hover_tooltip(imgui, tips[0])
+        imgui.same_line()
+        clicked_rtx = imgui.radio_button("RTX", rtx)
+        hover_tooltip(imgui, tips[1])
+        imgui.same_line(label_x)
+        imgui.text("Renderer")
+        hover_tooltip(imgui, "How this window draws the scene. Sensors keep the renderer their own config sets")
+        return clicked_opengl, clicked_rtx
+
     def _draw_rtx_unavailable(self, imgui) -> None:
         """Show the Renderer choice greyed out, since without the OVRTX viewer camera it cannot be made at runtime."""
+        tip = "RTX adds an OVRTX camera, which costs some startup time and a little speed, so it is opt-in"
         imgui.begin_disabled()
-        imgui.text("Renderer")
-        imgui.same_line()
-        imgui.radio_button("OpenGL", True)
-        imgui.same_line()
-        imgui.radio_button("RTX", False)
+        self._draw_renderer_choice(imgui, True, False, (tip, tip))
         imgui.end_disabled()
-        hover_tooltip(
-            imgui, "RTX adds an OVRTX camera, which costs some startup time and a little speed, so it is opt-in"
-        )
-        hud_note(imgui, "Launch with --viz newton_rtx to enable the RTX toggle.")
+        hud_note(imgui, "Launch with --viz newton_rtx for RTX.")
 
     def _draw_streaming_view_controls(self, imgui) -> None:
-        """Choose one declared display source without reading the other sensors."""
+        """Draw the Viewport card: the camera and its settings, then the renderer and its lighting."""
         if self._borrowing_view:  # an off-screen capture swapped the view; the window controls must not act on it
             return
-        rtx_index = getattr(self, "rtx_view_index", None)
-        if rtx_index is not None:
+        self._draw_camera_source(imgui)
+        self._draw_camera_settings(imgui)
+        imgui.separator()
+        self._draw_renderer_controls(imgui)
+
+    def _draw_renderer_controls(self, imgui) -> None:
+        """Choose the renderer and its lighting; greyed out for a scene sensor, which neither applies to."""
+        sensor = self.sensor_view_selected
+        if sensor:
+            imgui.begin_disabled()
+        if getattr(self, "rtx_view_index", None) is not None:
             rtx_on = self.rtx_rendering
-            sensor = self.sensor_view_selected
-            if sensor:  # The sensor draws its own image, so the choice would only leave the sensor view.
-                imgui.begin_disabled()
-            imgui.text("Renderer")
-            imgui.same_line()
-            if imgui.radio_button("OpenGL", not rtx_on and not sensor) and rtx_on:
+            tips = (
+                "Fast rasterizer with visual overlays and markers",
+                "OVRTX path-traced rendering of the scene; slower than OpenGL",
+            )
+            if sensor:
+                tips = ("A scene sensor is drawn by its own renderer. This applies to the other cameras",) * 2
+            opengl, rtx = self._draw_renderer_choice(imgui, not rtx_on and not sensor, rtx_on, tips)
+            if opengl and rtx_on:
                 self.set_rtx_rendering(False)
-            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-                imgui.set_tooltip(
-                    "Fast rasterizer with visual overlays and markers"
-                    if not sensor
-                    else "A scene sensor is rendered by its own renderer. This applies to the free and tracking cameras"
-                )
-            imgui.same_line()
-            if imgui.radio_button("RTX", rtx_on) and not rtx_on and self._rtx_switch is None:
+            elif rtx and not rtx_on and self._rtx_switch is None:
                 # The first RTX frame blocks the window, so show the message for a frame before switching.
                 self._rtx_switch = "requested"
-            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-                imgui.set_tooltip(
-                    "OVRTX path-traced rendering of the scene; slower than OpenGL"
-                    if not sensor
-                    else "A scene sensor is rendered by its own renderer. This applies to the free and tracking cameras"
-                )
-            if sensor:
-                imgui.end_disabled()
             if self._rtx_switch is not None:
                 hud_warning(imgui, "Switching to RTX. The first frame can take a while and the window may not respond.")
         elif isinstance(self, NewtonGLVisualizer):
             self._draw_rtx_unavailable(imgui)
-        self._draw_appearance(imgui)
-        self._draw_focal_length(imgui)
+        self._draw_lighting(imgui)
+        if sensor:
+            imgui.end_disabled()
+
+    def _draw_camera_source(self, imgui) -> None:
+        """Choose which declared source the window displays."""
+        rtx_index = getattr(self, "rtx_view_index", None)
         # The OVRTX camera is chosen with the Renderer toggle, so the list holds only the other sources.
         indices = sorted(
             (i for i in range(len(self._image_views)) if i != rtx_index),
@@ -1054,11 +1500,15 @@ class NewtonVisualizerBase(BaseVisualizer):
                 )
             )
         position = indices.index(current)
-        changed, chosen = imgui.combo("Camera Source", position, labels)
+        changed, chosen = imgui.combo("Camera", position, labels)
         if changed:
             self._choose_camera_source(indices[chosen])
-        if imgui.is_item_hovered():
-            imgui.set_tooltip(labels[position])
+        hover_tooltip(imgui, "\n".join([labels[position], *self._camera_pose_lines()]))
+
+    def _draw_camera_settings(self, imgui) -> None:
+        """Show the lens and speed, then the tracking camera or sensor controls."""
+        self._draw_focal_length(imgui)
+        self._draw_camera_speed(imgui)
         follower = self._followers.get(self._pose_source_view())
         if follower is None and self._track_env_only:
             self._track_env_only = False  # Only a Tracking Camera can restrict the visible environments.
@@ -1067,21 +1517,18 @@ class NewtonVisualizerBase(BaseVisualizer):
             self._draw_tracking_camera_controls(imgui, follower)
         elif self.sensor_view_selected:
             self._draw_sensor_controls(imgui, self.current_image_view)
-        self._draw_camera_info(imgui)
 
-    def _draw_camera_info(self, imgui) -> None:
-        """Draw the navigation camera's position, field of view, and orientation."""
+    def _camera_pose_lines(self) -> list[str]:
+        """Describe where the window's camera is; empty for a sensor, which draws its own image."""
         camera = getattr(self._viewer, "camera", None)
-        if camera is None or self.sensor_view_selected:  # A sensor draws its own image, not this camera's view.
-            return
-        imgui.separator()
+        if camera is None or self.sensor_view_selected:
+            return []
         pos = camera.pos
-        imgui.text_disabled(f"Position: ({pos[0]:.2f}, {pos[1]:.2f}, {pos[2]:.2f})")
-        hover_tooltip(imgui, "World position of the camera [m]")
-        imgui.text_disabled(f"Rotation: (pitch {camera.pitch:.1f}, yaw {camera.yaw:.1f}) deg")
-        hover_tooltip(imgui, "Look direction: pitch up or down, yaw around the vertical axis")
-        imgui.text_disabled(f"FOV: {camera.fov:.1f} deg")
-        hover_tooltip(imgui, "Vertical field of view; the Focal Length slider changes it")
+        return [
+            f"Position: ({pos[0]:.2f}, {pos[1]:.2f}, {pos[2]:.2f}) m",
+            f"Rotation: pitch {camera.pitch:.1f}, yaw {camera.yaw:.1f} deg",
+            f"Vertical FOV: {camera.fov:.1f} deg",
+        ]
 
     def _rtx_appearance_controller(self) -> RtxAppearance | None:
         """Create the OVRTX appearance controller on first use.
@@ -1113,31 +1560,33 @@ class NewtonVisualizerBase(BaseVisualizer):
                 self._rtx_appearance_failed = True
         return self._rtx_appearance
 
-    def _draw_appearance(self, imgui) -> None:
-        """Draw the lighting and appearance options of the active renderer, right below the Camera Source selector."""
-        rtx_rendering = getattr(self, "rtx_rendering", None)
-        if rtx_rendering is None:  # the standalone RTX window has no OpenGL rendering callbacks or toggle
+    def _draw_lighting(self, imgui) -> None:
+        """Draw the Lighting group of the active renderer. Both share one id, so it stays open across a switch."""
+        if self.rtx_rendering:
+            if imgui.tree_node("RTX Lighting###lighting"):
+                hud_note(imgui, "Note: this also affects RTX sensor cameras.")
+                self._draw_rtx_lighting(imgui)
+                imgui.tree_pop()
             return
-        if rtx_rendering:
-            self._draw_rtx_appearance(imgui)
-            # shown with the section closed
-            hud_note(imgui, "Note: with RTX on, lighting also changes RTX sensor cameras.")
-            return
-        callbacks = self._viewer.gui._ui_callbacks.get("rendering") if self._viewer.gui is not None else None
-        if callbacks and imgui.tree_node("Lighting & Appearance###appearance"):
+        gui = self._viewer.gui
+        callbacks = gui._ui_callbacks.get("rendering") if gui is not None else None
+        if callbacks and imgui.tree_node("OpenGL Lighting###lighting"):
+            opengl = isinstance(self, NewtonGLVisualizer)
+            if opengl and gui.workspace_enabled:  # the sidebar's callback has its own
+                self._viewer.draw_sky_and_shadow_toggles(imgui)
             for callback in callbacks:
                 callback(imgui)
+            if opengl:
+                if imgui.button("Reset##opengl_lighting"):
+                    self._reset_lighting()
+                hover_tooltip(imgui, "Return to the lighting and sky this visualizer was configured with")
             imgui.tree_pop()
 
-    def _draw_rtx_appearance(self, imgui) -> None:
-        """Draw the Appearance options the OVRTX view supports: its lights, one group per type."""
-        imgui.set_next_item_open(False, imgui.Cond_.appearing)
-        if not imgui.tree_node("Lighting & Appearance###rtx_appearance"):
-            return
+    def _draw_rtx_lighting(self, imgui) -> None:
+        """Draw the lights the OVRTX view supports, one group per type."""
         appearance = self._rtx_appearance_controller()
         if appearance is None or not appearance.available:
             imgui.text_disabled("Not available for this renderer")
-            imgui.tree_pop()
             return
         edited = appearance.poll()
 
@@ -1150,7 +1599,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         def intensity(label: str, value: float, high: float) -> tuple[bool, float]:
             return imgui.slider_float(label, value, 0.0, high, "%.0f", imgui.SliderFlags_.logarithmic)
 
-        imgui.separator_text("Lights")
         if appearance.lights:
             changed, appearance.scene_enabled = imgui.checkbox("Scene Lights", appearance.scene_enabled)
             tip("The lights the scene authored")
@@ -1228,7 +1676,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         if edited:
             self._rtx_view().invalidate()
             self._last_render_step = -1
-        imgui.tree_pop()
 
     def _draw_sky_texture(self, imgui, appearance: RtxAppearance) -> bool:
         """Choose the dome light's sky texture from the ones tasks use, or a file; returns whether it changed."""
@@ -1265,22 +1712,21 @@ class NewtonVisualizerBase(BaseVisualizer):
         return edited
 
     def _source_rank(self, view) -> int:
-        """Order the Camera Source list: the free Perspective, then Tracking Cameras, then scene sensors."""
+        """Order the Camera list: the free Perspective, then Tracking Cameras, then scene sensors."""
         if view.camera is not None:
             return 2
         return 1 if self._is_tracking_view(view) else 0
 
     def register_sensor_ui_callback(self, callback: Callable[[Any, Camera], None]) -> None:
-        """Draw a scene sensor's own controls in the Camera Sensor section, below the Camera Source selector.
+        """Draw a scene sensor's own controls in the Viewport card, below the Camera selector.
 
-        While a scene sensor is the camera source, ``callback`` is invoked every UI frame with the ``imgui`` module and
-        that sensor, after the section's channel and environment controls. It draws only for the sensors it handles.
+        While a scene sensor is the selected camera, ``callback`` is invoked every UI frame with the ``imgui`` module
+        and that sensor, after the section's channel and environment controls. It draws only for the sensors it handles.
         """
         self._sensor_ui_callbacks = (*self._sensor_ui_callbacks, callback)
 
     def _draw_sensor_controls(self, imgui, view) -> None:
         """Choose which channel of a sensor is shown and which environments, then draw the sensor's own controls."""
-        imgui.separator_text("Camera Sensor")
         self._draw_sensor_channels(imgui, view)
         self._draw_sensor_envs(imgui, view)
         for callback in self._sensor_ui_callbacks:
@@ -1335,8 +1781,18 @@ class NewtonVisualizerBase(BaseVisualizer):
         if index < 0:
             options.append(("Custom", current))
             index = len(options) - 1
+        single = len(options) == 1  # Still shown, so the output on screen is named.
+        if single:
+            imgui.begin_disabled()
         changed, chosen = imgui.combo("Channel", index, [label for label, _ in options])
-        hover_tooltip(imgui, "Which output of the sensor is shown: its color image, depth, normals, or segmentation")
+        if single:
+            imgui.end_disabled()
+        hover_tooltip(
+            imgui,
+            "The only output this sensor provides"
+            if single
+            else "Which output of the sensor is shown: its color image, depth, normals, or segmentation",
+        )
         if changed:
             self.set_sensor_channels(view, options[chosen][1])
         if "depth" in view.cfg.channels:
@@ -1381,7 +1837,10 @@ class NewtonVisualizerBase(BaseVisualizer):
     def _draw_camera_speed(self, imgui) -> None:
         """Draw the keyboard speed of the free camera; tracking cameras and sensors do not move with the keys."""
         view = self._pose_source_view()
-        if view.camera is not None or self._is_tracking_view(view):
+        rtx_index = getattr(self, "rtx_view_index", None)
+        rtx_view = self._image_views[rtx_index] if rtx_index is not None else None
+        # The OVRTX view draws the free camera, so the keys move it although it has a camera of its own.
+        if (view.camera is not None and view is not rtx_view) or self._is_tracking_view(view):
             return
         speed = float(self._viewer._camera_speed)
         changed, speed = imgui.slider_float(
@@ -1390,10 +1849,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         hover_tooltip(imgui, "How fast the WASD keys move the camera")
         if changed:
             self._viewer.camera_speed = speed
-        changed, boost = imgui.slider_float("Shift Boost", float(self._viewer.camera_speed_boost), 1.0, 10.0, "%.1fx")
-        hover_tooltip(imgui, "How much faster the camera moves while Shift is held")
-        if changed:
-            self._viewer.camera_speed_boost = boost
 
     def _draw_tracking_camera_controls(self, imgui, follower: CameraFollower) -> None:
         """Edit the selected Tracking Camera: what it follows, where it sits, and where it looks."""
@@ -1403,7 +1858,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         def tip(text: str) -> None:
             hover_tooltip(imgui, text)
 
-        imgui.separator_text("Tracking Camera")
         changed, env = imgui.input_int("Environment", follower.env)
         tip("Environment the camera follows")
         if changed and 0 <= env < self._sim.get_scene_data_provider().num_envs:
@@ -1425,7 +1879,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         changed, only = imgui.checkbox("Show Only This Env", self._track_env_only)
         tip("Draw only the camera's environment, following it when the environment changes")
         if self.rtx_rendering:
-            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
         if changed:
             self._track_env_only = only
             self._apply_visible_worlds()
@@ -1529,7 +1983,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         "simple_shading_diffuse_mdl": "shaded",
         "simple_shading_full_mdl": "shaded",
     }
-    """Short names of the outputs a scene camera lists in the Camera Source dropdown."""
+    """Short names of the outputs a scene camera lists in the Camera dropdown."""
 
     @staticmethod
     def _sensor_label(prim_path: str, data_types=()) -> str:
@@ -1810,6 +2264,8 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         self._last_present_time = now
         self._render_frame()
+        if self._recording_card is not None:
+            self._recording_card.capture()
 
     def reset(self, soft: bool = False) -> None:
         """Invalidate the displayed frame after a simulation reset."""
@@ -1820,6 +2276,8 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def close(self) -> None:
         """Detach perspective producers before releasing the visualizer's borrowed views."""
+        if self._recording_card is not None:
+            self._recording_card.close()
         self._pending_mesh_submissions.clear()
         self._followers.clear()
         self._tracking_defaults.clear()
@@ -2214,7 +2672,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             if overlays:
                 # Only the overlays are needed, not the per-shape instances that log_state also updates for OpenGL.
                 getattr(viewer, "_log_non_shape_state", viewer.log_state)(state)
-                contacts = self._sim.backend_manager.get_contacts() if self.physics_backend == "newton" else None
+                contacts = self.backend.contacts if self.physics_backend == "newton" else None
                 if contacts is not None:
                     viewer.log_contacts(contacts, state)
                 else:
@@ -2441,8 +2899,10 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
-        self._viewer.register_ui_callback(self._viewer._render_training_controls, position="side")
+        if not self._viewer.uses_workspace:
+            self._viewer.register_ui_callback(self._viewer._render_training_controls, position="side")
         self._viewer._view_controls = self._draw_streaming_view_controls
+        self._viewer._view_sections = (("Viewport", self._draw_streaming_view_controls),)
         if self._picking_enabled:
             self._viewer.wind = None
         self._apply_visible_worlds()
@@ -2573,6 +3033,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         if not self._live_plot_sources or self._viewer is None:
             return
         self._viewer._live_plots_callback = self._live_plots_panel_imgui
+        self._viewer._live_plot_tooltip_fn = self._live_plot_tooltip
 
     def _live_plots_panel_imgui(self, imgui) -> None:
         """Render logged scalars and arrays in the Newton GL sidebar."""
@@ -2661,8 +3122,18 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._viewer.up_axis = 2  # Z-up
         self._viewer.scaling = 1.0
         self._viewer.particle_color = self.cfg.backend.particle_color
-        self._viewer.renderer.draw_shadows = self.cfg.backend.enable_shadows
         self._viewer.renderer.draw_wireframe = self.cfg.backend.enable_wireframe
+        self._apply_lighting_cfg()
+
+    def _reset_lighting(self) -> None:
+        """Return the OpenGL lighting and sky to the cfg, dropping the user's edits."""
+        for name in ("draw_shadows", "draw_sky", "sky_upper", "sky_lower", "_light_color"):
+            self._viewer._display_options_user.pop(name, None)  # Newton reapplies these when the model changes
+        self._apply_lighting_cfg()
+
+    def _apply_lighting_cfg(self) -> None:
+        """Set the OpenGL lighting and sky from the cfg."""
+        self._viewer.renderer.draw_shadows = self.cfg.backend.enable_shadows
         # Accept list/tuple/array-like config colors; provide a stable tuple for nanobind conversion.
         if self.cfg.background_color is None:
             self._viewer.renderer.draw_sky = self.cfg.backend.enable_sky

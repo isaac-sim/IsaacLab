@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 import textwrap
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -347,6 +347,7 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
         ),
     )
     gui._viewer = viewer
+    gui.workspace_enabled = False
     gui._ui_callbacks = {"side": []}
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
@@ -545,6 +546,8 @@ def test_newton_viewer_inactive_mpm_particles_use_newton_filter(monkeypatch):
 
 
 class _Viewer:
+    uses_workspace = False
+
     def __init__(self):
         self.device = "cpu"
         self.show_contacts = False
@@ -1417,6 +1420,28 @@ def test_newton_gl_background_color(color: tuple[float, float, float] | None) ->
     assert visualizer._viewer.renderer.sky_lower == expected_lower
 
 
+def test_resetting_the_opengl_lighting_returns_to_the_cfg_and_forgets_the_edits():
+    """Newton reapplies remembered edits when the model changes, so a reset drops them as well as the values."""
+    visualizer = NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))
+    visualizer._viewer = SimpleNamespace(renderer=SimpleNamespace(), _display_options_user={"show_joints": True})
+    visualizer._configure_viewer()
+    configured = dict(vars(visualizer._viewer.renderer))
+    edits = {
+        "draw_shadows": not configured["draw_shadows"],
+        "draw_sky": not configured["draw_sky"],
+        "sky_upper": (1.0, 0.0, 0.0),
+        "sky_lower": (0.0, 1.0, 0.0),
+        "_light_color": (0.0, 0.0, 1.0),
+    }
+    vars(visualizer._viewer.renderer).update(edits)
+    visualizer._viewer._display_options_user.update(edits)
+
+    visualizer._reset_lighting()
+
+    assert vars(visualizer._viewer.renderer) == configured
+    assert visualizer._viewer._display_options_user == {"show_joints": True}  # other display choices stay
+
+
 def test_term_summary_reads_the_first_docstring_line_of_a_term_function():
     from isaaclab_visualizers.newton.newton_visualizer import term_summary
 
@@ -1611,3 +1636,191 @@ def test_newton_visualizer_shows_only_the_tracking_camera_env():
 
     visualizer._followers = {}  # Tracking Camera deselected: the HUD count applies again
     assert not visualizer.tracking_env_only and visualizer.visible_env_count == 8
+
+
+def _workspace_viewer(monkeypatch, *, marker_groups=()):
+    """A Newton window with the docked workspace active and every ImGui call recorded."""
+    from newton._src.viewer.gui.viewer_gui import ViewerGui
+    from newton.viewer import ViewerGL
+
+    viewer = NewtonViewerGL.__new__(NewtonViewerGL)
+    viewer.renderer = SimpleNamespace(set_title=lambda title: None)
+    gui = ViewerGui.__new__(ViewerGui)
+    gui.ui = SimpleNamespace(
+        is_available=True,
+        imgui=SimpleNamespace(get_current_context=lambda: object()),
+        io=SimpleNamespace(want_capture_mouse=False, want_capture_keyboard=False, want_text_input=False),
+    )
+    gui._viewer = viewer
+    gui.workspace_enabled = True
+    gui._ui_callbacks = {"side": [], "panel": []}
+    gui._render_selection_panel = Mock()
+    drawn = []
+
+    @contextmanager
+    def group(title, *, default_open=True):
+        drawn.append(title)
+        yield True
+
+    gui.workspace = SimpleNamespace(
+        widgets=SimpleNamespace(group=group, scale=1.0, accent=(1, 1, 1, 1), tab_item=None),
+        dockspace=SimpleNamespace(draw=None, _open={}, plots_name="plots"),
+        viewer=SimpleNamespace(_plot_logger=None),
+        _inspector=None,
+        _explorer=None,
+    )
+    viewer.gui = gui
+    fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
+    monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
+    monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
+    NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
+    viewer.marker_groups = marker_groups
+    viewer.picking_enabled, viewer._paused, viewer.model = False, False, None  # Newton's constructor sets these
+    return viewer, gui, drawn
+
+
+@pytest.mark.parametrize(
+    ("image", "matches_camera", "drawn"),
+    [
+        ((1600, 900), True, ((-43, 20, 1067, 600), ())),  # fills the 960x600 viewport, cut off left and right
+        ((1600, 900), False, ((10, 20, 960, 600), (1600, 900))),  # a sensor image is never cut off
+        ((2400, 900), True, ((10, 20, 960, 600), (2400, 900))),  # too wide: fitted with margins
+    ],
+)
+def test_newton_rtx_image_fills_the_viewport_without_stretching(monkeypatch, image, matches_camera, drawn):
+    """The RTX image keeps its aspect; a small mismatch with the docked viewport is cut off, not stretched."""
+    from newton.viewer import ViewerGL
+
+    calls = []
+    renderer = SimpleNamespace(set_title=lambda title: None, _workspace_rect=(10, 20, 960, 600))
+    renderer._get_scene_viewport = lambda: renderer._workspace_rect
+    renderer.render_texture = lambda texture, *size: calls.append((renderer._workspace_rect, size))
+    monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
+    viewer = NewtonViewerGL.__new__(NewtonViewerGL)
+    viewer.renderer, viewer.gui, viewer.image_matches_camera = renderer, None, matches_camera
+    NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
+
+    renderer.render_texture(7, *image)
+    assert calls == [drawn] and renderer._workspace_rect == (10, 20, 960, 600)
+
+
+def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
+    """The docked workspace gets one persistent Controls-tab callback, not the legacy sidebar patch."""
+    viewer, gui, drawn = _workspace_viewer(monkeypatch)
+    assert gui._ui_callbacks["panel"] == [viewer._draw_workspace_controls]
+    assert "_render_left_panel" not in vars(gui)
+
+    viewer._view_sections = (("Viewport", Mock()),)
+    viewer._render_training_controls = Mock()
+    imgui = Mock()
+    viewer._draw_workspace_controls(imgui)
+
+    assert drawn == ["Simulation", "Viewport", "Selection API", "Key Bindings"]
+    assert all(section.call_count == 1 for _, section in viewer._view_sections)
+    viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
+    gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
+
+
+def test_newton_workspace_layout_keeps_the_controls_in_a_narrow_window_and_has_no_timeline():
+    """Newton draws no right pane in a narrow window; its timeline cannot step or replay Isaac Lab's loop."""
+    from newton._src.viewer.gui.timeline import TimelineView
+
+    io, bar_heights, contents = SimpleNamespace(display_size=(1280, 720)), [], []
+    compact_height = TimelineView.compact_height
+    ws = SimpleNamespace(
+        gui=SimpleNamespace(ui=SimpleNamespace(imgui=SimpleNamespace(get_io=lambda: io))),
+        dockspace=SimpleNamespace(draw=None, _open={}, plots_name="plots"),
+        viewer=SimpleNamespace(_plot_logger=None),
+        widgets=SimpleNamespace(scale=1.0),
+        show_left=True,
+        history="history",
+        _explorer=lambda: contents.append("tree"),
+        _window=lambda name, *args, **kwargs: True,
+        draw=lambda: bar_heights.append(TimelineView.compact_height),
+    )  # fmt: skip
+    ws._set_history = lambda history: setattr(ws, "history", history)
+    for name in ("_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "_environment"):
+        setattr(ws, name, None)
+    NewtonViewerGL.__new__(NewtonViewerGL)._install_workspace_layout(ws)
+    ws.gui.ui.imgui.begin_tab_bar = lambda name: contents.append("controls")
+
+    ws.draw()
+    assert not ws.show_left
+    io.display_size = (640, 480)
+    ws.draw()
+    assert ws.show_left
+    ws._explorer()
+    io.display_size = (1280, 720)
+    ws.draw()
+    assert not ws.show_left
+    ws._explorer()
+    assert contents == ["controls", "tree"]
+
+    ws._set_history("new history")
+    assert ws.history is None and not ws._window("##workspace_timeline") and ws._window("##workspace_status")
+    assert bar_heights == [0, 0, 0] and TimelineView.compact_height == compact_height
+
+
+def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypatch):
+    """Task markers get a section in the Debug Visuals card, only for tasks that register marker groups."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch, marker_groups=(object(),))
+    viewer._draw_marker_controls = Mock()
+    viewer._draw_workspace_controls(Mock())
+    assert drawn == ["Simulation", "Debug Visuals", "Selection API", "Key Bindings"]
+    viewer._draw_marker_controls.assert_called_once()
+
+
+def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypatch):
+    """The overlay toggles sit in the Debug Visuals card, not only in Newton's Guides menu."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch)
+    viewer._draw_overlay_toggles = Mock()
+    viewer._draw_workspace_controls(Mock())
+    assert "Debug Visuals" not in drawn
+
+    viewer.model = SimpleNamespace(up_axis=2)
+    viewer._draw_workspace_controls(Mock())
+    assert "Debug Visuals" in drawn
+    viewer._draw_overlay_toggles.assert_called_once()
+
+
+def test_newton_workspace_draws_the_recording_card_from_the_owners_recording_card(monkeypatch):
+    """The Recording card draws the owner's video card, so the workspace wiring reaches the recorder UI."""
+    viewer, _, drawn = _workspace_viewer(monkeypatch)
+    video_card = Mock()
+    viewer._owner = SimpleNamespace(_recording_card=video_card, visible_env_limit=1, visible_env_count=1)
+    imgui = Mock()
+    viewer._draw_workspace_controls(imgui)
+    assert "Recording" in drawn
+    video_card.draw.assert_called_once_with(imgui)
+
+
+def _visible_envs_slider(*, released: bool, following: bool = False, count: int = 3):
+    """Draw the Visible Envs slider once, dragged to 7 and released or not; return the viewer stand-in and owner."""
+    owner = SimpleNamespace(
+        visible_env_count=count,
+        visible_env_limit=10,
+        tracking_env_only=following,
+        set_visible_env_count=Mock(),
+        rtx_rendering=False,
+    )
+    viewer = SimpleNamespace(_owner=owner, _pending_env_count=None)
+    imgui = Mock()
+    imgui.slider_int.return_value = (True, 7)
+    imgui.is_item_deactivated_after_edit.return_value = released
+    imgui.is_item_hovered.return_value = False
+    NewtonViewerGL._render_environment_controls(viewer, imgui)
+    return viewer, owner
+
+
+def test_visible_envs_slider_applies_the_count_when_released():
+    """A drag only stores the count; the shapes are rebuilt once, on release, and only if the count changed."""
+    viewer, owner = _visible_envs_slider(released=False)
+    owner.set_visible_env_count.assert_not_called()
+    assert viewer._pending_env_count == 7
+
+    viewer, owner = _visible_envs_slider(released=True)
+    owner.set_visible_env_count.assert_called_once_with(7)
+    assert viewer._pending_env_count is None
+
+    _, owner = _visible_envs_slider(released=True, count=7)
+    owner.set_visible_env_count.assert_not_called()

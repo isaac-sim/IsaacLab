@@ -119,7 +119,7 @@ customize streaming, see `Configuration`_, `Display sources`_, and `Troubleshoot
 Choose and control displayed views
 ----------------------------------
 
-The **Newton** visualizer has a **Camera Source** selector in the sidebar. Selecting a scene camera displays
+The **Newton** visualizer has a **Camera** selector in the **Controls** tab. Selecting a scene camera displays
 its tiled output in the main viewport instead of rendering a perspective view behind it.
 Selecting a perspective camera restores interactive scene rendering and picking.
 A tracking camera is listed as **Tracking Camera**; see :ref:`how-to-visualizer-tracking-cameras`.
@@ -278,8 +278,8 @@ camera in the scene, and OpenGL shadows do not apply.
 A free view at the visualizer's own ``eye`` and ``lookat`` is added before the first tracking camera, so the
 interactive camera stays free.
 
-* **Newton:** **Camera Source** lists the tracking camera as **Tracking Camera** beside **Perspective**, and the
-  window follows it in both the OpenGL and RTX renderers. A **Tracking Camera** group edits its environment, asset,
+* **Newton:** **Camera** lists the tracking camera as **Tracking Camera** beside **Perspective**, and the
+  window follows it in both the OpenGL and RTX renderers. The fields below it edit its environment, asset,
   body, eye, look-at, focal length and heading settings while it runs; **Reset to Task Default** restores the
   declaration. Record it with ``--video viz:newton:tracking``, whichever view the window shows. Plain
   ``--video viz:newton`` records whichever renderer the window shows.
@@ -322,7 +322,7 @@ The script adds a ``CameraCfg`` beneath each robot's base before constructing th
 Its offset defines the view relative to the base, so the camera follows the robot through the
 normal sensor lifecycle. Of the 256 environments, 12 are sampled for display.
 
-In the Newton sidebar, use **Camera Source** to switch between **Perspective** and
+In the Newton sidebar, use **Camera** to switch between **Perspective** and
 **StreamingCamera (RGB sensor)**, which shows the tiled camera feed.
 
 .. raw:: html
@@ -362,10 +362,10 @@ the right wrist camera at ``/World/envs/env_.*/Robot/right_arm_camera_sim_view_f
 edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a different camera. Of the
 25 environments, 12 camera feeds are shown by default.
 
-The Newton window opens on this camera, listed in **Camera Source** as
-**right_camera (RGB + depth sensor)**. Below it, the **Camera Sensor** controls select the
-**Channel** and the number of **Tiled Envs**; with one tile, **Environment** selects which
-environment's feed is shown.
+The Newton window opens on this camera, listed in **Camera** as
+**right_camera (RGB + depth sensor)**. The fields below it select the
+**Channel** (greyed out when the sensor has a single output) and the number of **Tiled Envs**;
+with one tile, **Environment** selects which environment's feed is shown.
 
 
 Configuration
@@ -379,7 +379,7 @@ Then choose what to display in ``VisualizerCfg``:
 * For other viewers, ``streaming_sensor_prim_path`` selects a scene :class:`~isaaclab.sensors.Camera` by its configured
   prim path. The ``{ENV_REGEX_NS}`` macro uses the scene's environment template.
   If omitted, Newton starts in perspective mode and offers compatible scene cameras
-  in the Camera Source dropdown. With ``streaming_view=True``, web viewers show the first compatible scene
+  in the Camera dropdown. With ``streaming_view=True``, web viewers show the first compatible scene
   camera in place of the 3D scene; without one, the view stays empty.
 * Viser lists the scene cameras in the **Images** folder of its sidebar, next to the 3D scene, unless
   ``streaming_view=True``. **Output** selects the camera and **Environment** the environment. Only the selected

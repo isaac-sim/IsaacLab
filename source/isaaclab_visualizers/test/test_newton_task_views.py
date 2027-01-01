@@ -157,12 +157,12 @@ def test_a_perspective_that_was_never_left_has_no_pose_to_restore():
     assert not viz._restore_perspective_pose()
 
 
-def test_sensor_ui_callbacks_draw_in_the_camera_sensor_section_with_the_selected_sensor():
+def test_sensor_ui_callbacks_draw_after_the_sensor_controls_with_the_selected_sensor():
     camera = object()
     sensor = _View("/World/envs/env_[^/]+/Camera", camera=camera)
     viz = _visualizer([_view(PerspectiveCameraCfg()), sensor])
     drawn = []
-    imgui = SimpleNamespace(separator_text=lambda label: drawn.append(label))
+    imgui = SimpleNamespace()
     viz._draw_sensor_channels = lambda imgui, view: drawn.append("channels")
     viz._draw_sensor_envs = lambda imgui, view: drawn.append("environments")
     viz.register_sensor_ui_callback(lambda imgui, shown: drawn.append(("first", shown)))
@@ -170,8 +170,8 @@ def test_sensor_ui_callbacks_draw_in_the_camera_sensor_section_with_the_selected
 
     viz._draw_sensor_controls(imgui, sensor)
 
-    # Each callback draws after the section's own controls, in registration order, with the sensor shown.
-    assert drawn == ["Camera Sensor", "channels", "environments", ("first", camera), ("second", camera)]
+    # Each callback draws after the sensor's own controls, in registration order, with the sensor shown.
+    assert drawn == ["channels", "environments", ("first", camera), ("second", camera)]
     # Callbacks belong to the window that registered them.
     assert _visualizer([sensor])._sensor_ui_callbacks == ()
 
@@ -364,9 +364,9 @@ def test_a_free_view_records_the_rtx_window_instead_of_an_opengl_render():
 
 
 def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
-    free, tracking = _view(PerspectiveCameraCfg()), _view(TrackingCameraCfg(env_index=0))
-    viz = _switchable([free, tracking])
-    viz._viewer = SimpleNamespace(_camera_speed=5.0, camera_speed=5.0, camera_speed_boost=2.0)
+    free, tracking, rtx = _view(PerspectiveCameraCfg()), _view(TrackingCameraCfg(env_index=0)), _rtx_view()
+    viz = _switchable([free, tracking, rtx])
+    viz._viewer = SimpleNamespace(_camera_speed=5.0, camera_speed=5.0)
     viz._pose_source_view = lambda: viz.current_image_view
     imgui = SimpleNamespace(
         slider_float=lambda *args: (True, 12.0),
@@ -380,7 +380,12 @@ def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
 
     viz.current_image_view = free
     viz._draw_camera_speed(imgui)
-    assert viz._viewer.camera_speed == 12.0 and viz._viewer.camera_speed_boost == 12.0
+    assert viz._viewer.camera_speed == 12.0
+
+    viz._viewer.camera_speed = 5.0
+    viz.current_image_view = rtx  # the keys also move the free camera while OVRTX draws it
+    viz._draw_camera_speed(imgui)
+    assert viz._viewer.camera_speed == 12.0
 
 
 def test_a_window_that_forbids_the_rtx_camera_takes_no_viewer_camera():
@@ -393,3 +398,25 @@ def test_a_window_that_forbids_the_rtx_camera_takes_no_viewer_camera():
     assert viz._is_viewer_camera("/World/viewer_camera_0")
     viz.cfg = SimpleNamespace(backend=SimpleNamespace(rtx_camera=False))
     assert not viz._is_viewer_camera("/World/viewer_camera_0")
+
+
+def test_rtx_overlays_read_contacts_from_the_backend():
+    """Switching an overlay on in the RTX view must not call a removed Newton manager API."""
+    viz = _switchable([_view(PerspectiveCameraCfg()), _rtx_view()])
+    viz.set_rtx_rendering(True)
+    viz._sim.backend_manager = SimpleNamespace(backend_name="newton")  # no get_contacts: Newton removed it
+    contacts, state, logged = object(), SimpleNamespace(body_q=None), []
+    viewer = SimpleNamespace(
+        show_joints=True, show_contacts=False, show_springs=False, show_com=False, show_inertia_boxes=False,
+        show_contact_disks=False, picking_enabled=False, picking=None, is_paused=lambda: False,
+        log_state=lambda s: logged.append(("state", s)), log_contacts=lambda c, s: logged.append(("contacts", c)),
+    )  # fmt: skip
+    publisher = SimpleNamespace(publish=lambda renderers: logged.append("publish"))
+    viz.__dict__.update(
+        _viewer=viewer, _overlay_publisher=publisher, _rtx_renderers=(), _rtx_overlay_flags=(),
+        backend=SimpleNamespace(contacts=contacts), _update_state=lambda: state,
+    )  # fmt: skip
+
+    viz._log_rtx_overlays()
+
+    assert ("contacts", contacts) in logged and logged[-1] == "publish"

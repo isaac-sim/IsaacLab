@@ -40,7 +40,7 @@ def eyeball_checkbox(imgui: Any, label: str, shown: bool, available: bool, toolt
 
 class ViewerGazeControls:
     """Gaze and foveation controls for one foveated camera, in the Camera Sensor section of each Newton viewer window,
-    below its Camera Source selector.
+    below its Camera selector.
 
     A window draws the controls while the camera is its camera source, so a camera the viewer cannot show, or another
     camera chosen in the window's camera menu, has none. The tilt and pan sliders show the first environment's gaze
