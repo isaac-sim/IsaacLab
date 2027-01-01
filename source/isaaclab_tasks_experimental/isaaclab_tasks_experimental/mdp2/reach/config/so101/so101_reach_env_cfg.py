@@ -43,49 +43,25 @@ class ActionsCfg:
 
 @configclass
 class CommandsCfg:
-    ee_pose = mdp2.Command(
-        mdp.uniform_pose_command,
+    ee_pose = mdp.uniform_pose_command(
+        pose_range=((-0.12, 0.12), (-0.28, -0.12), (0.08, 0.3), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+        make_quat_unique=False,
         resampling_time_range=(4.0, 4.0),
-        params={
-            "pose_range": ((-0.12, 0.12), (-0.28, -0.12), (0.08, 0.3), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
-            "make_quat_unique": False,
-        },
     )
 
 
 @configclass
 class QuantitiesCfg(shared.QuantitiesCfg):
-    position_error = mdp2.Quantity(
-        mdp.position_command_error,
-        inputs={
-            "command": mdp2.commands.ee_pose,
-            "root_link_pose_w": robot.root_link_pose_w,
-            "body_link_pose_w": robot.body_link_pose_w,
-            "body_ids": gripper,
-        },
-        record="Metrics/ee_pose/position_error",
-    )
-    orientation_error = mdp2.Quantity(
-        mdp.orientation_command_error,
-        inputs={
-            "command": mdp2.commands.ee_pose,
-            "root_link_pose_w": robot.root_link_pose_w,
-            "body_link_pose_w": robot.body_link_pose_w,
-            "body_ids": gripper,
-        },
-        record="Metrics/ee_pose/orientation_error",
+    position_error = mdp.position_command_error(gripper, mdp2.commands.ee_pose, record="Metrics/ee_pose/position_error")
+    orientation_error = mdp.orientation_command_error(
+        gripper, mdp2.commands.ee_pose, record="Metrics/ee_pose/orientation_error"
     )
 
 
 @configclass
 class RewardsCfg(shared.RewardsCfg):
     end_effector_orientation_tracking = None
-    joint_vel = mdp2.Reward(
-        mdp.joint_vel_l2,
-        inputs={"joint_vel": robot.joint_vel, "joint_ids": so101_arm},
-        weight=1.0,
-        scale=mdp2.quantities.joint_vel_weight,
-    )
+    joint_vel = mdp.joint_vel_l2(so101_arm, scale=mdp2.quantities.joint_vel_weight)
 
 
 @configclass

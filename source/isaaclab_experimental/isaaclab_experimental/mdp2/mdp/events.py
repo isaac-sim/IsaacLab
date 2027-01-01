@@ -22,10 +22,10 @@ from isaaclab.actuators import ActuatorBase
 from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains, get_backend_events
 from isaaclab.utils import math as math_utils
 
-from ..config import Entity, Event, SubsetSelector, typed_term
+from ..config import Entity, Event, EventMode, SubsetSelector, typed_term
 from ..eager import TermContext
 from ..rng import uniform
-from ..terms import State, Term
+from ..terms import State
 
 # Joint state.
 
@@ -100,11 +100,12 @@ def reset_joints(
     offset: tuple[tuple[float, float], tuple[float, float]] = ((0.0, 0.0), (0.0, 0.0)),
     scale: tuple[tuple[float, float], tuple[float, float]] = ((1.0, 1.0), (1.0, 1.0)),
 ) -> Event:
-    """Set the joint state to its default times a uniform ``scale`` plus a uniform ``offset``, within the soft limits.
+    """Set the joint state to its default, scaled and offset by uniform samples, within the soft limits.
 
     Args:
         joints: The joints to reset, or an entity for all of its joints.
-        offset: Ranges ``(low, high)`` of the position [rad or m] and velocity [rad/s or m/s] offsets.
+        offset: Ranges ``(low, high)`` of the offsets of the position [m or rad, depending on joint type] and the
+            velocity [m/s or rad/s, depending on joint type].
         scale: Ranges ``(low, high)`` of the factors of the default position and velocity.
     """
 
@@ -175,11 +176,24 @@ def _reset_root_state_uniform_torch(
     root_com_vel_w.copy_(torch.where(mask[:, None], velocity, root_com_vel_w))
 
 
-reset_root_state_uniform = Term(torch=_reset_root_state_uniform_torch, warp=_reset_root_state_uniform, random=True)
-"""Set the root pose and velocity to their defaults plus uniform samples from ``pose_range`` and ``velocity_range``.
+@typed_term(
+    torch=_reset_root_state_uniform_torch,
+    warp=_reset_root_state_uniform,
+    random=True,
+    outputs=("root_link_pose_w", "root_com_vel_w"),
+)
+def reset_root_state_uniform(
+    entity: Entity, pose_range: tuple[tuple[float, float], ...], velocity_range: tuple[tuple[float, float], ...]
+) -> Event:
+    """Set the root pose and velocity of a floating base to their defaults plus uniform samples.
 
-The pose is relative to the environment origin. Floating bases only.
-"""
+    Args:
+        entity: The entity to reset.
+        pose_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the pose offset [m, rad]. The position
+            is relative to the environment origin and offset along the world axes, and the rotation is applied in the
+            default root frame.
+        velocity_range: Six ranges in the same order of the velocity offset [m/s, rad/s], along the world axes.
+    """
 
 
 @wp.func
@@ -203,8 +217,25 @@ def _push_by_setting_velocity_torch(
     root_com_vel_w.copy_(torch.where(mask[:, None], velocity, root_com_vel_w))
 
 
-push_by_setting_velocity = Term(torch=_push_by_setting_velocity_torch, warp=_push_by_setting_velocity, random=True)
-"""Add uniform samples from ``velocity_range`` to the root velocity. Floating bases only."""
+@typed_term(
+    torch=_push_by_setting_velocity_torch, warp=_push_by_setting_velocity, random=True, outputs=("root_com_vel_w",)
+)
+def push_by_setting_velocity(
+    entity: Entity,
+    velocity_range: tuple[tuple[float, float], ...],
+    interval_range_s: tuple[float, float] | None = None,
+    *,
+    mode: EventMode = EventMode.INTERVAL,
+) -> Event:
+    """Add uniform samples to the root velocity of a floating base.
+
+    Args:
+        entity: The entity to push.
+        velocity_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the velocity change [m/s, rad/s],
+            along the world axes.
+        interval_range_s: Range ``(low, high)`` [s] of the time between pushes, which interval events need.
+        mode: When the event runs.
+    """
 
 
 # Physical properties. These events change the physics model through the asset, bound as the ``asset`` input. Like
@@ -310,18 +341,31 @@ def _randomize_rigid_body_mass(
         asset.set_inertias_mask(inertias=inertias, body_mask=body_mask, env_mask=env_mask)
 
 
-randomize_rigid_body_mass = Term(
+@typed_term(
     torch=_randomize_rigid_body_mass,
     init=_init_body_defaults,
     state={**_BODY_DEFAULTS, "captured": State(persistent=True)},
     random=True,
 )
-"""Add to, scale, or set (``operation`` ``"add"``, ``"scale"``, ``"abs"``) the masses of the ``body_ids`` bodies.
+def randomize_rigid_body_mass(
+    bodies: Entity | SubsetSelector,
+    mass_distribution_params: tuple[float, float],
+    operation: str,
+    distribution: str = "uniform",
+    recompute_inertia: bool = True,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the masses of bodies from their values at startup, one sample per world and body.
 
-Samples come from ``mass_distribution_params`` with ``distribution`` ``"uniform"``, ``"log_uniform"``, or
-``"gaussian"``, and apply to the masses at startup. With ``recompute_inertia``, the inertias scale with the masses,
-from the inertias at the event's first call.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        mass_distribution_params: Mass range ``(low, high)`` or Gaussian ``(mean, std)``, in kg or as a factor.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        recompute_inertia: Whether to scale the inertias, as they were at the event's first call, with the masses.
+        mode: When the event runs.
+    """
 
 
 def _randomize_rigid_body_inertia(
@@ -348,13 +392,26 @@ def _randomize_rigid_body_inertia(
     asset.set_inertias_mask(inertias=inertias, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
-randomize_rigid_body_inertia = Term(
-    torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True
-)
-"""Add to, scale, or set the inertias at startup of the ``body_ids`` bodies, one sample per world and body.
+@typed_term(torch=_randomize_rigid_body_inertia, init=_init_body_defaults, state=_BODY_DEFAULTS, random=True)
+def randomize_rigid_body_inertia(
+    bodies: Entity | SubsetSelector,
+    inertia_distribution_params: tuple[float, float],
+    operation: str = "add",
+    distribution: str = "uniform",
+    diagonal_only: bool = True,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the inertias of bodies from their values at startup, one sample per world and body.
 
-With ``diagonal_only``, only Ixx, Iyy, and Izz change.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        inertia_distribution_params: Inertia range ``(low, high)`` or Gaussian ``(mean, std)``, in kg·m² or as a factor.
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        diagonal_only: Whether to change only Ixx, Iyy, and Izz.
+        mode: When the event runs.
+    """
 
 
 def _init_actuator_gains(ctx: TermContext, *, operation: str = "abs", distribution: str = "uniform", **params) -> None:
@@ -442,7 +499,7 @@ def _write_group_gains(
             write_group_parameter(collection, name, "drive", attr, updated, joint_ids=columns)
 
 
-randomize_actuator_gains = Term(
+@typed_term(
     torch=_randomize_actuator_gains,
     init=_init_actuator_gains,
     state={
@@ -451,12 +508,28 @@ randomize_actuator_gains = Term(
     },
     random=True,
 )
-"""Add to, scale, or set the startup stiffness and damping of the ``joint_ids`` joints, one sample per world and joint.
+def randomize_actuator_gains(
+    joints: Entity | SubsetSelector,
+    stiffness_distribution_params: tuple[float, float] | None = None,
+    damping_distribution_params: tuple[float, float] | None = None,
+    operation: str = "abs",
+    distribution: str = "uniform",
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the stiffness and damping of joints from their values at startup, one sample per world and joint.
 
-Each joint's gains are written where its actuator group keeps them: the solver's joint gains for implicit actuators,
-the model's tensors for explicit PD actuators, and the drive's ``kp`` and ``kd`` for actuators that Newton executes.
-The joints of groups without PD gains, such as actuator networks, are left unchanged, as in MDP1.
-"""
+    The joints of actuators without PD gains, such as actuator networks, are left unchanged, as in MDP1.
+
+    Args:
+        joints: The joints to randomize, or an entity for all of its joints.
+        stiffness_distribution_params: Stiffness range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it
+            [N/m or N·m/rad, depending on joint type], or a factor for ``"scale"``.
+        damping_distribution_params: Damping range, likewise [N·s/m or N·m·s/rad, depending on joint type].
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        mode: When the event runs.
+    """
 
 
 def _init_joint_parameters(
@@ -506,7 +579,7 @@ def _randomize_joint_parameters(
         asset.write_joint_armature_to_sim_mask(armature=values, env_mask=env_mask)
 
 
-randomize_joint_parameters = Term(
+@typed_term(
     torch=_randomize_joint_parameters,
     init=_init_joint_parameters,
     state={
@@ -515,11 +588,29 @@ randomize_joint_parameters = Term(
     },
     random=True,
 )
-"""Add to, scale, or set the startup friction coefficients and armatures of the ``joint_ids`` joints.
+def randomize_joint_parameters(
+    joints: Entity | SubsetSelector,
+    friction_distribution_params: tuple[float, float] | None = None,
+    armature_distribution_params: tuple[float, float] | None = None,
+    operation: str = "abs",
+    distribution: str = "uniform",
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the friction efforts and armatures of joints from their values at startup.
 
-One sample per world and joint; friction coefficients stay non-negative. It runs inside CUDA graphs, also as a reset
-event. MDP1's joint position limit randomization is not supported.
-"""
+    Each world and joint gets one sample. Friction efforts stay non-negative. MDP1's joint position limit
+    randomization is not supported.
+
+    Args:
+        joints: The joints to randomize, or an entity for all of its joints.
+        friction_distribution_params: Friction range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it
+            [N or N·m, depending on joint type], or a factor for ``"scale"``.
+        armature_distribution_params: Armature range, likewise [kg or kg·m², depending on joint type].
+        operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
+        distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
+        mode: When the event runs.
+    """
 
 
 def _init_rigid_body_com(ctx: TermContext, **params) -> None:
@@ -548,16 +639,23 @@ def _randomize_rigid_body_com(
     asset.set_coms_mask(coms=coms, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))
 
 
-randomize_rigid_body_com = Term(
+@typed_term(
     torch=_randomize_rigid_body_com,
     init=_init_rigid_body_com,
     state={"com": State(shape=("worlds", "body_ids", 7), persistent=True)},
     random=True,
 )
-"""Offset the startup centers of mass of the ``body_ids`` bodies by one uniform sample per world from ``com_range``.
+def randomize_rigid_body_com(
+    bodies: Entity | SubsetSelector, com_range: tuple[tuple[float, float], ...], *, mode: EventMode = EventMode.RESET
+) -> Event:
+    """Offset the centers of mass of bodies from their positions at startup, by one uniform sample per world.
 
-``com_range`` holds three ``(low, high)`` pairs in the order x, y, z, where MDP1 takes a dict.
-"""
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        com_range: Three ranges ``(low, high)`` [m] of the offset in the body frame, in the order x, y, z, where MDP1
+            takes a dict.
+        mode: When the event runs.
+    """
 
 
 def _init_rigid_body_material(ctx: TermContext, **params) -> None:
@@ -597,13 +695,25 @@ def _material_samples(
     return low + (high - low) * (bucket + 0.5) / num_buckets
 
 
-randomize_rigid_body_material = Term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
-"""Draw the friction and restitution of each collision shape of the ``body_ids`` bodies uniformly, per world and
-shape, as MDP1 does. With ``num_buckets``, the values come from that many evenly spaced values of each range, so that
-PhysX, which holds at most 64000 materials, creates at most ``num_buckets`` squared; without, they come from the whole
-range, as MDP1 does on Newton, which has no such limit.
+@typed_term(torch=_randomize_rigid_body_material, init=_init_rigid_body_material, random=True)
+def randomize_rigid_body_material(
+    bodies: Entity | SubsetSelector,
+    friction_range: tuple[float, float],
+    restitution_range: tuple[float, float],
+    num_buckets: int | None = None,
+    *,
+    mode: EventMode = EventMode.RESET,
+) -> Event:
+    """Randomize the friction and restitution of the collision shapes of bodies, one uniform sample per world and shape.
 
-Articulations and rigid objects. The friction is both the static and the dynamic friction, as Newton has one
-coefficient. On Newton, it runs inside CUDA graphs, also as a reset event; on PhysX, it sets the materials of all
-bodies only. Solvers that share materials across worlds, like Kamino's own collision detection, are not supported.
-"""
+    On PhysX, it sets the materials of all bodies only. Solvers that share materials across worlds, like Kamino's own
+    collision detection, are not supported.
+
+    Args:
+        bodies: The bodies to randomize, or an entity for all of its bodies.
+        friction_range: Range ``(low, high)`` of the friction coefficient, both static and dynamic.
+        restitution_range: Range ``(low, high)`` of the restitution.
+        num_buckets: Number of evenly spaced values to draw from in each range, or None for the whole range. PhysX,
+            which holds at most 64000 materials, creates up to this number squared.
+        mode: When the event runs.
+    """

@@ -34,7 +34,7 @@ from .rewards import value
 
 @dataclass(frozen=True)
 class Uniform:
-    """Values drawn uniformly from ``[low, high)``. Both are tunable, as ``events.<name>.low`` and ``high``."""
+    """Values drawn uniformly from ``[low, high)``, both tunable as ``events.<name>.low`` and ``high``."""
 
     low: float
     high: float
@@ -50,16 +50,23 @@ class Choice:
 
 @dataclass(frozen=True)
 class Replay:
-    """``values`` in the order the resets take them, such as those that an earlier run recorded, from the first again
-    once all were taken. Worlds that reset at the same step take them in world order, so the order of the values does
-    not depend on the number of worlds. The row each episode took is recorded as ``<name>_row``."""
+    """The ``values`` in the order that the resets take them, over again once all were taken.
+
+    Worlds that reset at the same step take them in world order. The quantity ``<name>_row`` records each episode's row.
+    """
 
     values: tuple[float, ...]
 
 
 def variation(name: str, target: FieldSelector, subset: SubsetSelector, values: Uniform | Choice | Replay) -> TaskCfg:
-    """Return a part of a task that draws a value at every reset, writes it to the ``subset`` elements of the
-    ``target`` field, such as a drawer's joint position, and records it per episode as the quantity ``name``."""
+    """Return a part of a task that draws a value at every reset, writes it to the scene, and records it per episode.
+
+    Args:
+        name: Name of the event that draws the value and of the quantity that records it.
+        target: Scene field to write, such as ``cabinet.joint_pos``.
+        subset: Elements of the field to write, such as ``cabinet.joints("drawer")``.
+        values: The values to draw from.
+    """
     inputs = {"ids": subset}
     if isinstance(values, Uniform):
         term, params = uniform_variation, {"low": Tunable(float(values.low)), "high": Tunable(float(values.high))}
@@ -115,8 +122,14 @@ uniform_variation = Term(
     state={"value": State(persistent=True)},
     random=True,
 )
-"""Draw a value per world uniformly from ``[low, high)``, write it to the ``ids`` elements of ``target``, and keep it
-as the state ``value``."""
+"""Draw a value per world uniformly, write it to the target, and keep it as the state ``value``.
+
+Args:
+    target: Scene field to write, bound as an output.
+    ids: Elements of the field to write.
+    low: Lower bound of the value.
+    high: Upper bound of the value, exclusive.
+"""
 
 
 @wp.func
@@ -163,8 +176,16 @@ choice_variation = Term(
     },
     random=True,
 )
-"""Draw one of ``values`` per world with the cumulative ``chances`` between them, write it to the ``ids``
-elements of ``target``, and keep it as the state ``value``."""
+"""Draw one of several values per world, write it to the target, and keep it as the state ``value``.
+
+Args:
+    target: Scene field to write, bound as an output.
+    ids: Elements of the field to write.
+    values: The values to draw from.
+    chances: Cumulative chances that separate the values, one fewer than them.
+    num_values: Number of values.
+    num_bounds: Number of cumulative chances, at least one.
+"""
 
 
 def _replay_torch(mask, target, ids, value, row, table, taken):
@@ -187,5 +208,11 @@ replay_variation = Term(
         "taken": State((1,), persistent=True),
     },
 )
-"""Take the next of ``values`` in the order of the resets, write it to the ``ids`` elements of ``target``, and keep it
-and its row as the states ``value`` and ``row``."""
+"""Write the next of the values in the order of the resets, and keep it and its row as the states ``value`` and ``row``.
+
+Args:
+    target: Scene field to write, bound as an output.
+    ids: Elements of the field to write.
+    values: The values to replay.
+    num_values: Number of values.
+"""

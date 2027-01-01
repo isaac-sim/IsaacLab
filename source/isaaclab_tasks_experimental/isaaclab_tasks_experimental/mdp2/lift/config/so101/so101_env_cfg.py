@@ -147,13 +147,10 @@ GENERATOR = GeneratorTaskCfg()
 
 @configclass
 class CommandsCfg:
-    object_pose = mdp2.Command(
-        mdp.uniform_pose_command,
+    object_pose = mdp.uniform_pose_command(
+        pose_range=((-0.025, 0.025), (-0.295, -0.245), (0.15, 0.2), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+        make_quat_unique=False,
         resampling_time_range=(4.0, 6.0),
-        params={
-            "pose_range": ((-0.025, 0.025), (-0.295, -0.245), (0.15, 0.2), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
-            "make_quat_unique": False,
-        },
     )
 
 

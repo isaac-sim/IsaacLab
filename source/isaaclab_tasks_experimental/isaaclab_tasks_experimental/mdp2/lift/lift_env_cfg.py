@@ -140,26 +140,14 @@ class PolicyCfg:
         noise=noise(0.01),
         history_length=5,
     )
-    target_object_pose_b = mdp2.Observation(
-        mdp.generated_commands, inputs={"command": mdp2.commands.object_pose}, history_length=5
-    )
-    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}, history_length=5)
+    target_object_pose_b = mdp.generated_commands(mdp2.commands.object_pose, history_length=5)
+    actions = mdp.last_action(history_length=5)
 
 
 @configclass
 class ProprioCfg:
-    joint_pos = mdp2.Observation(
-        mdp.joint_pos,
-        inputs={"joint_pos": robot.joint_pos, "joint_ids": joints},
-        noise=noise(0.1),
-        history_length=5,
-    )
-    joint_vel = mdp2.Observation(
-        mdp.joint_vel,
-        inputs={"joint_vel": robot.joint_vel, "joint_ids": joints},
-        noise=noise(0.2),
-        history_length=5,
-    )
+    joint_pos = mdp.joint_pos(joints, noise=noise(0.1), history_length=5)
+    joint_vel = mdp.joint_vel(joints, noise=noise(0.2), history_length=5)
     hand_tips_state_b: mdp2.Observation = MISSING
     contact = mdp2.Observation(
         lift.fingers_contact_force_b,
@@ -181,7 +169,7 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    action_l2 = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01)
+    action_l2 = mdp.action_l2(weight=-0.01)
     fingers_to_object: mdp2.Reward = MISSING
     position_tracking = mdp2.Reward(
         lift.position_command_progress,
@@ -204,7 +192,7 @@ class RewardsCfg:
         params={"pos_std": 0.05, "contact_threshold": 0.01},
         weight=10.0,
     )
-    early_termination = mdp2.Reward(mdp.value, inputs={"value": mdp2.quantities.abnormal_robot}, weight=-50.0)
+    early_termination = mdp.value(mdp2.quantities.abnormal_robot, weight=-50.0)
     good_finger_contact = mdp2.Reward(
         lift.contacts,
         inputs={"thumb_force": mdp2.quantities.thumb_force, "finger_force": mdp2.quantities.finger_force},
@@ -234,57 +222,35 @@ class TerminationsCfg:
             "final_in_bound_range": ((-1.5, 0.5), (-2.0, 2.0), (0.2, 2.0)),
         },
     )
-    abnormal_robot = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot})
+    abnormal_robot = mdp.is_positive(mdp2.quantities.abnormal_robot)
 
 
 @configclass
 class EventsCfg:
-    robot_physics_material = mdp2.Event(
-        mdp.randomize_rigid_body_material,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "body_ids": robot.bodies(".*")},
-        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
+    robot_physics_material = mdp.randomize_rigid_body_material(
+        robot, friction_range=(0.5, 1.0), restitution_range=(0.0, 0.0), num_buckets=250, mode=mdp2.EventMode.STARTUP
     )
-    object_physics_material = mdp2.Event(
-        mdp.randomize_rigid_body_material,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": target, "body_ids": target.bodies(".*")},
-        params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": 250},
+    object_physics_material = mdp.randomize_rigid_body_material(
+        target, friction_range=(0.5, 1.0), restitution_range=(0.0, 0.0), num_buckets=250, mode=mdp2.EventMode.STARTUP
     )
-    object_physics_inertia = mdp2.Event(
-        mdp.randomize_rigid_body_inertia,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": target, "body_ids": target.bodies(".*")},
-        params={"inertia_distribution_params": (0.8, 1.2), "operation": "scale", "diagonal_only": True},
+    object_physics_inertia = mdp.randomize_rigid_body_inertia(
+        target, inertia_distribution_params=(0.8, 1.2), operation="scale", mode=mdp2.EventMode.STARTUP
     )
-    joint_stiffness_and_damping = mdp2.Event(
-        mdp.randomize_actuator_gains,
+    joint_stiffness_and_damping = mdp.randomize_actuator_gains(
+        joints,
+        stiffness_distribution_params=(0.5, 2.0),
+        damping_distribution_params=(0.5, 2.0),
+        operation="scale",
         mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "joint_ids": joints},
-        params={
-            "stiffness_distribution_params": (0.5, 2.0),
-            "damping_distribution_params": (0.5, 2.0),
-            "operation": "scale",
-        },
     )
-    joint_friction = mdp2.Event(
-        mdp.randomize_joint_parameters,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "joint_ids": joints},
-        params={"friction_distribution_params": (0.0, 5.0), "operation": "scale"},
+    joint_friction = mdp.randomize_joint_parameters(
+        joints, friction_distribution_params=(0.0, 5.0), operation="scale", mode=mdp2.EventMode.STARTUP
     )
-    object_scale_mass = mdp2.Event(
-        mdp.randomize_rigid_body_mass,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": target, "body_ids": target.bodies(".*")},
-        params={"mass_distribution_params": (0.2, 2.5), "operation": "scale"},
+    object_scale_mass = mdp.randomize_rigid_body_mass(
+        target, mass_distribution_params=(0.2, 2.5), operation="scale", mode=mdp2.EventMode.STARTUP
     )
     finger_closing_speed: mdp2.Event = MISSING
-    adr = mdp2.Event(
-        mdp.difficulty_scheduler,
-        inputs={"succeeded": mdp2.quantities.success},
-        params={"min_difficulty": 0, "max_difficulty": 10},
-    )
+    adr = mdp.difficulty_scheduler(mdp2.quantities.success, max_difficulty=10)
     variable_gravity = mdp2.Event(
         lift.curriculum_gravity,
         inputs={"progress": progress},
@@ -307,18 +273,10 @@ class LiftTaskCfg(mdp2.TaskCfg):
 
 LIFT_TASK = LiftTaskCfg()
 
-RESET_OBJECT = mdp2.Event(
-    mdp.reset_root_state_uniform,
-    inputs={
-        "default_root_pose": target.default_root_pose,
-        "default_root_vel": target.default_root_vel,
-        "env_origins": scene.env_origins,
-    },
-    outputs={"root_link_pose_w": target.root_link_pose_w, "root_com_vel_w": target.root_com_vel_w},
-    params={
-        "pose_range": ((-0.1, 0.1), (-0.1, 0.1), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
-        "velocity_range": ((0.0, 0.0),) * 6,
-    },
+RESET_OBJECT = mdp.reset_root_state_uniform(
+    target,
+    pose_range=((-0.1, 0.1), (-0.1, 0.1), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
+    velocity_range=((0.0, 0.0),) * 6,
 )
 """Place the object on the table, about its default position."""
 
@@ -326,27 +284,22 @@ RESET_OBJECT = mdp2.Event(
 def reset_bank(generator: mdp2.TaskCfg) -> mdp2.Event:
     """Return the reset event that draws start states from a bank of the ``generator`` task's starts, favoring the
     states of failed episodes."""
-    return mdp2.Event(
-        mdp.reset_to_states,
-        inputs={
-            "succeeded": mdp2.quantities.success,
-            "terminated": mdp2.terminated,
-            "time_out": mdp2.time_out,
-            "env_origins": scene.env_origins,
-        },
+    return mdp.reset_to_states(
         outputs={
             "joint_pos": robot.joint_pos,
             "joint_vel": robot.joint_vel,
             "object_pose_w": target.root_link_pose_w,
             "object_vel_w": target.root_com_vel_w,
         },
-        params={
-            "source": mdp.FromTask(generator, num_states=1024, max_rolls=20000),
-            "groups": mdp.prototype_groups,
-            "sampler": ResetStateSamplerCfg(
-                history_length=10, scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)], uniform_weight=1e-2
-            ),
-        },
+        source=mdp.FromTask(generator, num_states=1024, max_rolls=20000),
+        succeeded=mdp2.quantities.success,
+        env_origins=scene.env_origins,
+        terminated=mdp2.terminated,
+        time_out=mdp2.time_out,
+        sampler=ResetStateSamplerCfg(
+            history_length=10, scores=[BetaSamplingScoreCfg(kappa=1.0, weight=0.5)], uniform_weight=1e-2
+        ),
+        groups=mdp.prototype_groups,
     )
 
 

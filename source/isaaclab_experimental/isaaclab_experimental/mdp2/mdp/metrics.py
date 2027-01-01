@@ -16,7 +16,8 @@ import warp as wp
 
 from isaaclab.utils import math as math_utils
 
-from ..terms import State, Term
+from ..config import Entity, FieldSelector, Quantity, typed_term
+from ..terms import State
 
 
 @wp.func
@@ -24,8 +25,13 @@ def _survival(world: int, time_out: wp.array(dtype=wp.bool)) -> float:
     return float(time_out[world])
 
 
-survival = Term(torch=lambda time_out: time_out.float(), warp=_survival)
-"""One for worlds whose episode reached its time limit this step, bound to ``mdp2.time_out``."""
+@typed_term(torch=lambda time_out: time_out.float(), warp=_survival)
+def survival(*, record: bool | str = False) -> Quantity:
+    """One for worlds whose episode reached its time limit this step.
+
+    Args:
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -43,8 +49,14 @@ def _episode_mean_torch(value: torch.Tensor, total: torch.Tensor, count: torch.T
     return total / count
 
 
-episode_mean = Term(torch=_episode_mean_torch, warp=_episode_mean, state={"total": State(), "count": State()})
-"""Mean of ``value`` over the steps of the episode so far, which is its mean over the episode at its end."""
+@typed_term(torch=_episode_mean_torch, warp=_episode_mean, state={"total": State(), "count": State()})
+def episode_mean(value: FieldSelector, *, record: bool | str = False) -> Quantity:
+    """Mean of a value over the steps of the episode so far.
+
+    Args:
+        value: The value to average, one per world.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -66,8 +78,15 @@ def _lin_vel_xy_command_error_torch(
     return (command[:, :2] - velocity[:, :2]).norm(dim=-1)
 
 
-lin_vel_xy_command_error = Term(torch=_lin_vel_xy_command_error_torch, warp=_lin_vel_xy_command_error)
-"""Norm [m/s] of the error of the root's horizontal velocity, in the root frame, from a velocity command."""
+@typed_term(torch=_lin_vel_xy_command_error_torch, warp=_lin_vel_xy_command_error)
+def lin_vel_xy_command_error(entity: Entity, command: FieldSelector, *, record: bool | str = False) -> Quantity:
+    """Error [m/s] of the root's planar velocity from the command, in the root frame.
+
+    Args:
+        entity: The robot.
+        command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -89,8 +108,15 @@ def _ang_vel_z_command_error_torch(
     return (command[:, 2] - velocity[:, 2]).abs()
 
 
-ang_vel_z_command_error = Term(torch=_ang_vel_z_command_error_torch, warp=_ang_vel_z_command_error)
-"""Absolute error [rad/s] of the root's yaw rate, in the root frame, from a velocity command."""
+@typed_term(torch=_ang_vel_z_command_error_torch, warp=_ang_vel_z_command_error)
+def ang_vel_z_command_error(entity: Entity, command: FieldSelector, *, record: bool | str = False) -> Quantity:
+    """Absolute error [rad/s] of the root's yaw rate from the command, in the root frame.
+
+    Args:
+        entity: The robot.
+        command: Velocity command ``(lin_vel_x, lin_vel_y, ang_vel_z)``, such as ``mdp2.commands.base_velocity``.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -100,12 +126,24 @@ def _below(
     return wp.where(first[world] < first_max and second[world] < second_max, 1.0, 0.0)
 
 
-below = Term(
+@typed_term(
     torch=lambda first, second, *, first_max, second_max: ((first < first_max) & (second < second_max)).float(),
     warp=_below,
 )
-"""One where ``first`` is below ``first_max`` and ``second`` below ``second_max``, such as the episode means of the
-velocity errors below their tolerances, MDP1's velocity command success."""
+def below(
+    first: FieldSelector, second: FieldSelector, first_max: float, second_max: float, *, record: bool | str = False
+) -> Quantity:
+    """One where two values are both below their limits, such as the episode means of two errors.
+
+    MDP1's velocity command success, with the :func:`episode_mean` of the velocity errors.
+
+    Args:
+        first: First value, such as a position error.
+        second: Second value, such as an orientation error.
+        first_max: Value that the first must stay below.
+        second_max: Value that the second must stay below.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """
 
 
 @wp.func
@@ -129,6 +167,16 @@ def _reached_torch(
     return reached
 
 
-reached = Term(torch=_reached_torch, warp=_reached, state={"reached": State()})
-"""One once ``first`` and ``second`` were below ``first_max`` and ``second_max`` together in the episode, such as the
-position and orientation errors below their tolerances, MDP1's pose command success."""
+@typed_term(torch=_reached_torch, warp=_reached, state={"reached": State()})
+def reached(
+    first: FieldSelector, second: FieldSelector, first_max: float, second_max: float, *, record: bool | str = False
+) -> Quantity:
+    """One once two values were below their limits together in the episode, as MDP1's pose command success.
+
+    Args:
+        first: First value, such as a position error.
+        second: Second value, such as an orientation error.
+        first_max: Value that the first must stay below.
+        second_max: Value that the second must stay below.
+        record: Whether to log the value at the end of each episode, or the tag to log it under.
+    """

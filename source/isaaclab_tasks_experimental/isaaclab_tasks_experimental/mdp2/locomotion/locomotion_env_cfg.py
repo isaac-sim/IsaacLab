@@ -36,16 +36,13 @@ class QuantitiesCfg:
         inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
         params={"target_x": 1000.0, "target_y": 0.0},
     )
-    success_rate = mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True)
+    success_rate = mdp.survival(record=True)
 
 
 @configclass
 class PolicyCfg:
     base_height = mdp2.Observation(locomotion.base_height, inputs={"root_link_pose_w": robot.root_link_pose_w})
-    base_lin_vel = mdp2.Observation(
-        mdp.base_lin_vel,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-    )
+    base_lin_vel = mdp.base_lin_vel(robot)
     base_ang_vel: mdp2.Observation = MISSING
     base_yaw_roll = mdp2.Observation(locomotion.base_yaw_roll, inputs={"root_link_pose_w": robot.root_link_pose_w})
     base_angle_to_target = mdp2.Observation(
@@ -55,17 +52,10 @@ class PolicyCfg:
     )
     base_up_proj = mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.up})
     base_heading_proj = mdp2.Observation(mdp.value, inputs={"value": mdp2.quantities.heading})
-    joint_pos_norm = mdp2.Observation(
-        mdp.joint_pos_limit_normalized,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "joint_ids": joints,
-        },
-    )
+    joint_pos_norm = mdp.joint_pos_limit_normalized(joints)
     joint_vel_rel: mdp2.Observation = MISSING
     feet_body_forces: mdp2.Observation = MISSING
-    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+    actions = mdp.last_action()
 
 
 @configclass
@@ -104,16 +94,7 @@ class TerminationsCfg:
 
 @configclass
 class EventsCfg:
-    reset_base = mdp2.Event(
-        mdp.reset_root_state_uniform,
-        inputs={
-            "default_root_pose": robot.default_root_pose,
-            "default_root_vel": robot.default_root_vel,
-            "env_origins": scene.env_origins,
-        },
-        outputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
-    )
+    reset_base = mdp.reset_root_state_uniform(robot, pose_range=((0.0, 0.0),) * 6, velocity_range=((0.0, 0.0),) * 6)
     reset_robot_joints = mdp.reset_joints(joints, offset=((-0.2, 0.2), (-0.1, 0.1)))
 
 

@@ -60,28 +60,14 @@ class CommandsCfg:
 
 @configclass
 class QuantitiesCfg:
-    distance = mdp2.Quantity(
-        mdp.distance_from_origin,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
-        record=True,
-    )
+    distance = mdp.distance_from_origin(robot, record=True)
     # Half the commanded distance over an episode, like MDP1's terrain_levels_vel.
-    demote_distance = mdp2.Quantity(
-        mdp.commanded_distance,
-        inputs={"command": mdp2.commands.base_velocity},
-        params={"duration": EPISODE_LENGTH_S, "fraction": 0.5},
-    )
+    demote_distance = mdp.commanded_distance(mdp2.commands.base_velocity, duration=EPISODE_LENGTH_S, fraction=0.5)
 
 
 @configclass
 class PolicyCfg(flat.PolicyCfg):
-    height_scan = mdp2.Observation(
-        mdp.height_scan,
-        inputs={"pos_w": height_scanner.pos_w, "ray_hits_w": height_scanner.ray_hits_w},
-        params={"offset": 0.5},
-        noise=mdp2.UniformNoise(-0.1, 0.1),
-        clip=(-1.0, 1.0),
-    )
+    height_scan = mdp.height_scan(height_scanner, offset=0.5, noise=mdp2.UniformNoise(-0.1, 0.1), clip=(-1.0, 1.0))
 
 
 @configclass
@@ -110,15 +96,8 @@ class TerminationsCfg(flat.TerminationsCfg):
 @configclass
 class EventsCfg:
     # Update terrain origins before the flat task resets the robot at its new origin.
-    terrain_levels = mdp2.Event(
-        mdp.terrain_levels,
-        inputs={
-            "distance": mdp2.quantities.distance,
-            "level_origins": scene.level_origins,
-            "demote_distance": mdp2.quantities.demote_distance,
-        },
-        outputs={"env_origins": scene.env_origins},
-        params={"promote_distance": GOAL_DISTANCE},
+    terrain_levels = mdp.terrain_levels(
+        mdp2.quantities.distance, mdp2.quantities.demote_distance, promote_distance=GOAL_DISTANCE
     )
     physics_material = FLAT_TASK.events.physics_material
     add_base_mass = FLAT_TASK.events.add_base_mass

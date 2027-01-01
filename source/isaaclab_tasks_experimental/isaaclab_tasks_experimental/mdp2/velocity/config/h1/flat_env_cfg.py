@@ -23,10 +23,7 @@ from ...velocity_env_cfg import (
     contact_forces_on,
     joints,
     robot,
-    scene,
 )
-
-world_yaw_tracking = {"command": mdp2.commands.base_velocity, "root_com_vel_w": robot.root_com_vel_w}
 
 _COMMAND = VELOCITY_TASK.commands.base_velocity
 _BASE_CONTACT = VELOCITY_TASK.terminations.base_contact
@@ -50,110 +47,31 @@ class CommandsCfg:
 
 @configclass
 class RewardsCfg:
-    track_lin_vel_xy_exp = mdp2.Reward(
-        mdp.track_lin_vel_xy_yaw_frame_exp,
-        inputs={
-            "root_link_pose_w": robot.root_link_pose_w,
-            "root_com_vel_w": robot.root_com_vel_w,
-            "command": mdp2.commands.base_velocity,
-        },
-        params={"std": 0.5},
+    track_lin_vel_xy_exp = mdp.track_lin_vel_xy_yaw_frame_exp(robot, mdp2.commands.base_velocity, std=0.5)
+    track_ang_vel_z_exp = mdp.track_ang_vel_z_world_exp(robot, mdp2.commands.base_velocity, std=0.5)
+    ang_vel_xy_l2 = mdp.ang_vel_xy_l2(robot, weight=-0.05)
+    dof_acc_l2 = mdp.joint_acc_l2(joints, weight=-1.25e-7)
+    action_rate_l2 = mdp.action_rate_l2(weight=-0.005)
+    feet_air_time = mdp.feet_air_time_positive_biped(
+        contact_forces.bodies(_FEET), mdp2.commands.base_velocity, threshold=0.6, overstay_scale=0.0
     )
-    track_ang_vel_z_exp = mdp2.Reward(mdp.track_ang_vel_z_world_exp, inputs=world_yaw_tracking, params={"std": 0.5})
-    ang_vel_xy_l2 = mdp2.Reward(
-        mdp.ang_vel_xy_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        weight=-0.05,
-    )
-    dof_acc_l2 = mdp2.Reward(
-        mdp.joint_acc_l2, inputs={"joint_acc": robot.joint_acc, "joint_ids": joints}, weight=-1.25e-7
-    )
-    action_rate_l2 = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-0.005)
-    feet_air_time = mdp2.Reward(
-        mdp.feet_air_time_positive_biped,
-        inputs={
-            "body_ids": contact_forces.bodies(_FEET),
-            "command": mdp2.commands.base_velocity,
-            "current_air_time": contact_forces.current_air_time,
-            "current_contact_time": contact_forces.current_contact_time,
-        },
-        params={"threshold": 0.6, "overstay_scale": 0.0},
-    )
-    flat_orientation_l2 = mdp2.Reward(
-        mdp.flat_orientation_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
-        weight=-1.0,
-    )
-    dof_pos_limits = mdp2.Reward(
-        mdp.joint_pos_limits,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints(".*_ankle"),
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-        },
-        weight=-1.0,
-    )
+    flat_orientation_l2 = mdp.flat_orientation_l2(robot, weight=-1.0)
+    dof_pos_limits = mdp.joint_pos_limits(robot.joints(".*_ankle"), weight=-1.0)
     termination_penalty = mdp.is_terminated(weight=-200.0)
-    feet_slide = mdp2.Reward(
-        mdp.feet_slide,
-        inputs={
-            "body_com_vel_w": robot.body_com_vel_w,
-            "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
-            "body_ids": robot.bodies(_FEET),
-            "sensor_ids": contact_forces.bodies(_FEET),
-        },
-        weight=-0.25,
+    feet_slide = mdp.feet_slide(
+        robot.bodies(_FEET), contact_forces.bodies(_FEET), contact_forces.net_normal_forces_w_history, weight=-0.25
     )
-    joint_deviation_hip = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints(".*_hip_yaw", ".*_hip_roll"),
-            "default_joint_pos": robot.default_joint_pos,
-        },
-        weight=-0.2,
-    )
-    joint_deviation_arms = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints(".*_shoulder_.*", ".*_elbow"),
-            "default_joint_pos": robot.default_joint_pos,
-        },
-        weight=-0.2,
-    )
-    joint_deviation_torso = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints("torso"),
-            "default_joint_pos": robot.default_joint_pos,
-        },
-        weight=-0.1,
-    )
-    air_time_variance = mdp2.Reward(
-        mdp.feet_air_time_variance,
-        inputs={
-            "body_ids": contact_forces.bodies(_FEET),
-            "command": mdp2.commands.base_velocity,
-            "last_air_time": contact_forces.last_air_time,
-            "last_contact_time": contact_forces.last_contact_time,
-        },
-        params={"max_time": 0.5},
-        weight=-2.0,
+    joint_deviation_hip = mdp.joint_deviation_l1(robot.joints(".*_hip_yaw", ".*_hip_roll"), weight=-0.2)
+    joint_deviation_arms = mdp.joint_deviation_l1(robot.joints(".*_shoulder_.*", ".*_elbow"), weight=-0.2)
+    joint_deviation_torso = mdp.joint_deviation_l1(robot.joints("torso"), weight=-0.1)
+    air_time_variance = mdp.feet_air_time_variance(
+        contact_forces.bodies(_FEET), mdp2.commands.base_velocity, max_time=0.5, weight=-2.0
     )
 
 
 @configclass
 class TerminationsCfg(shared.TerminationsCfg):
-    base_contact = mdp2.Termination(
-        mdp.illegal_contact,
-        inputs={
-            "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
-            "body_ids": contact_forces.bodies(".*torso_link"),
-        },
-        params={"threshold": 1.0},
-    )
+    base_contact = mdp.illegal_contact(contact_forces.bodies(".*torso_link"), threshold=1.0)
 
 
 @configclass

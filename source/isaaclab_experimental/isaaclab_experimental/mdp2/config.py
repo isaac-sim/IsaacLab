@@ -24,6 +24,9 @@ MISSING: Any = dataclasses.MISSING
 """Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
 checkers accept it in a task's dicts of uses and in any field."""
 
+SCENE_FIELDS = ("env_origins", "gravity_w", "level_origins")
+"""Fields of the scene that typed terms bind by name, see :func:`typed_term`."""
+
 
 class Phase(enum.IntEnum):
     """Kind of a term use, which determines where it runs in a step.
@@ -404,26 +407,33 @@ class TypedTerm(Term, Generic[P, U]):
         super().__post_init__()
         if self.torch is None:
             raise ValueError("A typed term needs a Torch hook: its parameters name the term's inputs.")
-        hook = inspect.signature(self.torch.compute).parameters
+        _, taken = _hook_names(self)
         constructor = inspect.signature(self.signature).parameters.items()
-        defaults = {name: p.default for name, p in constructor if name in hook and p.default is not p.empty}
+        defaults = {name: p.default for name, p in constructor if name in taken and p.default not in (p.empty, None)}
         object.__setattr__(self, "params", {**self.params, **defaults})
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> U:
         arguments = inspect.signature(self.signature).bind(*args, **kwargs)
         arguments.apply_defaults()
-        return _bind(self, arguments.arguments)
+        # An argument left at None keeps the default of the use or the hook, or leaves an optional input unbound
+        return _bind(self, {name: value for name, value in arguments.arguments.items() if value is not None})
 
 
 def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Callable[P, U]], TypedTerm[P, U]]:
     """Define a term, from the settings of :class:`~.terms.Term`, that is also the constructor of its uses.
 
     The decorated function only declares the constructor: its parameters, the use it returns, and the docstring of
-    both. Calling the term binds its inputs by the names of its Torch hook's parameters. The one parameter that is an
-    :class:`Entity` or a :class:`SubsetSelector` selects the elements: ``joint_ids`` and ``body_ids`` get its joints or
-    bodies, all of an entity's, and every other input gets the entity's field of that name, or the MDP's field, such as
-    ``terminated``. The other parameters set the use, such as ``weight`` or ``noise``, or else the term's params.
-    The signature's defaults are the defaults of both, and of :attr:`~.terms.Term.params` for explicit uses.
+    both. Calling the term binds its inputs by the names of its Torch hooks' parameters:
+
+    - A :class:`FieldSelector` argument, such as a command, or a subset argument named ``*_ids`` binds the input of its
+      own name.
+    - One other argument may be an :class:`Entity` or a :class:`SubsetSelector`, which selects the elements:
+      ``joint_ids`` and ``body_ids`` get its joints or bodies, all of an entity's, and ``asset`` gets the entity.
+    - Fields of the MDP, such as ``terminated`` and ``actions``, and of the scene, :data:`SCENE_FIELDS`, bind by name.
+    - Every other input gets the selected entity's field of that name.
+
+    The other arguments set the use, such as ``weight`` or ``noise``, or else the term's params. The signature's
+    defaults are the defaults of both, and of :attr:`~.terms.Term.params` for explicit uses.
 
     .. code-block:: python
 
@@ -714,33 +724,52 @@ def _fields(group: Any) -> dict[str, Any]:
     return {name: MISSING if type(value) is type(MISSING) else value for name, value in items}
 
 
+def _hook_names(term: Term) -> tuple[list[str], set[str]]:
+    """Return the arguments that the Torch hooks of a term need, in order, and all that its hooks and ``init`` take."""
+    needed, taken = {}, set()
+    for hook in (*vars(term.torch).values(), term.init):
+        if hook is None:
+            continue
+        for name, p in inspect.signature(hook).parameters.items():
+            if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+                taken.add(name)
+                if p.default is p.empty and hook is not term.init:
+                    needed[name] = None
+    return list(needed), taken
+
+
 def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
     """Return the use of a typed term that its constructor's arguments describe, see :func:`typed_term`."""
     use_type = typing.get_type_hints(term.signature)["return"]
-    settings = {f.name for f in dataclasses.fields(use_type)} - {"term", "inputs", "params", "outputs"}
-    reserved = {"mask", "out", "cache", "rng", *term.state}
-    hook = [name for name in inspect.signature(term.torch.compute).parameters if name not in reserved]
-    selection, use, params = None, {}, {}
+    settings = {f.name for f in dataclasses.fields(use_type)} - {"term", "inputs", "params"}
+    needed, taken = _hook_names(term)
+    selection, use, params, fields = None, {}, {}, {}
     for name, value in arguments.items():
-        if isinstance(value, Entity | SubsetSelector):
+        if name in settings:
+            use[name] = value
+        elif isinstance(value, FieldSelector) or (isinstance(value, SubsetSelector) and name.endswith("_ids")):
+            fields[name] = value
+        elif isinstance(value, Entity | SubsetSelector):
             if selection is not None:
                 raise TypeError(
-                    f"{term.__name__} selects one entity or subset; bind a term of several entities explicitly."
+                    f"{term.__name__} selects one entity or subset; pass the fields and subsets of others by the names"
+                    " of its inputs."
                 )
             selection = value
-        elif name in settings:
-            use[name] = value
-        elif name in hook:
+        elif name in taken:
             params[name] = value
         else:
             raise TypeError(f"'{name}' of {term.__name__} is neither a {use_type.__name__} setting nor a term param.")
-    if isinstance(selection, SubsetSelector) and not {"joint_ids", "body_ids"} & set(hook):
+    if isinstance(selection, SubsetSelector) and not {"joint_ids", "body_ids"} & set(needed):
         raise TypeError(f"{term.__name__} reads every element of its entity; pass the entity, not {selection}.")
-    mdp_fields = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}
-    inputs, outputs = {}, {}
-    for name in (name for name in hook if name not in params and name not in term.params):
-        if name in mdp_fields:
-            inputs[name] = mdp_fields[name]
+
+    passed = {"mask", "out", "cache", "rng", *term.state, *term.params, *params, *fields}
+    passed |= {Command: {"command"}, Action: {"action"}}.get(use_type, set())
+    known = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}
+    known |= {"actions": last_action, **{name: getattr(Entity("scene"), name) for name in SCENE_FIELDS}}
+    for name in (name for name in needed if name not in passed):
+        if name in known:
+            fields[name] = known[name]
             continue
         if selection is None:
             raise TypeError(f"{term.__name__} reads '{name}' of an entity, but no entity or subset was given.")
@@ -750,7 +779,10 @@ def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
             subset = getattr(selection, dim)(".*") if isinstance(selection, Entity) else selection
             if subset.dim != dim:
                 raise ValueError(f"{term.__name__} expects {dim}, got {subset}.")
-            inputs[name] = subset
+            fields[name] = subset
         else:
-            (outputs if name in term.outputs else inputs)[name] = getattr(entity, name)
-    return use_type(term, inputs=inputs, params=params, **use, **({"outputs": outputs} if outputs else {}))
+            fields[name] = entity if name == "asset" else getattr(entity, name)
+    outputs = {name: fields.pop(name) for name in term.outputs}
+    if outputs:
+        use["outputs"] = outputs
+    return use_type(term, inputs=fields, params=params, **use)

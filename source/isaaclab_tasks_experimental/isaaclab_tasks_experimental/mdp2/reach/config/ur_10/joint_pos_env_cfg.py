@@ -33,55 +33,33 @@ class ActionsCfg:
 
 @configclass
 class CommandsCfg:
-    ee_pose = mdp2.Command(
-        mdp.uniform_pose_command,
+    ee_pose = mdp.uniform_pose_command(
+        pose_range=(
+            (0.35, 0.65),
+            (-0.2, 0.2),
+            (0.15, 0.5),
+            (0.0, 0.0),
+            (math.pi / 2, math.pi / 2),
+            (-3.14, 3.14),
+        ),
+        make_quat_unique=False,
         resampling_time_range=(4.0, 4.0),
-        params={
-            "pose_range": (
-                (0.35, 0.65),
-                (-0.2, 0.2),
-                (0.15, 0.5),
-                (0.0, 0.0),
-                (math.pi / 2, math.pi / 2),
-                (-3.14, 3.14),
-            ),
-            "make_quat_unique": False,
-        },
     )
 
 
 @configclass
 class QuantitiesCfg(shared.QuantitiesCfg):
-    position_error = mdp2.Quantity(
-        mdp.position_command_error,
-        inputs={
-            "command": mdp2.commands.ee_pose,
-            "root_link_pose_w": robot.root_link_pose_w,
-            "body_link_pose_w": robot.body_link_pose_w,
-            "body_ids": robot.bodies("ee_link"),
-        },
-        record="Metrics/ee_pose/position_error",
+    position_error = mdp.position_command_error(
+        robot.bodies("ee_link"), mdp2.commands.ee_pose, record="Metrics/ee_pose/position_error"
     )
-    orientation_error = mdp2.Quantity(
-        mdp.orientation_command_error,
-        inputs={
-            "command": mdp2.commands.ee_pose,
-            "root_link_pose_w": robot.root_link_pose_w,
-            "body_link_pose_w": robot.body_link_pose_w,
-            "body_ids": robot.bodies("ee_link"),
-        },
-        record="Metrics/ee_pose/orientation_error",
+    orientation_error = mdp.orientation_command_error(
+        robot.bodies("ee_link"), mdp2.commands.ee_pose, record="Metrics/ee_pose/orientation_error"
     )
 
 
 @configclass
 class RewardsCfg(shared.RewardsCfg):
-    joint_vel = mdp2.Reward(
-        mdp.joint_vel_l2,
-        inputs={"joint_vel": robot.joint_vel, "joint_ids": joints},
-        weight=1.0,
-        scale=mdp2.quantities.joint_vel_weight,
-    )
+    joint_vel = mdp.joint_vel_l2(joints, scale=mdp2.quantities.joint_vel_weight)
 
 
 @configclass

@@ -14,7 +14,7 @@ from __future__ import annotations
 import torch
 import warp as wp
 
-from ..terms import Term
+from ..config import Action, Entity, SubsetSelector, typed_term
 
 
 @wp.func
@@ -52,11 +52,21 @@ def _binary_joint_position_torch(
     joint_pos_target[:, joint_ids] = target
 
 
-binary_joint_position = Term(torch=_binary_joint_position_torch, warp=_binary_joint_position, shape=("worlds", 1))
-"""Binary gripper command, like MDP1's binary joint position actions: the target of the joints of ``joint_ids`` is
-``close_position`` where the action is above ``threshold`` if ``close_above``, or at most ``threshold`` otherwise,
-and ``open_position`` elsewhere. Bind ``joint_pos_target`` as an output.
+@typed_term(
+    torch=_binary_joint_position_torch, warp=_binary_joint_position, shape=("worlds", 1), outputs=("joint_pos_target",)
+)
+def binary_joint_position(
+    joints: Entity | SubsetSelector, open_position: float, close_position: float, threshold: float, close_above: bool
+) -> Action:
+    """Open or close a gripper by which side of a threshold the action is on.
 
-MDP1's ``BinaryJointPositionAction`` closes below zero: ``threshold=0.0, close_above=False``, which also closes at
-zero. Its
-``AbsBinaryJointPositionAction`` opens above 0.5 by default: ``threshold=0.5, close_above=False``."""
+    MDP1's ``BinaryJointPositionAction`` closes below zero, ``threshold=0.0, close_above=False``, which here also closes
+    at zero. Its ``AbsBinaryJointPositionAction`` opens above 0.5 by default, ``threshold=0.5, close_above=False``.
+
+    Args:
+        joints: The gripper's joints, whose position targets to write.
+        open_position: Target [m or rad, depending on joint type] of the open gripper.
+        close_position: Target [m or rad, depending on joint type] of the closed gripper.
+        threshold: Action value that separates open from closed.
+        close_above: Whether actions above the threshold close the gripper, rather than those at or below it.
+    """

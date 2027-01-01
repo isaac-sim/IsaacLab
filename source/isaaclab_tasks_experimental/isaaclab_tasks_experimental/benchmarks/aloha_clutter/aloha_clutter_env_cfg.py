@@ -152,16 +152,8 @@ PROPS = [name for name, value in vars(AlohaClutterSceneCfg()).items() if isinsta
 
 
 def reset_prop(name: str) -> mdp2.Event:
-    entity = mdp2.Entity(name)
-    return mdp2.Event(
-        mdp.reset_root_state_uniform,
-        inputs={
-            "default_root_pose": entity.default_root_pose,
-            "default_root_vel": entity.default_root_vel,
-            "env_origins": scene.env_origins,
-        },
-        outputs={"root_link_pose_w": entity.root_link_pose_w, "root_com_vel_w": entity.root_com_vel_w},
-        params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
+    return mdp.reset_root_state_uniform(
+        mdp2.Entity(name), pose_range=((0.0, 0.0),) * 6, velocity_range=((0.0, 0.0),) * 6
     )
 
 
@@ -196,7 +188,7 @@ class PolicyCfg:
 
 @configclass
 class ImageCfg(mdp2.ObservationGroup):
-    rgb = mdp2.Observation(mdp.image_rgb, inputs={"image": camera.rgb}, params={"mean": (0.5, 0.5, 0.5)})
+    rgb = mdp.image_rgb(camera.rgb, mean=(0.5, 0.5, 0.5))
     shape = (3, IMAGE_SIZE, IMAGE_SIZE)
 
 

@@ -23,12 +23,10 @@ from ...velocity_env_cfg import (
     contact_forces_on,
     joints,
     robot,
-    scene,
 )
 
 toes = contact_forces.bodies(".*toe")
 toe_joints = robot.joints("toe_joint_.*")
-feet_command = {"command": mdp2.commands.base_velocity, "body_ids": toes}
 
 _BASE_CONTACT = VELOCITY_TASK.terminations.base_contact
 _BASE_MASS = VELOCITY_TASK.events.add_base_mass
@@ -45,95 +43,22 @@ class ActionsCfg:
 
 @configclass
 class RewardsCfg:
-    track_lin_vel_xy_exp = mdp2.Reward(
-        mdp.track_lin_vel_xy_exp,
-        inputs={
-            "root_link_pose_w": robot.root_link_pose_w,
-            "root_com_vel_w": robot.root_com_vel_w,
-            "command": mdp2.commands.base_velocity,
-        },
-        params={"std": 0.5},
-        weight=2.0,
+    track_lin_vel_xy_exp = mdp.track_lin_vel_xy_exp(robot, mdp2.commands.base_velocity, std=0.5, weight=2.0)
+    track_ang_vel_z_exp = mdp.track_ang_vel_z_exp(robot, mdp2.commands.base_velocity, std=0.5)
+    lin_vel_z_l2 = mdp.lin_vel_z_l2(robot, weight=-2.0)
+    ang_vel_xy_l2 = mdp.ang_vel_xy_l2(robot, weight=-0.05)
+    dof_torques_l2 = mdp.joint_torques_l2(joints, weight=-5.0e-6)
+    dof_acc_l2 = mdp.joint_acc_l2(joints, weight=-3.75e-7)
+    action_rate_l2 = mdp.action_rate_l2(weight=-0.015)
+    feet_air_time = mdp.feet_air_time_positive_biped(
+        toes, mdp2.commands.base_velocity, threshold=0.3, overstay_scale=0.0, weight=5.0
     )
-    track_ang_vel_z_exp = mdp2.Reward(
-        mdp.track_ang_vel_z_exp,
-        inputs={
-            "root_link_pose_w": robot.root_link_pose_w,
-            "root_com_vel_w": robot.root_com_vel_w,
-            "command": mdp2.commands.base_velocity,
-        },
-        params={"std": 0.5},
-    )
-    lin_vel_z_l2 = mdp2.Reward(
-        mdp.lin_vel_z_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        weight=-2.0,
-    )
-    ang_vel_xy_l2 = mdp2.Reward(
-        mdp.ang_vel_xy_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-        weight=-0.05,
-    )
-    dof_torques_l2 = mdp2.Reward(
-        mdp.joint_torques_l2, inputs={"applied_effort": robot.applied_effort, "joint_ids": joints}, weight=-5.0e-6
-    )
-    dof_acc_l2 = mdp2.Reward(
-        mdp.joint_acc_l2, inputs={"joint_acc": robot.joint_acc, "joint_ids": joints}, weight=-3.75e-7
-    )
-    action_rate_l2 = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-0.015)
-    feet_air_time = mdp2.Reward(
-        mdp.feet_air_time_positive_biped,
-        inputs={
-            **feet_command,
-            "current_air_time": contact_forces.current_air_time,
-            "current_contact_time": contact_forces.current_contact_time,
-        },
-        params={"threshold": 0.3, "overstay_scale": 0.0},
-        weight=5.0,
-    )
-    flat_orientation_l2 = mdp2.Reward(
-        mdp.flat_orientation_l2,
-        inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
-        weight=-2.5,
-    )
-    air_time_variance = mdp2.Reward(
-        mdp.feet_air_time_variance,
-        inputs={
-            **feet_command,
-            "last_air_time": contact_forces.last_air_time,
-            "last_contact_time": contact_forces.last_contact_time,
-        },
-        params={"max_time": 0.5},
-        weight=-10.0,
-    )
+    flat_orientation_l2 = mdp.flat_orientation_l2(robot, weight=-2.5)
+    air_time_variance = mdp.feet_air_time_variance(toes, mdp2.commands.base_velocity, max_time=0.5, weight=-10.0)
     termination_penalty = mdp.is_terminated(weight=-200.0)
-    joint_deviation_hip = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "default_joint_pos": robot.default_joint_pos,
-            "joint_ids": robot.joints("hip_rotation_.*"),
-        },
-        weight=-0.2,
-    )
-    joint_deviation_toes = mdp2.Reward(
-        mdp.joint_deviation_l1,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "default_joint_pos": robot.default_joint_pos,
-            "joint_ids": toe_joints,
-        },
-        weight=-0.2,
-    )
-    dof_pos_limits = mdp2.Reward(
-        mdp.joint_pos_limits,
-        inputs={
-            "joint_pos": robot.joint_pos,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "joint_ids": toe_joints,
-        },
-        weight=-1.0,
-    )
+    joint_deviation_hip = mdp.joint_deviation_l1(robot.joints("hip_rotation_.*"), weight=-0.2)
+    joint_deviation_toes = mdp.joint_deviation_l1(toe_joints, weight=-0.2)
+    dof_pos_limits = mdp.joint_pos_limits(toe_joints, weight=-1.0)
 
 
 @configclass
