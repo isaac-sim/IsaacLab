@@ -99,46 +99,40 @@ jobs:
             ^\.github/workflows/test-multi-gpu-pytest\.yaml$ :: This workflow
             ^\.github/actions/(run-tests|ecr-build-push-pull|detect-changes)/ :: Shared actions
 
-  build:
-    name: Build / cache image
+  # One runner builds the image and runs every multi-GPU suite the change needs, one after another.
+  # It carries the required unit-test check name. The smoke name is reported by the job below.
+  test-multi-gpu-pytest:
+    name: Multi-GPU unit tests
     needs: [changes]
     if: >-
       needs.changes.outputs.unit == 'true' || needs.changes.outputs.smoke == 'true' ||
       needs.changes.outputs.split_gpu == 'true'
-    # Must run on the SAME pool as the test jobs. The ECR cache repo is resolved
-    # per runner pool (single-GPU `gpu` runners -> gitci-docker-cache; multi-GPU
-    # runners -> multigpu-docker-cache), so an image built on `[self-hosted, gpu]`
-    # would be invisible to the multi-GPU test jobs.
-    runs-on: [self-hosted, linux, x64, multi-gpu]
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
-        with:
-          fetch-depth: 1
-          lfs: true
-
-      # Pushes the exact-commit tag: built on a miss, aliased registry-side on a deps-cache hit.
-      - uses: ./.github/actions/ecr-build-push-pull
-        env:
-          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-        with:
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-
-  test-multi-gpu-pytest:
-    name: Multi-GPU unit tests
-    needs: [build, changes]
-    if: needs.changes.outputs.unit == 'true'
     # The ``multi-gpu`` label is the multi-GPU pool. Do NOT add ``gpu`` here:
     # in this fleet ``gpu`` tags single-GPU runners, so requiring it routes the
     # job onto a 1-GPU box and the shard runner aborts with "Need at least 2
     # visible devices; found 1".
     runs-on: [self-hosted, linux, x64, multi-gpu]
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
         with:
           fetch-depth: 1
           lfs: true
+
+      - name: Build or pull image
+        uses: ./.github/actions/ecr-build-push-pull
+        env:
+          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
+        with:
+          image-tag: ${{ env.CI_IMAGE_TAG }}
+          pull-on-deps-hit: 'true'
+
+      - name: Restore GPU caches
+        id: caches
+        uses: ./.github/actions/gpu-cache
+        with:
+          ovrtx: ${{ needs.changes.outputs.smoke == 'true' && 'restore' || '' }}
 
       - name: Discover opt-in test files
         # Auto-discovery: any test_*.py with a non-default-capable scope — an
@@ -153,6 +147,7 @@ jobs:
         # single-GPU CI already covers them on ``cuda:0`` and re-running on every
         # non-default shard adds wall-time without surfacing any new failure mode.
         id: discover
+        if: needs.changes.outputs.unit == 'true'
         run: |
           # File-level opt-out: a test file can exclude itself from multi-GPU CI
           # by declaring a module-level ``MULTI_GPU_SKIP_REASON = "..."`` line.
@@ -180,24 +175,14 @@ jobs:
           echo "::notice::Discovered ${#discovered[@]} opt-in test files"
           printf '  %s\n' "${discovered[@]}"
 
-      - name: Pull image from ECR
-        uses: ./.github/actions/ecr-build-push-pull
-        env:
-          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-        with:
-          pull-on-deps-hit: 'true'
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-
-      - name: Restore Warp kernel cache
-        id: caches
-        uses: ./.github/actions/gpu-cache
-
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
         # pinned to its own non-default cuda:N and pulling from a shared work
         # queue; the host reconciles the queue afterward and exports
         # MGPU_RUNTIME_DIR for the summary step. Full rationale + the
         # 1-docker-N-shard tradeoffs live in the script header.
+        id: shards
+        if: needs.changes.outputs.unit == 'true'
         env:
           IMAGE_TAG: ${{ env.CI_IMAGE_TAG }}
           PATHS: ${{ steps.discover.outputs.paths }}
@@ -209,54 +194,13 @@ jobs:
       - name: Aggregated test summary
         # Per-shard + per-file pass/total/walltime, plus a combined table, also
         # written to $GITHUB_STEP_SUMMARY. Runs on success or failure.
-        if: always()
+        if: always() && steps.shards.outcome != 'skipped'
         env:
           RUNTIME_DIR: ${{ env.MGPU_RUNTIME_DIR }}
         run: python3 .github/actions/multi-gpu/aggregate_test_summary.py
 
-  # Temporary skipped stub until removed from repository ruleset 16056339.
-  test-multi-gpu-smoke-kit:
-    name: Multi-GPU training smoke (Kit)
-    runs-on: ubuntu-latest
-    if: false
-    steps:
-      - run: "true"
-
-  test-multi-gpu-smoke-kitless:
-    name: Multi-GPU training smoke (kit-less)
-    needs: [build, changes]
-    if: >-
-      always() && needs.build.result == 'success' &&
-      (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true')
-    runs-on: [self-hosted, linux, x64, multi-gpu]
-    timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
-        with:
-          fetch-depth: 1
-          lfs: true
-
-      - name: Pull base image from ECR
-        # ``build`` pushes to ECR from whichever multi-GPU runner it landed on, so the
-        # image is not necessarily present locally here. Without this the kitless step's
-        # ``docker run`` fails with ``pull access denied`` whenever the two jobs are scheduled
-        # on different runners.
-        uses: ./.github/actions/ecr-build-push-pull
-        env:
-          NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-        with:
-          image-tag: ${{ env.CI_IMAGE_TAG }}
-          pull-on-deps-hit: 'true'
-
-      - name: Restore GPU caches
-        id: caches
-        uses: ./.github/actions/gpu-cache
-        with:
-          ovrtx: ${{ needs.changes.outputs.smoke == 'true' && 'restore' || '' }}
-
       - name: Multi-GPU training smoke (kitless renderer)
-        if: needs.changes.outputs.smoke == 'true'
+        if: ${{ !cancelled() && steps.caches.outcome == 'success' && needs.changes.outputs.smoke == 'true' }}
         uses: ./.github/actions/run-tests
         env:
           ISAACLAB_TEST_REQUIRE_MULTI_GPU: "1"
@@ -272,7 +216,8 @@ jobs:
       - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they
         # skip everywhere else. This step selects cuda:0 and cuda:1; the next step fails on skips.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.caches.outcome == 'success' && (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true') }}
+        id: split
         uses: ./.github/actions/run-tests
         env:
           ISAACLAB_TEST_DEVICES: "011"
@@ -287,7 +232,7 @@ jobs:
 
       - name: Require the split-GPU cases to run
         # Every case above skips on a runner without two GPUs; fail instead of passing vacuously.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.split.outcome != 'skipped' }}
         run: |
           python3 - tests/multi-gpu-split-rendering-report.xml <<'PY'
           import sys
@@ -299,3 +244,22 @@ jobs:
               print(f"::error::split-GPU rendering ran {len(cases)} cases and skipped {skipped}")
               sys.exit(1)
           PY
+
+  # Required check name for the smoke steps above. Starts a runner only to fail when they might have.
+  test-multi-gpu-smoke-kitless:
+    name: Multi-GPU training smoke (kit-less)
+    runs-on: ubuntu-latest
+    needs: [test-multi-gpu-pytest]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-multi-gpu-pytest.result)
+    steps:
+      - run: |
+          echo '::error::The combined multi-GPU job did not pass.'
+          exit 1
+
+  # Temporary skipped stub until removed from repository ruleset 16056339.
+  test-multi-gpu-smoke-kit:
+    name: Multi-GPU training smoke (Kit)
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+      - run: "true"

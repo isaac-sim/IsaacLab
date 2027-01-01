@@ -62,7 +62,7 @@ PER_TEST_STARTUP_TIMEOUTS = {
 
 PYTEST_WORKERS = {
     "test_standalone_scripts.py": 8,
-    "test_contrib_environments_kitless.py": 4,
+    "test_contrib_environments_kitless.py": 6,
     "test_environments_newton.py": 2,
     "test_environments_ovphysx.py": 2,
     "test_experimental_mdp2_environments.py": 2,
@@ -109,7 +109,7 @@ CONTRIB_ENVIRONMENT_TESTS = [
 """Contributed-environment smoke tests.
 
 These tests are skipped in the package CI jobs and run in the dedicated
-contributed task jobs.
+``test-contrib-environments`` CI job.
 """
 
 QUARANTINED_TESTS: list[str] = []
