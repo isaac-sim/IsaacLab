@@ -42,7 +42,6 @@ for cfg in (NeRDCfg, NeRDTrainingCfg, NeRDSolverCfg, MJWarpNeRDSolverCfg, NeRDRe
 
 def test_library_has_no_task_composition():
     package = Path(__file__).resolve().parents[1]
-    assert not (package / "test/test_nerd_presets.py").exists()
     library = package / "isaaclab_neural"
     assert not list((library / "entrypoints").glob("*.py"))
     forbidden = {

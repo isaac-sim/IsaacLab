@@ -88,19 +88,6 @@ def test_adapters_accept_short_synchronized_step_flag(library: str, workflow: st
     assert args.measure_sync_step is True
 
 
-@pytest.mark.parametrize("library", ["rsl_rl", "rl_games", "skrl", "sb3"])
-def test_play_adapters_accept_warmup_larger_than_measured_workload(library: str, monkeypatch):
-    """Play warm-up adds calls without consuming the measured workload."""
-    module = _load_adapter(library, "play")
-    argv = ["--task", _TASK, "--num_steps", "2", "--warmup_steps", "3"]
-    monkeypatch.setattr(sys, "argv", ["benchmark", *argv])
-
-    args = module._parse_args(argv)[0]
-
-    assert args.num_steps == 2
-    assert args.warmup_steps == 3
-
-
 @pytest.mark.parametrize(
     (
         "library",

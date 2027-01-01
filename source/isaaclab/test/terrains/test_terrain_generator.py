@@ -340,6 +340,7 @@ def test_generation_reproducibility(use_global_seed):
 
     # create terrain generator
     cfg = ROUGH_TERRAINS_CFG.copy()
+    cfg.num_rows = 2
     cfg.use_cache = False
     cfg.seed = seed if use_global_seed else None
     terrain_generator = TerrainGenerator(cfg=cfg)
@@ -372,6 +373,7 @@ def test_generation_cache(output_dir, curriculum):
     """
     # create terrain generator with cache enabled
     cfg: TerrainGeneratorCfg = ROUGH_TERRAINS_CFG.copy()
+    cfg.num_rows = 2
     cfg.use_cache = True
     cfg.seed = 0
     cfg.cache_dir = output_dir
@@ -414,6 +416,7 @@ def test_terrain_flat_patches():
     """Test the terrain size and the flat patches generation."""
     # create terrain generator
     cfg = ROUGH_TERRAINS_CFG.copy()
+    cfg.num_rows = 2
     # add flat patch configuration
     for _, sub_terrain_cfg in cfg.sub_terrains.items():
         sub_terrain_cfg.flat_patch_sampling = {

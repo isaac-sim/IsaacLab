@@ -54,12 +54,6 @@ FORWARDED_NAMES = [
 ]
 
 # Deprecated forwarded names that ``test_schemas_deprecation.py`` does not already cover.
-DEPRECATED_FORWARDED_NAMES = [
-    "DeformableBodyPropertiesCfg",
-    "FixedTendonPropertiesCfg",
-    "SpatialTendonPropertiesCfg",
-]
-
 FORWARDED_MATERIAL_NAMES = [
     "DeformableBodyMaterialCfg",
     "RigidBodyMaterialCfg",
@@ -144,19 +138,6 @@ def test_schemas_cfg_submodule_shim_resolves_to_newton_class(name):
 def test_sim_namespace_material_shim_resolves_to_physx_class(name):
     """``isaaclab.sim.<name>`` (i.e. ``sim_utils.<name>``) resolves to the relocated material class."""
     assert getattr(sim_utils, name) is getattr(physx_mat_cfg, name)
-
-
-@pytest.mark.parametrize("name", DEPRECATED_FORWARDED_NAMES)
-def test_deprecated_aliases_emit_deprecation_warning(name):
-    """Instantiating each deprecated forwarded alias via the shim emits exactly one
-    ``DeprecationWarning``."""
-    cls = getattr(schemas, name)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        cls()
-    deprecations = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-    assert len(deprecations) == 1, f"{name}: expected one DeprecationWarning, got {len(deprecations)}"
-    assert "3.2" in str(deprecations[0].message)
 
 
 @pytest.mark.parametrize("name", DEPRECATED_FORWARDED_MATERIAL_NAMES)

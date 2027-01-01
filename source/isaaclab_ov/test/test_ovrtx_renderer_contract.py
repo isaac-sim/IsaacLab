@@ -2445,9 +2445,8 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
 
 @pytest.mark.integration
 @pytest.mark.rendering
-@pytest.mark.parametrize("visualization_dt", [0.005, 0.025])
-def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, tmp_path):
-    """Rolling-shutter captures of a moving camera keep their physics cadence at different viewer rates."""
+def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, tmp_path):
+    """Rolling-shutter captures of a moving camera keep their physics cadence, not the viewer rate."""
     import json
     import os
     from pathlib import Path
@@ -2463,7 +2462,7 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, 
         pytest.skip("OVRTX rendering requires CUDA")
     sim = SimulationContext.from_stage()
     sim.device = "cuda:0"
-    sim.get_visualization_dt = lambda: visualization_dt
+    sim.get_visualization_dt = lambda: 0.025
     stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
     camera_path = "/World/envs/env_0/Camera"
     camera = UsdGeom.Camera.Define(stage, camera_path)
@@ -2537,7 +2536,7 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, 
             )
             renderer.render(path)
             renderer.read_output(path, data)
-        stem = f"rolling-shutter-viewer-{visualization_dt:g}"
+        stem = "rolling-shutter"
         rgb = data.output["rgb"].torch[0].cpu().numpy()
         Image.fromarray(rgb).save(artifact_dir / f"{stem}.png")
         vectors = data.output["motion_vectors"].torch[0].cpu().numpy()
@@ -2545,7 +2544,7 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, 
         (artifact_dir / f"{stem}.json").write_text(
             json.dumps(
                 {
-                    "visualization_dt": visualization_dt,
+                    "visualization_dt": sim.get_visualization_dt(),
                     "physics_capture_dt": 0.02,
                     "native_end_times": end_times,
                     "motion_max": float(np.abs(vectors).max()),

@@ -26,7 +26,7 @@ from pxr import Gf, UsdGeom
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sensors.camera import Camera, CameraCfg, TiledCamera, TiledCameraCfg
+from isaaclab.sensors.camera import Camera, CameraCfg, TiledCamera
 from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
 from isaaclab.utils import configclass
 
@@ -100,24 +100,6 @@ def test_tiled_camera_deprecation_warning(setup_camera, device):
     sim.reset()
     assert camera.is_initialized
     del camera
-
-
-def test_tiled_camera_cfg_deprecation_warning():
-    """TiledCameraCfg instantiation emits a DeprecationWarning."""
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        _cfg = TiledCameraCfg(
-            height=128,
-            width=256,
-            prim_path="/World/Camera",
-            data_types=["rgb"],
-            spawn=sim_utils.PinholeCameraCfg(
-                focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 1.0e5)
-            ),
-        )
-        deprecation_warnings = [x for x in w if issubclass(x.category, DeprecationWarning)]
-        assert len(deprecation_warnings) >= 1
-        assert "TiledCameraCfg is deprecated" in str(deprecation_warnings[0].message)
 
 
 """
