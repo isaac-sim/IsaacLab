@@ -11,6 +11,8 @@ import math
 import numpy as np
 import torch
 
+from isaaclab.terrains.height_field.utils import to_discrete_units
+
 from .occupancy_map_utils import OccupancyMap
 from .scene_utils import HasPose2d
 
@@ -166,7 +168,7 @@ def plan_path(
         # Endpoints beside a table may be inside its clearance buffer. Relax only the added
         # buffer around them, preserving the original obstacles and the input map.
         buffered = occupancy_map.buffered_meters(clearance).freespace_mask()
-        radius = int(clearance / occupancy_map.resolution)
+        radius = to_discrete_units(clearance, occupancy_map.resolution)
         for y, x in (source, goal):
             if not buffered[y, x]:
                 yy, xx = np.ogrid[:map_height, :map_width]

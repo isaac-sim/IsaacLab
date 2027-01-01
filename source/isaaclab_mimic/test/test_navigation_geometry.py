@@ -33,7 +33,7 @@ def test_navigation_map_geometry():
     assert not omap.check_world_point_in_freespace(Point2d(0.55, 0.55))
     omap.data[0, 0] = OccupancyMapDataValue.UNKNOWN
     assert not omap.check_world_point_in_freespace(Point2d(0.05, 1.05))
-    for meters, radius in [(0.02, 0), (0.1, 1), (0.31, 3)]:
+    for meters, radius in [(0.02, 0), (0.1, 1), (0.3, 3), (0.31, 3)]:
         buffered = omap.buffered_meters(meters).occupied_mask()
         rows, cols = np.nonzero(buffered)
         assert (rows.min(), rows.max(), cols.min(), cols.max()) == (5 - radius, 5 + radius) * 2
@@ -140,6 +140,15 @@ def test_path_uses_gap_and_avoids_blocked_corners() -> None:
     blocked = OccupancyMap.from_masks(free, ~free, resolution=0.5, origin=(-1.0, -1.0, 0))
     assert plan_path(start, end, blocked) is None
     assert plan_path(start, _NavigationPose(0.75, -0.75), blocked) is None
+
+
+def test_path_leaves_clearance_buffer_around_start() -> None:
+    """A route can leave a passage whose walls put the start and the cells ahead inside the clearance buffer."""
+    free = np.ones((11, 16), dtype=bool)
+    free[[4, 6], :4] = False
+    grid = OccupancyMap.from_masks(free, ~free, resolution=0.05, origin=(0.0, 0.0, 0.0))
+    start, end = _NavigationPose(0.125, 0.275), _NavigationPose(0.625, 0.275)
+    assert plan_path(start, end, grid, clearance=0.15) is not None
 
 
 def test_straight_route_supports_pure_pursuit() -> None:

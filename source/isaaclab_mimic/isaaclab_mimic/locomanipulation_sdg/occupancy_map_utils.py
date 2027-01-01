@@ -20,6 +20,8 @@ from PIL import ImageDraw
 
 from pxr import Kind, Sdf, Usd, UsdGeom, UsdShade
 
+from isaaclab.terrains.height_field.utils import to_discrete_units
+
 
 @dataclass
 class Point2d:
@@ -421,8 +423,7 @@ free_thresh: {free_thresh}
         Returns:
             OccupancyMap: The buffered (aka: dilated / padded) occupancy map.
         """
-        buffer_distance_pixels = int(buffer_distance_meters / self.resolution)
-        return self.buffered(buffer_distance_pixels)
+        return self.buffered(to_discrete_units(buffer_distance_meters, self.resolution))
 
     def pixel_to_world(self, point: Point2d) -> Point2d:
         """Convert a pixel coordinate to world coordinates.
