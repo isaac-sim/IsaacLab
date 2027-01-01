@@ -50,6 +50,7 @@ from .config import (
     actions,
     commands,
     episode_length,
+    episode_number,
     group_settings,
     group_terms,
     last_action,
@@ -188,6 +189,7 @@ class CompileContext:
     renamed: dict[str, str] = field(default_factory=dict)  # Uses merged into others, see _share_across_stages
     compiled: set[tuple[str, ...]] = field(default_factory=set)  # Uses compiled early, for the actions that read them
     supplied: dict[str, ScheduleEntry] = field(default_factory=dict)  # External actions by the action they give
+    recorded_state: dict[FieldSelector, str] = field(default_factory=dict)  # Reset event state to episode record name
 
 
 class MDPBuilder:
@@ -407,18 +409,25 @@ class MDPBuilder:
                 lines.append(f"  {str(entry):{width}}  {'; '.join(fields)}".rstrip())
         return "\n".join(lines)
 
-    def inspect(self, entry: ScheduleEntry, backend: Backend | str = Backend.TORCH) -> ActionOp | TermOp | None:
-        """Compile the schedule and return the op of an entry, or ``None`` for a time limit."""
-        mdp = self._compile("cpu", Backend(backend))
+    def inspect(
+        self, entry: ScheduleEntry, backend: Backend | str = Backend.TORCH, episode_streams: bool = False
+    ) -> ActionOp | TermOp | None:
+        """Compile the schedule and return the op of an entry, or ``None`` for a time limit. Tasks that read
+        ``mdp2.episode_number`` need ``episode_streams``, as in :meth:`finalize`."""
+        mdp = self._compile("cpu", Backend(backend), episode_streams=episode_streams)
         return {op.name: op for ops in mdp.ops.values() for op in ops}.get(str(entry))
 
-    def preview_segments(self, backend: Backend | str = Backend.TORCH) -> dict[str, tuple[Segment, ...]]:
-        """Return how the current order splits each runtime function into CUDA graphs and eager steps."""
-        return self._compile("cpu", Backend(backend)).segments
+    def preview_segments(
+        self, backend: Backend | str = Backend.TORCH, episode_streams: bool = False
+    ) -> dict[str, tuple[Segment, ...]]:
+        """Return how the current order splits each runtime function into CUDA graphs and eager steps. Tasks that read
+        ``mdp2.episode_number`` need ``episode_streams``, as in :meth:`finalize`."""
+        return self._compile("cpu", Backend(backend), episode_streams=episode_streams).segments
 
-    def validate(self, backend: Backend | str = Backend.TORCH) -> None:
-        """Run all checks of :meth:`finalize` without generating kernels."""
-        self._compile("cpu", Backend(backend))
+    def validate(self, backend: Backend | str = Backend.TORCH, episode_streams: bool = False) -> None:
+        """Run all checks of :meth:`finalize` without generating kernels. Tasks that read ``mdp2.episode_number`` need
+        ``episode_streams``, as there."""
+        self._compile("cpu", Backend(backend), episode_streams=episode_streams)
 
     def finalize(
         self,
@@ -438,8 +447,7 @@ class MDPBuilder:
         the episode it starts, so that an episode draws the same samples in whichever world runs it, whatever the
         number of worlds, see :attr:`MDPState.episode_number`.
         """
-        mdp = self._compile(device, Backend(backend), diagnostics, final_observations)
-        mdp = replace(mdp, episode_streams=episode_streams)
+        mdp = self._compile(device, Backend(backend), diagnostics, final_observations, episode_streams)
         backend_module = warp_backend if mdp.backend is Backend.WARP else torch_backend
         return replace(mdp, launches=backend_module.compile_launches(mdp))
 
@@ -468,7 +476,12 @@ class MDPBuilder:
         self._entries = {entry.path: entry for entry in order}
 
     def _compile(
-        self, device: str, backend: Backend, diagnostics: bool = False, final_observations: bool = False
+        self,
+        device: str,
+        backend: Backend,
+        diagnostics: bool = False,
+        final_observations: bool = False,
+        episode_streams: bool = False,
     ) -> MDP:
         """Compile the schedule of each world config, then merge their ops, sharing the ones they have in common."""
         configs = self._world_configs or [(self.schedule(), self._tasks, range(self.schema.num_worlds))]
@@ -490,7 +503,10 @@ class MDPBuilder:
         # sizes the last actions that the other uses read.
         contexts, time_limits = [], set()
         for schedule, tasks, _ in configs:
-            context, time_limit = self._compile_actions(schedule, tasks if tracked else {}, backend)
+            context = CompileContext(backend, _dependency_errors(schedule))
+            if episode_streams:
+                context.mdp_fields[episode_number] = ArrayLayout(wp.int32, 1, {})
+            time_limit = self._compile_actions(schedule, tasks if tracked else {}, context)
             contexts.append(context)
             time_limits.add(time_limit)
         action_dim = _allocate_action_slots(contexts)
@@ -586,6 +602,7 @@ class MDPBuilder:
         if len(set(tags)) < len(tags):
             repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
             errors.append(f"Several recorded quantities log under {repeated}: give them distinct tags.")
+        recorded_state = _recorded_event_state(contexts, ops[Phase.QUANTITIES], errors)
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
@@ -608,6 +625,7 @@ class MDPBuilder:
             subsets=MappingProxyType(subsets),
             diagnostics=diagnostics,
             final_observations=final_observations,
+            episode_streams=episode_streams,
             world_configs=tuple(
                 WorldConfig(
                     worlds,
@@ -620,14 +638,14 @@ class MDPBuilder:
             tasks=trees,
             slots=slots,
             tuned=tuned,
+            recorded_state=recorded_state,
         )
 
     def _compile_actions(
-        self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], backend: Backend
-    ) -> tuple[CompileContext, float | None]:
+        self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], context: CompileContext
+    ) -> float | None:
         """Start compiling one world config with its actions, whose columns are given once those of every world
-        config are known, see :func:`_allocate_action_slots`. Returns them with its episode length in seconds."""
-        context = CompileContext(backend, _dependency_errors(schedule))
+        config are known, see :func:`_allocate_action_slots`. Return its episode length in seconds."""
         context.modes = {path: task.mode for path, (task, _) in tasks.items()}
         context.staged = {path: staged for path, (_, staged) in tasks.items()}
         # Terms may read the progress of every task.
@@ -666,7 +684,7 @@ class MDPBuilder:
             elif isinstance(entry.cfg, Action):
                 compile_providers(entry)
                 self._compile_term(entry, context)
-        return context, time_limit
+        return time_limit
 
     def _compile_schedule(
         self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], context: CompileContext
@@ -891,7 +909,7 @@ class MDPBuilder:
             if dims is not None:
                 state_shapes[name] = dims if name in shared else (self.schema.num_worlds, *dims)
         if isinstance(cfg, Event):
-            _check_event(entry, errors)
+            _check_event(entry, state_shapes, context)
         if isinstance(cfg, Quantity) and cfg.record and output_shape:
             errors.append(f"{entry}: a recorded quantity must have shape ('worlds',), got {output_shape}.")
         if isinstance(cfg, Command) and implementation is not None and implementation.reset is not None:
@@ -1185,13 +1203,49 @@ def _record_tag(cfg: TermCfg, name: str) -> str | None:
     return cfg.record if isinstance(cfg.record, str) else f"Metrics/{name.split('.', 1)[1]}"
 
 
-def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
-    """Record why an event cannot be compiled: its interval or its commit."""
-    cfg = entry.cfg
+def _check_event(entry: ScheduleEntry, state_shapes: dict[str, tuple[int, ...]], context: CompileContext) -> None:
+    """Check the event's timing and collect the per-world state it records."""
+    cfg, errors = entry.cfg, context.errors
     if (cfg.mode is EventMode.INTERVAL) != (cfg.interval_range_s is not None):
         errors.append(f"{entry}: interval events need an interval_range_s, and other events cannot have one.")
     if cfg.commit is True and cfg.mode not in (EventMode.RESET, EventMode.START):
         errors.append(f"{entry}: only reset and start events can ask for a commit.")
+    if cfg.record_state and cfg.mode is not EventMode.RESET:
+        errors.append(f"{entry}: only reset events can record state.")
+    for name, column in cfg.record_state.items():
+        if not isinstance(column, str) or not column.strip():
+            errors.append(f"{entry}: the episode record name for {name!r} must be a nonempty string.")
+        else:
+            context.recorded_state[term_state(str(entry), name)] = column
+        if name not in cfg.term.state:
+            errors.append(f"{entry}: cannot record unknown state {name!r}.")
+        elif name in state_shapes:
+            shape = state_shapes[name]
+            spec = cfg.term.state[name]
+            if spec.shape[:1] != ("worlds",) or len(shape) > 2 or (len(shape) == 2 and shape[1] <= 0):
+                errors.append(f"{entry}: recorded state {name!r} must be a scalar or nonempty vector per world.")
+            elif not spec.persistent:
+                errors.append(f"{entry}: recorded state {name!r} needs persistent=True to keep the reset sample.")
+
+
+def _recorded_event_state(
+    contexts: list[CompileContext], quantities: tuple[TermOp, ...], errors: list[str]
+) -> Mapping[str, FieldSelector]:
+    """Bind each episode record name to one state field, shared by all world configs of that use."""
+    fields = contexts[0].recorded_state
+    if any(context.recorded_state != fields for context in contexts[1:]):
+        errors.append("All world configs must record the same event state under the same names.")
+    reserved = {"world", "episode", "length", "terminated", "truncated", "revision", "episode_number"}
+    reserved.update(op.name.split(".", 1)[1] for op in quantities if op.record)
+    recorded = {}
+    for selector, name in fields.items():
+        if name in reserved or name.startswith(("termination/", "progress/")):
+            errors.append(f"{selector}: episode record name {name!r} is reserved.")
+        elif name in recorded:
+            errors.append(f"{selector} and {recorded[name]} both record state as {name!r}.")
+        else:
+            recorded[name] = selector
+    return MappingProxyType(recorded)
 
 
 def _names_action(selector: object) -> bool:

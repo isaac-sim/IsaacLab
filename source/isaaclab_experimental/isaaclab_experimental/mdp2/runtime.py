@@ -207,11 +207,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, 
         if spec.persistent and not spec.checkpoint
     }
     for key, array in state.arrays.items():
-        carried = (
-            isinstance(key, FieldSelector)
-            and not key.scene
-            or key in ("revision", "episode_number", "next_episode_number")
-        )
+        carried = isinstance(key, FieldSelector) and not key.scene or key in ("revision", "next_episode_number")
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
         if (

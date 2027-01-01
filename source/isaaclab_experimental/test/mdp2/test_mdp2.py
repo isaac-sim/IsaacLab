@@ -859,6 +859,44 @@ def test_episode_streams_follow_episodes_at_any_number_of_worlds():
     assert all(same(few[k], many[k]) for k in range(4)) and not any(same(few[k], many[k]) for k in range(4, 12))
 
 
+def test_reset_events_read_the_new_episode_numbers():
+    """A capturable Python hook sees the episodes being started, including on partial resets."""
+
+    def set_position(mask, number, joint_pos):
+        joint_pos[:, 0] = torch.where(mask, number, joint_pos[:, 0])
+
+    scene = PointMassScene(num_worlds=3, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    event = mdp2.Event(
+        mdp2.Term(torch=set_position), inputs={"number": mdp2.episode_number}, outputs={"joint_pos": robot.joint_pos}
+    )
+    builder.add_event("set_position", event)
+    number = mdp2.Observation(episode_length, inputs={"episode_length": mdp2.episode_number})
+    builder.add_observation("policy", "number", number)
+    with pytest.raises(ValueError, match="unknown field 'mdp.episode_number'"):
+        builder.finalize()
+
+    for backend in ("torch", "warp"):
+        mdp = builder.finalize(device=DEVICE, backend=backend, episode_streams=True)
+        state, transition = mdp.state(scene), mdp.transition()
+        state.next_episode_number.torch.fill_(7)
+        mask = transition.done
+        mask.torch.fill_(True)
+        mdp2.reset(mdp, state, mask)
+        positions = scene.data("robot", "joint_pos").torch[:, 0]
+        assert positions.tolist() == [7, 8, 9]
+
+        captured = mdp2.CapturedMDP(mdp, state, transition, state.actions, mask)
+        mask.torch[1] = False
+        captured.reset()
+        assert positions.tolist() == [10, 8, 11]
+        mask.torch.logical_not_()
+        captured.reset()
+        captured.observe()
+        assert positions.tolist() == [10, 12, 11]
+        assert transition.observations["policy"].torch[:, 0].tolist() == [10, 12, 11]
+
+
 def test_fusion_cuts_kernels_where_threads_would_race():
     """A world statement reading elements that other threads write starts a new kernel."""
     code = Fusion("racing", 2, DEVICE)
@@ -980,6 +1018,41 @@ def test_recorded_quantities_log_under_distinct_tags():
     )
     with pytest.raises(ValueError, match=r"Several recorded quantities log under \['Metrics/reached'\]"):
         builder.finalize(backend="warp")
+
+
+def test_recorded_event_state_requires_per_world_samples():
+    """A shared table is not per-world state even if its size matches the number of worlds."""
+    builder = mdp2.MDPBuilder(PointMassScene(num_worlds=2).schema)
+    term = mdp2.Term(
+        torch=lambda mask: None,
+        state={"table": mdp2.State((2,)), "matrix": mdp2.State(("worlds", 2, 3)), "value": mdp2.State()},
+    )
+    records = {"table": "choices", "matrix": "samples", "typo": "missing", "value": ""}
+    builder.add_event("draw", mdp2.Event(term, record_state=records))
+    builder.add_event("once", mdp2.Event(term, mode=mdp2.EventMode.STARTUP, record_state={"value": "initial"}))
+    with pytest.raises(ValueError) as error:
+        builder.validate()
+    message = str(error.value)
+    assert "recorded state 'table'" in message and "recorded state 'matrix'" in message
+    assert "unknown state 'typo'" in message and "nonempty string" in message
+    assert "only reset events" in message and "persistent=True" in message
+
+
+def test_recorded_event_state_needs_distinct_columns():
+    """Every world must supply each sample, whose name cannot hide another column."""
+    schema = PointMassScene(num_worlds=2).schema
+    builder, first = mdp2.MDPBuilder(schema), mdp2.MDPBuilder(schema)
+    first.add_quantity("goal", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record="Metrics/ok"))
+    for k, column in enumerate(("world", "goal", "sample", "sample")):
+        first.add_event(f"event{k}", mdp2.Event(count_steps, record_state={"steps": column}))
+    builder.replicate(first, 1)
+    builder.replicate(mdp2.MDPBuilder(schema), 1)
+    with pytest.raises(ValueError) as error:
+        builder.validate()
+    message = str(error.value)
+    assert "'world' is reserved" in message and "'goal' is reserved" in message
+    assert "both record state as 'sample'" in message
+    assert "world configs must record the same event state" in message
 
 
 def test_world_configs_report_errors():
@@ -3330,21 +3403,24 @@ def test_variations_draw_record_and_replay_values():
 
 
 class ContactScene:
-    """A scene with an ``object`` whose contact sensor is filtered by a destination: its normal forces, and its root
-    velocity."""
+    """An object with normal and total contact forces filtered by destination, and a root velocity."""
 
     def __init__(self, num_worlds: int):
         fields = {
             "normal_force_matrix_w": mdp2.FieldSchema(("bodies", "filters"), wp.vec3f),
+            "force_matrix_w": mdp2.FieldSchema(("bodies", "filters"), wp.vec3f),
             "root_com_vel_w": mdp2.FieldSchema((), wp.spatial_vectorf),
         }
         names = {"bodies": ("cube",), "filters": ("0",)}
         entities = {"object": mdp2.EntitySchema(names=names, fields=fields)}
         self.schema = mdp2.SceneSchema(num_worlds=num_worlds, step_dt=0.02, entities=entities)
         self.forces = ProxyArray(wp.zeros((num_worlds, 1, 1), dtype=wp.vec3f, device=DEVICE))
+        self.total_forces = ProxyArray(wp.zeros((num_worlds, 1, 1), dtype=wp.vec3f, device=DEVICE))
         self.velocity = ProxyArray(wp.zeros(num_worlds, dtype=wp.spatial_vectorf, device=DEVICE))
 
     def data(self, entity: str, field: str) -> ProxyArray:
+        if field == "force_matrix_w":
+            return self.total_forces
         return self.forces if field == "normal_force_matrix_w" else self.velocity
 
     def entity(self, name: str) -> "ContactScene":
@@ -3367,19 +3443,28 @@ def test_resting_on_needs_an_upward_contact_force_and_a_still_object():
         },
         params={"filter_index": 0, "min_force": 0.1, "min_cos": math.cos(math.pi / 4), "max_speed": 0.003},
     )
-    # Resting; too light; pushed sideways; moving.
-    forces = [[0.0, 0.0, 1.0], [0.0, 0.0, 0.05], [1.0, 0.0, 0.5], [0.0, 0.0, 1.0]]
-    speeds = [0.0, 0.0, 0.0, 0.01]
+    total = mdp2.Quantity(
+        mdp2.mdp.resting_on,
+        inputs={**rest.inputs, "normal_force_matrix_w": obj.force_matrix_w},
+        params={**rest.params, "min_force": 0.0},
+    )
+    # Resting, too light, on a slope, moving, no contact.
+    forces = [[0.0, 0.0, 1.0], [0.0, 0.0, 0.05], [1.0, 0.0, 0.5], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]]
+    speeds = [0.0, 0.0, 0.0, 0.01, 0.0]
     for backend in ("torch", "warp"):
-        scene = ContactScene(num_worlds=4)
+        scene = ContactScene(num_worlds=len(forces))
         builder = mdp2.MDPBuilder(scene.schema)
-        builder.add_task(mdp2.TaskCfg(quantities={"rest": rest}))
+        builder.add_task(mdp2.TaskCfg(quantities={"rest": rest, "total": total}))
         mdp_ = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp_.state(scene), mdp_.transition()
-        scene.forces.torch.copy_(torch.tensor(forces, device=DEVICE).view(4, 1, 1, 3))
+        scene.forces.torch[:, 0, 0] = torch.tensor(forces, device=DEVICE)
+        scene.total_forces.torch.copy_(scene.forces.torch)
+        # Friction cancels the lateral component on the slope.
+        scene.total_forces.torch[2, 0, 0, 0] = 0.0
         scene.velocity.torch[:, 0] = torch.tensor(speeds, device=DEVICE)
         mdp2.evaluate(mdp_, state, transition)
-        assert state.arrays[mdp2.quantities.rest].torch.tolist() == [1.0, 0.0, 0.0, 0.0], backend
+        assert state.arrays[mdp2.quantities.rest].torch.tolist() == [1.0, 0.0, 0.0, 0.0, 0.0], backend
+        assert state.arrays[mdp2.quantities.total].torch.tolist() == [1.0, 1.0, 1.0, 0.0, 0.0], backend
 
 
 def test_uses_that_tasks_of_a_sequence_define_alike_run_as_one():

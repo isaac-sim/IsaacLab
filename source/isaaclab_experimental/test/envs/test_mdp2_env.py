@@ -743,13 +743,61 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         records = env.episode_records()
         assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
         assert records["episode_number"].item() == first + records["world"].item()
+        assert "progress/steps/score" not in records
+        assert "progress/steps.hold/active" not in records
+        with pytest.raises(RuntimeError, match="record_step_results"):
+            env.step_events()
         with pytest.raises(RuntimeError, match="record_episode_events"):
             env.episode_events()
     finally:
         env.close()
 
 
-def test_repeating_tasks_record_each_time_they_were_done():
+def test_episode_records_keep_the_reset_samples_of_each_world():
+    """A world resets early and runs twice. Each record keeps the joint state its episode started with."""
+
+    def remember(mask, joint_pos, joint_vel, angles, speed):
+        angles.copy_(torch.where(mask[:, None], joint_pos, angles))
+        speed.copy_(torch.where(mask, joint_vel[:, 0], speed))
+
+    cfg = cartpole_cfg()
+    cfg.task.terminations["cart_out_of_bounds"] = None
+    cfg.task.events["initial"] = mdp2.Event(
+        mdp2.Term(
+            torch=remember,
+            state={"angles": mdp2.State(("worlds", "joints"), persistent=True), "speed": mdp2.State(persistent=True)},
+        ),
+        inputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+        record_state={"angles": "initial.angles", "speed": "initial.speed"},
+    )
+    # A quantity can log under the same tag. Its episode record uses the quantity's own name.
+    cfg.task.quantities["steps"] = mdp2.Quantity(step_count, record="initial.speed")
+    cfg.episode_budget = NUM_ENVS + 1
+    env = MDP2RLEnv(cfg)
+    try:
+        first, _ = env.reset()
+        env.episode_length_buf[3] = env.max_episode_length - 2
+        action = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.step(action)
+        second, *_ = env.step(action)
+        assert env.is_captured and env.episodes_completed == 1
+        for _ in range(env.max_episode_length):
+            env.step(action)
+        records = env.episode_records()
+        assert len(records["world"]) == cfg.episode_budget
+        assert records["world"][0] == records["world"][-1] == 3
+        expected = first["policy"][records["world"].long()].double()
+        expected[-1] = second["policy"][3]
+        torch.testing.assert_close(records["initial.angles"], expected[:, :2])
+        torch.testing.assert_close(records["initial.speed"], expected[:, 2])
+        assert records["steps"][0] == 1 and env.extras["log"]["initial.speed"] == env.max_episode_length - 1
+        assert "Metrics/initial.speed" not in env.extras["log"]
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("record_step_results", [False, True], ids=["history", "history-and-step"])
+def test_repeating_tasks_record_each_time_they_were_done(record_step_results):
     """Under an episode budget that runs a second episode in one world, a repeating task records a row per time it was
     done, on the first and the last step of an episode too, joined to its episode's record: as many as its count, the
     first at its done step. A repeating subtask of a repeating task records the time it was done in the step its
@@ -770,13 +818,30 @@ def test_repeating_tasks_record_each_time_they_were_done():
     )
     cfg.episode_budget = NUM_ENVS + 1
     cfg.record_episode_events = True
+    cfg.record_step_results = record_step_results
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
-        for _ in range(3 * env.max_episode_length):
+        for step in range(1, 3 * env.max_episode_length + 1):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+            if step == env.max_episode_length:
+                # All worlds finished, but only the first has another episode to run.
+                assert env.completed_episode_records()["world"].tolist() == list(range(NUM_ENVS))
+                if record_step_results:
+                    assert env.step_events()["ticks"].tolist() == [step] * NUM_ENVS
+                assert (
+                    env.episode_reset_mask.tolist()
+                    == env.active_episode_mask.tolist()
+                    == [True] + [False] * (NUM_ENVS - 1)
+                )
+            elif step == env.max_episode_length + 1:
+                assert env.completed_episode_records()["world"].numel() == 0
+                if record_step_results:
+                    assert env.step_events()["ticks"].tolist() == [1] + [0] * (NUM_ENVS - 1)
             if env.episodes_completed == cfg.episode_budget:
                 break
+        assert env.completed_episode_records()["episode"].tolist() == [1]
+        assert not env.active_episode_mask.any() and not env.episode_reset_mask.any()
         records, events = env.episode_records(), env.episode_events()
         assert len(records["world"]) == cfg.episode_budget
         episodes = [(int(w), int(e)) for w, e in zip(records["world"], records["episode"])]
@@ -789,6 +854,87 @@ def test_repeating_tasks_record_each_time_they_were_done():
                 assert [s for row, s in zip(rows, steps) if row == episode] == expected
                 if path == "ticks":
                     assert records["progress/ticks/count"][k] == 2 and records["progress/ticks"][k] == 1
+    finally:
+        env.close()
+
+
+def test_step_results_survive_auto_reset_without_an_episode_budget():
+    """The outgoing episode owns its last event, partial hold, score and reset sample, even after the world starts the
+    next one."""
+
+    def remember(mask, joint_pos, initial):
+        initial.copy_(torch.where(mask[:, None], joint_pos, initial))
+
+    cfg = cartpole_cfg()
+    cfg.task.events["remember"] = mdp2.Event(
+        mdp2.Term(torch=remember, state={"initial": mdp2.State(("worlds", "joints"), persistent=True)}),
+        inputs={"joint_pos": robot.joint_pos},
+        record_state={"initial": "initial.joint_pos"},
+    )
+    cfg.record_step_results = True
+    cfg.episode_streams = True
+    cfg.verify_capture = 5
+    # A subtask's time limit must not overwrite the cart's position limit.
+    cfg.task.terminations = {"limit": cfg.task.terminations["cart_out_of_bounds"]}
+    goal = mdp2.compose(first=stage(1), second=replace(stage(2), hold=3))
+    goal.terminations = {"limit": mdp2.TimeLimit(episode_length_s=3 / 60)}
+    cfg.task = mdp2.compose(
+        cfg.task,
+        goal=goal,
+        sequence=replace(mdp2.sequence(start=stage(1), middle=stage(4), end=stage(5)), tracked=True),
+        tick=replace(stage(3), tracked=True, repeat=True),
+    )
+    env = MDP2RLEnv(cfg)
+    try:
+        first, _ = env.reset(options={"episode_number": 42})
+        assert env.active_episode_mask.all()
+        # Only the first world will time out one step early.
+        env.episode_length_buf[0] = 1
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.step(actions)
+        assert env.completed_episode_records()["world"].numel() == 0
+        env.step(actions)
+        rows = env.completed_episode_records()
+        assert rows["world"].tolist() == [0] and rows["episode"].item() == 0
+        assert rows["episode_number"].item() == 42
+        torch.testing.assert_close(rows["initial.joint_pos"], first["policy"][:1, :2].double())
+        assert rows["termination/limit"].item() == 0
+        assert rows["termination/goal.limit"].item() == rows["truncated"].item() == 1
+        assert rows["length"].item() == 3 and rows["progress/goal/score"].item() == 0.5
+        assert rows["progress/goal.second/streak"].item() == 2
+        # The reset has already activated the first stage again in the live world.
+        assert not rows["progress/sequence.start/active"].item()
+        assert rows["progress/sequence.middle/active"].item()
+        assert not rows["progress/sequence.end/active"].item()
+        assert env.step_events()["tick"].tolist() == [3] + [0] * (NUM_ENVS - 1)
+        assert env.episode_reset_mask.tolist() == [True] + [False] * (NUM_ENVS - 1)
+        assert env.step_episode_index[0] == 0 and env.episode_index[0] == 1
+        env.step(actions)
+        assert env.completed_episode_records()["world"].tolist() == list(range(1, NUM_ENVS))
+        assert env.episodes_completed == NUM_ENVS
+        assert env.step_episode_index[0] == 1 and env.step_events()["tick"][0] == 0
+        env.reset()
+        assert env.episodes_completed == 0 and not env.episode_reset_mask.any()
+        assert env.completed_episode_records()["world"].numel() == 0 and not env.step_events()["tick"].any()
+    finally:
+        env.close()
+
+
+def test_step_events_need_no_time_limit():
+    """A repeating event can be read as it happens even when the episode duration is unbounded."""
+    cfg = cartpole_cfg()
+    cfg.record_step_results = True
+    cfg.task.terminations = {}
+    cfg.task = mdp2.compose(cfg.task, tick=replace(stage(2), tracked=True, repeat=True))
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.step(actions)
+        assert not env.step_events()["tick"].any()
+        env.step(actions)
+        assert env.step_events()["tick"].tolist() == [2] * NUM_ENVS
+        assert env.episodes_completed == 0
     finally:
         env.close()
 
@@ -1595,6 +1741,7 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch
     """A config built on a worker takes over mid-episode, also after a switch that failed; one queued for a reset
     waits for the full reset."""
     cfg = cartpole_cfg()
+    cfg.record_step_results = True
     cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
     cfg.scene.scanner = RayCasterCfg(
@@ -1646,13 +1793,16 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping(monkeypatch
         assert SimulationContext.open_simulations() == (env.sim,)
 
         env.recompose(edited, at="step")
+        env.episode_index.fill_(3)
         while env.cfg is not edited:
             assert time.monotonic() < deadline
             expected, length = joint_state(env), env.episode_length_buf.clone()
+            episode = env.episode_index.clone()
             _, _, terminated, truncated, _ = env.step(actions)
         assert SimulationContext.from_stage() is env.sim
         assert started[0][0] is env and torch.equal(started[0][1], expected)
         assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
+        assert torch.equal(env.step_episode_index, episode)
         assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
 
         env.recompose(cfg, at="reset")
