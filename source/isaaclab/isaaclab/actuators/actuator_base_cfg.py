@@ -6,8 +6,12 @@
 from __future__ import annotations
 
 from dataclasses import MISSING
+from typing import TYPE_CHECKING
 
 from ..utils import configclass
+
+if TYPE_CHECKING:
+    from ..sim.schemas.schemas_actuators import ActuatorLayout
 
 
 def _is_implicit_actuator_cfg(cfg: ActuatorBaseCfg) -> bool:
@@ -150,3 +154,17 @@ class ActuatorBaseCfg:
 
     If None, the joint viscous friction is set to the value from the USD joint prim.
     """
+
+    def get_native_actuator_layout(self) -> ActuatorLayout | None:
+        """Return this config's stock config-to-USD layout, or None when none is available.
+
+        Override for a custom explicit model, or return None to declare that a config cannot
+        run natively. Extend the result from ``super()``
+        to retain stock fields, defaults, and component behavior. Register native components with
+        ``newton.actuators.register_actuator_component``. Newton owns component setup,
+        execution and state/reset; this method only declares how Lab config fields map to USD.
+        The layout's actuator class must match this config's ``class_type`` exactly.
+        """
+        from ..sim.schemas.schemas_actuators import _builtin_actuator_layout  # noqa: PLC0415
+
+        return _builtin_actuator_layout(self)
