@@ -172,6 +172,12 @@ def cli() -> None:
     if len(sys.argv) > 1:
         name = sys.argv[1]
         if name in task_commands:
+            # Task entry points import decorated math helpers. LEAPP export disables TorchScript in
+            # run_export_cli(), which runs only after this import, so those helpers stay compiled.
+            if name == "leapp" and len(sys.argv) > 2 and sys.argv[2] == "export":
+                import torch
+
+                torch.jit._state.disable()
             load_external_tasks()
             task_commands[name](sys.argv[2:])
             return
