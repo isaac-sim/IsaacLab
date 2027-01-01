@@ -5,6 +5,7 @@
 
 __all__ = [
     "create_newton_builder",
+    "defer_mpm_checks",
     "FeatherstoneSolver",
     "FeatherstoneSolverCfg",
     "HydroelasticSDFCfg",
@@ -66,7 +67,7 @@ from .mjwarp_actuator_bridge import MjWarpActuatorBridge
 from .mjwarp_solver import MJWarpSolver
 from .mjwarp_solver_cfg import MJWarpSolverCfg
 from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
-from .mpm_solver import MPMSolver, reset_mpm_solver_state
+from .mpm_solver import MPMSolver, defer_mpm_checks, reset_mpm_solver_state
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_backend import NewtonBackend, NewtonCloneRecord
 from .newton_backend_cfg import NewtonBackendCfg

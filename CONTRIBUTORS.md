@@ -85,6 +85,7 @@ Guidelines for modifications:
 * Calvin Yu
 * Cameron Upright
 * Cathy Y. Li
+* Cedric Augonnet
 * Cheng-Rong Lai
 * Chenyu Cao
 * Chenyu Yang

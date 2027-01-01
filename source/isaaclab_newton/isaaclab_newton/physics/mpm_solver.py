@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import warp as wp
@@ -16,6 +18,7 @@ from newton import BodyFlags, Contacts, Control, Model, ModelBuilder, State, Sta
 from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
+from isaaclab.physics import step_checks
 from isaaclab.sim import SimulationContext
 
 from .mpm_solver_cfg import MPMSolverCfg
@@ -199,6 +202,31 @@ def mpm_solver_config(cfg: MPMSolverCfg) -> SolverImplicitMPM.Config:
     return _make_solver_config(cfg, scene_prim)
 
 
+@contextmanager
+def defer_mpm_checks(backend: NewtonBackend, *owners: object) -> Iterator[None]:
+    """Report sparse-grid failures on leaving an uninterrupted sequence of replays.
+
+    Use only when subsequent controls can run without consuming a possibly failed
+    result. Keep the backend and stream unchanged, do not reset or close them,
+    and leave the scope before consuming the results. This synchronous scope
+    must not span a coroutine suspension or graph capture.
+
+    Checks for other solvers and monitors still run on every step. Nested scopes
+    for the same backend share the outermost check, including on exceptional exit.
+
+    Args:
+        backend: Initialized Newton backend with direct or coupled implicit MPM.
+        *owners: Other objects reporting step checks at the same boundary.
+    """
+    solvers = implicit_mpm_solvers(backend.solver)
+    if not solvers:
+        raise RuntimeError("Deferring MPM checks requires an initialized implicit MPM solver.")
+    if backend.device.is_capturing:
+        raise RuntimeError("Defer MPM checks around replay outside graph capture.")
+    with step_checks.defer(*solvers, *owners):
+        yield
+
+
 class MPMSolver(NewtonSolver):
     """Newton's implicit MPM solver, which steps particle materials in place on one state."""
 
@@ -276,8 +304,8 @@ class MPMSolver(NewtonSolver):
         """
 
     def check_step(self) -> None:
-        """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
-        self.native.check_sparse_grid_rebuild_status()
+        """Report sparse-grid failures immediately or at the end of a replay scope."""
+        step_checks.run_once(self.native, self.native.check_sparse_grid_rebuild_status)
 
 
 def reset_mpm_solver_state(
@@ -304,8 +332,11 @@ def reset_mpm_solver_state(
         ValueError: If :paramref:`world_mask` does not use Newton's canonical shape.
     """
     solver = backend.solver
-    if not implicit_mpm_solvers(solver):
+    solvers = implicit_mpm_solvers(solver)
+    if not solvers:
         raise RuntimeError("An implicit MPM solver is not initialized; cannot reset solver state.")
+    if any(step_checks.is_deferred(s) for s in solvers):
+        raise RuntimeError("Leave the deferred MPM check scope before resetting solver state.")
     model = backend.model
 
     reset_mask = world_mask
