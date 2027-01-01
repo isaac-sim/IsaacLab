@@ -261,6 +261,12 @@ source of truth for fields and defaults. The fields group as follows:
      - Collider velocity and normal computation, and an optional post-substep
        projection of particles out of colliders.
 
+Newton treats a body marked ``BodyFlags.KINEMATIC`` as having zero effective
+mass for MPM contact. Standalone MPM preserves authored inertia. With rigid
+proxies targeting MPM, the pinned Newton solver can cache masses before proxy
+scaling. For this configuration Isaac Lab still clears kinematic mass and
+inertia on the shared builder so the solver sees the scaled dynamic masses.
+
 The implicit solve already resolves collider contact. ``project_outside_colliders``
 adds a hard post-step correction for particles that remain inside colliders;
 use it only when that geometric correction is intentional, and not as a
@@ -269,17 +275,20 @@ substitute for valid initial states, collision geometry, or a stable timestep.
 CUDA graph capture
 ^^^^^^^^^^^^^^^^^^
 
-CUDA graph capture of the MPM step is available only when the grid has
-capture-stable storage:
+CUDA graph capture requires a fixed or sparse grid with a positive
+``max_active_cell_count``. For either grid, particle-based strain or collider
+bases need an explicit per-cell limit, such as ``"pic8"``. A bare ``"pic"`` basis
+reads the cell occupancy on the host, so Isaac Lab runs the step eagerly.
 
-* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
-* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
-  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
-  start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
-  ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
-  ``"Q1"``, ``"S2"``, or ``"S3"``.
+Sparse grids also require ``grid_padding=0`` and a ``"Q1"``, ``"B2"``, or ``"B3"``
+velocity basis. For grid-based fields the strain basis must be ``"P0"``,
+``"P1d"``, ``"Q1d"``, or ``"Q1"``, and the collider basis must be ``"Q1"``,
+``"S2"``, or ``"S3"``.
 
-Dense grids and unbounded grids run without capture.
+Newton builds the persistent grid and scratch buffers. Isaac Lab supplies a
+Warp FEM temporary store per solver for allocation reuse and checks capture
+eligibility because the pinned solver has no public query for it. Sparse-grid
+capacity failures are checked outside the graph after replay.
 
 Resets
 ^^^^^^
@@ -382,8 +391,7 @@ follows:
   Newton's collision pipeline.
 * It treats rigid geometry as colliders. It is not a rigid-body or
   articulation dynamics solver, and it does not accept external rigid-body
-  forces. Kinematic bodies are given zero mass before the model is finalized,
-  and convex meshes are passed to the solver as triangle meshes.
+  forces. Convex meshes are passed to the solver as triangle meshes.
 
 
 Limitations
