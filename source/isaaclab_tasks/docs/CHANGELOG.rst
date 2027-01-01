@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+43.0.2 (2027-01-01)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed normalized AutoMate SoftDTW for unequal sequence lengths and broadcastable batches.
+  Padded trajectories now support normalization and gradients through the same batched computation.
+
+
 43.0.1 (2026-12-31)
 ~~~~~~~~~~~~~~~~~~~
 

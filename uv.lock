@@ -1514,7 +1514,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "65.0.0"
+version = "66.0.0"
 source = { editable = "source/isaaclab" }
 
 [[package]]
@@ -1538,7 +1538,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-contrib"
-version = "8.0.3"
+version = "8.0.4"
 source = { editable = "source/isaaclab_contrib" }
 dependencies = [
     { name = "isaaclab" },
@@ -1975,7 +1975,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "29.0.0"
+version = "30.0.0"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2029,7 +2029,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "43.0.1"
+version = "43.0.2"
 source = { editable = "source/isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },
@@ -2061,7 +2061,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-teleop"
-version = "7.0.1"
+version = "7.0.2"
 source = { editable = "source/isaaclab_teleop" }
 dependencies = [
     { name = "isaaclab" },
