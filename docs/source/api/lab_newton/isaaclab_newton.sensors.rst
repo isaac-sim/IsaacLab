@@ -96,6 +96,9 @@ The following classes are part of the public :mod:`isaaclab_newton.sensors` API.
    ImuData
    JointWrenchSensor
    JointWrenchSensorData
+   MultiSolverContactSensor
+   MultiSolverContactSensorCfg
+   MultiSolverContactSensorData
    MultiMeshRayCaster
    MultiMeshRayCasterCamera
    Pva
@@ -128,6 +131,15 @@ The following classes are part of the public :mod:`isaaclab_newton.sensors` API.
    :show-inheritance:
 
 .. autoclass:: JointWrenchSensorData
+   :show-inheritance:
+
+.. autoclass:: MultiSolverContactSensor
+   :show-inheritance:
+
+.. autoclass:: MultiSolverContactSensorCfg
+   :show-inheritance:
+
+.. autoclass:: MultiSolverContactSensorData
    :show-inheritance:
 
 .. autoclass:: MultiMeshRayCaster
