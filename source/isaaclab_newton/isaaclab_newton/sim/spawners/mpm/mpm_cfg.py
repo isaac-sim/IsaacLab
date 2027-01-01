@@ -9,6 +9,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import MISSING
 from typing import Literal
 
+import numpy as np
+
 from isaaclab.sim.spawners.materials.visual_materials_cfg import VisualMaterialCfg
 from isaaclab.sim.spawners.spawner_cfg import SpawnerCfg
 from isaaclab.utils import configclass
@@ -66,6 +68,49 @@ class MPMParticleMaterialCfg:
 
 
 @configclass
+class ParticleSurfaceCfg:
+    """Surface drawn in place of the individual particles of an MPM material.
+
+    The surface is an isosurface of the particles' density, reconstructed on the device by
+    :class:`newton.geometry.ParticleSurface` on every rendered frame.
+    """
+
+    voxel_size: float = MISSING
+    """Edge length of the reconstruction grid [m]. Smaller values resolve more detail and cost more."""
+
+    kernel_radius: float | None = None
+    """Radius within which a particle contributes to the density [m]. None lets Newton choose it."""
+
+    threshold: float = 0.25
+    """Density level at which the surface is placed."""
+
+    anisotropic: bool = False
+    """Stretch each particle's kernel along its neighborhood, which sharpens thin sheets and edges."""
+
+    field_smooth_iterations: int = 0
+    """Smoothing passes over the density before the surface is extracted."""
+
+    mesh_smooth_iterations: int = 0
+    """Smoothing passes over the extracted mesh."""
+
+    max_grid_cells: int | None = None
+    """Capacity of the reconstruction grid, in cells of all environments together.
+
+    With a capacity the reconstruction is captured as a CUDA graph. None sizes the grid on every frame, which
+    reads back from the device and is slower.
+    """
+
+    color: tuple[float, float, float] = (0.7, 0.6, 0.4)
+    """RGB color of the surface."""
+
+    opacity: float = 1.0
+    """Opacity of the surface, from 0 (transparent) to 1."""
+
+    roughness: float = 0.5
+    """Roughness of the surface, from 0 (mirror) to 1."""
+
+
+@configclass
 class MPMParticleSpawnerCfg(SpawnerCfg):
     """Base configuration for declarative Newton MPM particle generation.
 
@@ -86,6 +131,18 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
 
     visual_update_frequency: int = 1
     """USD-stage particle visualization update frequency in render frames."""
+
+    visual_surface: ParticleSurfaceCfg | None = None
+    """Draw the material as a surface instead of individual particles. None draws the particles.
+
+    The Newton GL and RTX visualizers reconstruct the surface of the material's own particles on every frame
+    they draw; other visualizers do not draw the material. They find the material through the scene, so its
+    :class:`~isaaclab_newton.assets.MPMObject` has to be part of an :class:`~isaaclab.scene.InteractiveScene`
+    that is registered with :meth:`~isaaclab.sim.SimulationContext.register_interactive_scene`, as the
+    environments do for their scene.
+    Each material can have its own surface settings. The Newton visualizers control particle visibility
+    globally, so they require this setting on all visible MPM materials or on none.
+    """
 
 
 @configclass
@@ -138,6 +195,45 @@ class MPMGridCfg(MPMParticleSpawnerCfg):
     represented cube volume matches the lattice-cell volume. Boundary placement
     uses half the largest lattice-cell size.
     """
+
+    def get_particle_count(self) -> int:
+        """Number of particles of the lattice."""
+        # Imported here so that importing the configuration does not load the simulation utilities.
+        from .mpm import _grid_parameters  # noqa: PLC0415
+
+        return int(np.prod(_grid_parameters(self)[1]))
+
+    def get_max_active_cell_count(self) -> int:
+        """Estimate of the most MPM grid cells that hold particles of this box at one time.
+
+        A cell of the MPM grid is active while it holds a particle. The estimate is the number of cells of size
+        :attr:`voxel_size` in the box grown by one cell on every side, which leaves room for material that heaps
+        up or slumps, and it is never more than the number of particles. Multiply it by the number of
+        environments for :attr:`~isaaclab_newton.physics.MPMSolverCfg.max_active_cell_count`. Material that
+        moves further than one cell out of the box, such as a column that collapses, needs more cells.
+        """
+        cells = self._get_box_cell_count(self.voxel_size, margin=1)
+        return min(cells, self.get_particle_count())
+
+    def get_max_surface_cell_count(self) -> int:
+        """Estimate of the most cells that the drawn surface of this box needs at one time.
+
+        Newton reconstructs the surface on a grid of :attr:`ParticleSurfaceCfg.voxel_size` that reaches the kernel
+        radius plus three cells beyond the particles. The estimate is the number of cells of that grid around
+        the box grown by one MPM cell on every side, as in :meth:`get_max_active_cell_count`. Multiply it by the
+        number of environments for :attr:`ParticleSurfaceCfg.max_grid_cells`.
+        """
+        surface = self.visual_surface
+        kernel_radius = 3.0 * surface.voxel_size if surface.kernel_radius is None else surface.kernel_radius
+        reach = kernel_radius + 3.0 * surface.voxel_size + self.voxel_size
+        return self._get_box_cell_count(surface.voxel_size, margin=int(np.ceil(reach / surface.voxel_size - 1.0e-6)))
+
+    def _get_box_cell_count(self, voxel_size: float, margin: int) -> int:
+        """Number of cells of size ``voxel_size`` [m] in the box grown by ``margin`` cells on every side."""
+        extent = np.asarray(self.upper, dtype=float) - np.asarray(self.lower, dtype=float)
+        # the tolerance keeps a box of a whole number of cells from gaining a cell through rounding
+        cells = np.ceil(extent / voxel_size - 1.0e-6).astype(int) + 2 * margin
+        return int(np.prod(cells))
 
 
 @configclass

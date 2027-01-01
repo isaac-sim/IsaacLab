@@ -247,6 +247,7 @@ def test_a_request_made_while_drawing_the_hud_survives_to_the_next_frame():
     viz._pending_mesh_submissions = {}
     viz._last_render_step = 0
     viz._sim.get_physics_step_count = lambda: 0
+    viz._sim.get_scene_data_provider = lambda: SimpleNamespace(get_interactive_scene=lambda: None)
 
     def end_frame():  # the HUD is drawn here, and the RTX button was clicked
         viz._rtx_switch = "requested"

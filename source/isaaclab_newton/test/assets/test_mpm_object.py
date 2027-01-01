@@ -23,9 +23,11 @@ from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 from newton.solvers import SolverImplicitMPM
 
 from isaaclab.assets import RigidObjectCfg
+from isaaclab.cloner import CloneCfg, InclusionSet
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass, validate
 
 
@@ -59,6 +61,8 @@ def test_mpm_object_initializes_from_interactive_scene():
         assert media.num_instances == 2
         assert media.particles_per_object == 1
         assert media.data.particle_pos_w.torch.shape == (2, 1, 3)
+        # one particle per environment, and the scene holds no other particles
+        assert media.particle_mask.numpy().tolist() == [True, True]
         assert not sim.get_scene_data_provider().get_geometry_points()
 
         # Cell-centered grids use the same particle volume at spawn and at runtime.
@@ -113,6 +117,65 @@ def test_mpm_object_initializes_from_interactive_scene():
             sim.step(visualize=False)
             scene.update(sim.cfg.dt)
             assert torch.all(media.data.particle_pos_w.torch[..., 2] < default_state[..., 2])
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_object_in_some_environments_only(device):
+    """An object that only some environments hold maps environments to its instances and skips the others."""
+    import isaaclab.sim as sim_utils
+
+    @configclass
+    class MPMSceneCfg(InteractiveSceneCfg):
+        # Use the second half so environment and instance IDs differ.
+        clone_cfg = CloneCfg(clone_combinations=[InclusionSet(assets=[]), InclusionSet(assets=["media"])])
+        # Every Newton world needs an entity, including the rigid-only worlds.
+        box = RigidObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Box",
+            spawn=sim_utils.CuboidCfg(
+                size=(0.1, 0.1, 0.1),
+                rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
+                collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
+            ),
+        )
+        media = MPMObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Sand",
+            spawn=MPMGridCfg(
+                lower=(0.0, 0.0, 0.0),
+                upper=(0.1, 0.1, 0.1),
+                voxel_size=0.1,
+                particle_placement="cell_center",
+                visible=False,
+            ),
+        )
+
+    sim_cfg = SimulationCfg(
+        dt=1.0 / 120.0,
+        device=device,
+        gravity=(0.0, 0.0, -9.81),
+        physics=NewtonCfg(solver_cfg=MPMSolverCfg(max_iterations=2, voxel_size=0.05), use_cuda_graph=False),
+    )
+
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(MPMSceneCfg(num_envs=4, env_spacing=1.0), sim)
+        sim.reset()
+
+        media = scene["media"]
+        assert media.num_instances == 2
+        assert media.env_ids.tolist() == [2, 3]
+        assert media.instance_ids().tolist() == [0, 1]
+        assert media.instance_ids(torch.tensor([1, 3], device=sim.device)).tolist() == [1]
+
+        default_state = media.data.default_particle_state_w.torch.clone()
+        shifted_state = default_state.clone()
+        shifted_state[..., 2] += 0.05
+        media.write_particle_state_to_sim_index(shifted_state)
+
+        # an environment without particles resets nothing
+        media.reset(env_ids=[1])
+        torch.testing.assert_close(media.data.particle_state_w.torch, shifted_state)
+        media.reset(env_mask=wp.array([False, True, False, True], dtype=wp.bool, device=sim.device))
+        torch.testing.assert_close(media.data.particle_state_w.torch[0], shifted_state[0])
+        torch.testing.assert_close(media.data.particle_state_w.torch[1], default_state[1])
 
 
 def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():

@@ -404,7 +404,11 @@ class randomize_mpm_material(ManagerTermBase):
         ranges: MPMMaterialRangesCfg,
     ) -> None:
         """Sample the current ranges in a single draw and write compact rows in selection order."""
-        if env_ids is None:
+        if self.asset.num_instances != env.num_envs:
+            env_ids = self.asset.instance_ids(env_ids)
+            if env_ids.numel() == 0:
+                return
+        elif env_ids is None:
             env_ids = slice(None)
         count = len(range(env.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         bounds = ranges.uniform | {name: (math.log(lo), math.log(hi)) for name, (lo, hi) in ranges.log_uniform.items()}
