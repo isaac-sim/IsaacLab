@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import types
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -580,6 +581,26 @@ def test_unreachable_server_falls_back_to_the_local_copy(asset_cache, monkeypatc
 
     assert "did not respond" in caplog.text
     assert "may be out of date" in caplog.text
+
+
+def test_failed_lookup_frees_the_callers_locals(monkeypatch):
+    """The event loop may hold a failed lookup's error for a while, which must not keep the calling scene alive."""
+    error = assets_utils.ovstorage.NotFoundError("missing")
+
+    class Stack:
+        async def stat(self, url):
+            raise error
+
+    class Scene:
+        pass
+
+    def build_scene():
+        scene = Scene()
+        assert assets_utils._remote_stat("https://example.com/missing.usd") is None
+        return weakref.ref(scene)
+
+    monkeypatch.setattr(assets_utils, "_ovstorage_stack", lambda url: Stack())
+    assert build_scene()() is None
 
 
 def test_server_without_revision_metadata_is_announced(asset_cache, monkeypatch, caplog):
