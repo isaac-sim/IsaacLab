@@ -203,8 +203,8 @@
             {"function": "Camera._initialize_impl", "color": "0x00BCD4"},
             {"function": "Camera.reset", "color": "0x26C6DA"},
             {"function": "Camera._update_buffers_impl", "color": "0x4DD0E1"},
-            {"function": "Camera._update_poses", "color": "0x80DEEA"},
-            {"function": "Camera._update_camera_state", "color": "0x80DEEA"}
+            {"function": "Camera._read_render_poses", "color": "0x80DEEA"},
+            {"function": "Camera._record_poses", "color": "0x80DEEA"}
         ]
     },
     {

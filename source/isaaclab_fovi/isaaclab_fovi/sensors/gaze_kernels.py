@@ -178,23 +178,6 @@ def set_gaze_kernel(
     rotation[i] = gaze_rotation(angles)
 
 
-@wp.func
-def turn_pose(
-    i: wp.int32,
-    gaze: wp.mat33f,
-    basis: wp.mat33f,
-    to_opengl: wp.quatf,
-    to_world: wp.quatf,
-    to_ros: wp.quatf,
-    orientation: wp.array(dtype=wp.quatf),
-    mount: wp.array(dtype=wp.quatf),
-):
-    """Record camera ``i``'s mount in the ROS convention, then turn its world orientation by its gaze."""
-    base = orientation[i]
-    mount[i] = wp.normalize(base * to_ros)
-    orientation[i] = gaze_pose(base, gaze, basis, to_opengl, to_world)
-
-
 @wp.kernel(enable_backward=False)
 def apply_gaze_kernel(
     angles_deg: wp.array(dtype=wp.vec2f),
@@ -202,38 +185,17 @@ def apply_gaze_kernel(
     to_opengl: wp.quatf,
     to_world: wp.quatf,
     to_ros: wp.quatf,
-    mask: wp.array(dtype=wp.bool),
-    use_mask: wp.int32,
     orientation: wp.array(dtype=wp.quatf),
     rotation: wp.array(dtype=wp.mat33f),
     mount: wp.array(dtype=wp.quatf),
 ):
-    """Turn each camera's world orientation by its gaze, or only the masked ones, and record their mounts and gaze
-    rotations; every other camera keeps the rotation its pose was turned by."""
+    """Record each camera's mount in the ROS convention and its gaze rotation, then turn its world orientation."""
     i = wp.tid()
-    if use_mask == 0 or mask[i]:
-        gaze = gaze_rotation(angles_deg[i])
-        rotation[i] = gaze
-        turn_pose(i, gaze, basis, to_opengl, to_world, to_ros, orientation, mount)
-
-
-@wp.kernel(enable_backward=False)
-def apply_gaze_indexed_kernel(
-    angles_deg: wp.array(dtype=wp.vec2f),
-    basis: wp.mat33f,
-    to_opengl: wp.quatf,
-    to_world: wp.quatf,
-    to_ros: wp.quatf,
-    indices: wp.array(dtype=wp.int32),
-    orientation: wp.array(dtype=wp.quatf),
-    rotation: wp.array(dtype=wp.mat33f),
-    mount: wp.array(dtype=wp.quatf),
-):
-    """Turn the indexed cameras' world orientations by their gaze, and record their mounts and gaze rotations."""
-    i = indices[wp.tid()]
+    base = orientation[i]
     gaze = gaze_rotation(angles_deg[i])
+    mount[i] = wp.normalize(base * to_ros)
     rotation[i] = gaze
-    turn_pose(i, gaze, basis, to_opengl, to_world, to_ros, orientation, mount)
+    orientation[i] = gaze_pose(base, gaze, basis, to_opengl, to_world)
 
 
 @wp.func

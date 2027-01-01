@@ -113,6 +113,7 @@ class GazeHarness(FoveatedCamera):
         self._data = CameraData()
         self._data.create_buffers(count, device)
         self._data.quat_w_world.torch[:, 3] = 1.0
+        self._render_pos_w, self._render_quat_w = self._data.pos_w, self._data.quat_w_world
         # Isaac RTX's behaviour; Newton and OVRTX turn the pose by the gaze in their pose update.
         self._gaze_pose_reads_angles = False
         self._gaze_written = False
@@ -120,8 +121,12 @@ class GazeHarness(FoveatedCamera):
 
     @property
     def orientation(self) -> torch.Tensor:
-        """The camera's world orientation (x, y, z, w), world convention, shape (count, 4)."""
-        return self._data.quat_w_world.torch
+        """The camera's render orientation (x, y, z, w), world convention, shape (count, 4)."""
+        return self._render_quat_w.torch
+
+    def get_render_poses(self):
+        """Return the pose buffers as the test filled them."""
+        return self._render_pos_w, self._render_quat_w, None
 
     def __del__(self) -> None:
         """The harness registers no simulator callbacks to release."""
@@ -191,23 +196,12 @@ def angles_toward(camera: CameraModel, pixel: tuple[float, float]) -> torch.Tens
 
 
 @pytest.mark.parametrize("device", CUDA)
-@pytest.mark.parametrize(
-    "mode, autocast",
-    [
-        ("spherical", False),
-        ("spherical", True),
-        ("spherical_ids", False),
-        ("spherical_warp_ids", False),
-        ("spherical_slice", False),
-        ("spherical_mask", False),
-    ],
-)
-def test_gaze_preserves_camera_rotation_with_tf32(device: str, autocast: bool, mode: str, tf32_enabled) -> None:
+@pytest.mark.parametrize("autocast", [False, True])
+def test_gaze_preserves_camera_rotation_with_tf32(device: str, autocast: bool, tf32_enabled) -> None:
     batch_size = 48
     source_gl = torch.tensor([[0.4625, 0.4940, -0.5341, 0.5067]], device=device).repeat(batch_size, 1)
     conversion = source_gl.new_tensor([[0, 0, -1], [-1, 0, 0], [0, 1, 0]]).double()
     source = quat_from_matrix(matrix_from_quat(source_gl.double()) @ conversion.T).float()
-    original = source.clone()
     angles = torch.tensor([[7.5, -12.0]], device=device).repeat(batch_size, 1)
     angles[1::2] = 0
     expected = matrix_from_quat(source.double()) @ conversion
@@ -219,23 +213,8 @@ def test_gaze_preserves_camera_rotation_with_tf32(device: str, autocast: bool, m
     camera.set_gaze_angles(angles)
     basis = camera._gaze_basis.double()
     expected = expected @ basis @ camera._gaze_rotation.torch.double() @ basis.T @ conversion.T
-    selected = torch.arange(batch_size, device=device) % 2 == 0
     with torch.autocast(device, dtype=torch.bfloat16, enabled=autocast):
-        if mode == "spherical_ids":
-            camera._apply_gaze_pose(torch.nonzero(selected).flatten())
-        elif mode == "spherical_warp_ids":
-            # An int64 Warp selector, which the kernel's int32 indices must not reinterpret.
-            camera._apply_gaze_pose(wp.from_torch(torch.nonzero(selected).flatten(), dtype=wp.int64))
-        elif mode == "spherical_slice":
-            camera._apply_gaze_pose(slice(0, None, 2))
-        elif mode == "spherical_mask":
-            camera._apply_gaze_pose(env_mask=wp.from_torch(selected))
-        else:
-            camera._apply_gaze_pose()
-    if mode != "spherical":
-        torch.testing.assert_close(source[~selected], original[~selected], atol=0, rtol=0)
-        source = source[selected]
-        expected = expected[selected]
+        camera._apply_gaze_pose()
     assert source.dtype == torch.float32
     assert torch.isfinite(source).all()
     torch.testing.assert_close(source.norm(dim=-1), torch.ones(len(source), device=device), atol=1e-6, rtol=0)
@@ -310,11 +289,18 @@ def test_pose_update_records_the_mount_before_the_gaze() -> None:
         matrix_from_quat(camera._mount_quat_ros.torch), matrix_from_quat(expected), atol=1e-6, rtol=0
     )
     assert not torch.allclose(camera.orientation, mount)
-    # An indexed pose update turns only the selected cameras.
-    untouched = camera.orientation[1].clone()
-    camera.orientation[0] = mount[0]
-    camera._apply_gaze_pose([0])
-    torch.testing.assert_close(camera.orientation[1], untouched)
+
+
+def test_capture_keeps_the_recorded_pose_of_environments_that_are_not_due() -> None:
+    """A foveated camera publishes the samples of the due environments only, so the poses of the others stay too."""
+    camera = GazeHarness()
+    camera._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+    camera._render_pos_w = ProxyArray(wp.ones(2, dtype=wp.vec3f, device="cpu"))
+    every, due = (wp.array(mask, dtype=wp.bool, device="cpu") for mask in ([True, True], [False, True]))
+
+    camera._record_poses(every, frame_mask=due)
+    assert camera._data.pos_w.torch[:, 0].tolist() == [0.0, 1.0]
+    assert camera._frame.torch.tolist() == [0, 1]
 
 
 @pytest.mark.parametrize("device", CUDA)

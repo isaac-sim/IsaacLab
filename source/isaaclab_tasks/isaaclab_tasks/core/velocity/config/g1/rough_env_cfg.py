@@ -424,7 +424,6 @@ class G1DepthStudentSceneCfg(G1SceneCfg):
         """Chest-mounted depth camera shared by the student and its reflected view."""
 
         update_period = 0.0
-        update_latest_camera_pose = True
         renderer_cfg = MultiBackendRendererCfg()
         width = DEPTH_WIDTH
         height = DEPTH_HEIGHT

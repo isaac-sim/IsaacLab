@@ -69,6 +69,8 @@ class SceneDataProvider:
         self._interactive_scene: Any | None = None
         self.cameras: WeakValueDictionary[str, camera.Camera] = WeakValueDictionary()
         """Borrowed cameras by prim expression, including cameras spawned without an InteractiveScene."""
+        self.cameras_by_data_path: WeakValueDictionary[str, camera.Camera] = WeakValueDictionary()
+        """Borrowed cameras by capture data path, which stays unique when several cameras observe the same prims."""
         self._cache: dict[Any, TimestampedBuffer] = {}
         self._transform_mappings: dict[tuple, wp.array | None] = {}
 

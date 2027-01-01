@@ -73,6 +73,10 @@ The system has three layers:
      consumer's buffers, and expire with the destination.
    - :meth:`SceneDataProvider.get_camera_transforms`: discovers per-camera, per-env world
      transforms from the USD stage. Runtime visualizers use bound scene cameras instead.
+   - ``SceneDataProvider.cameras_by_data_path``: every initialized camera sensor by its capture data
+     path. Renderers read the poses of the cameras that they draw from it, see
+     :ref:`renderer-camera-poses`. :meth:`SceneDataProvider.get_camera_sensors` returns cameras by scene
+     name or prim expression, for visualizers.
    - :attr:`SceneDataProvider.num_envs`: world count from :class:`~isaaclab.cloner.ClonePlan`,
      or ``0`` before a plan is published. Native-only clones need no corresponding USD prims.
 

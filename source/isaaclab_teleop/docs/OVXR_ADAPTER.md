@@ -84,8 +84,8 @@ The adapter retains the renderer and Stage if lease retirement cannot establish 
   its scene publisher writes the same physics state at the reserved ordinal. Camera
   panels' sensors would still attempt their own capture, which the XR renderer rejects,
   so camera panels require `lazy_sensor_update=True`; the adapter rejects eager
-  retained cameras before starting the worker. The scene publisher refreshes
-  their world poses without triggering camera capture before publication.
+  retained cameras before starting the worker. The scene publisher takes
+  their current world poses without triggering camera capture before publication.
 - CPU simulation devices publish scene transforms, but visual-material
   publication requires CUDA material buffers, as it does for Isaac Lab's OVRTX
   renderer. With `--device cpu`, an environment that has `VisualMaterial` assets
@@ -113,7 +113,7 @@ render-product builder, transform kernels and tensor helpers.
   their products on the render owner once the Stage is populated, authoring native frame rates
   and selecting them in the Stage's population, and writing their pose samples with each scene.
 - `OvxrScenePublisher.publish()` publishes each complete scene as one transaction: it skips an
-  unchanged state, validates panel samples, reserves an ordinal, writes every component, seals
+  unchanged state, takes the panels' current poses, reserves an ordinal, writes every component, seals
   it, and on failure poisons the pair and abandons the ordinal. Capture's publication guard
   provides the cross-thread exclusion around it.
 - With `OvxrRendererCfg.active_cuda_gpus` excluding the physics GPU, rigid poses and points are

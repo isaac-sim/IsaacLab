@@ -461,6 +461,7 @@ class OvPhysxFrameView(BaseFrameView):
         device = self._device
         self._site_body = wp.array(site_bodies, dtype=wp.int32, device=device)
         self._site_local = wp.array([wp.transform(*x) for x in per_prim_site_local], dtype=wp.transformf, device=device)
+        self._write_count += 1
         self._parent_site_body = wp.array(parent_bodies, dtype=wp.int32, device=device)
         self._parent_site_local = wp.array(
             [wp.transform(*x) for x in parent_site_local], dtype=wp.transformf, device=device
@@ -538,6 +539,13 @@ class OvPhysxFrameView(BaseFrameView):
     def device(self) -> str:
         """Device where arrays are allocated (``"cpu"`` or ``"cuda:0"``)."""
         return self._device
+
+    @property
+    def pose_version(self) -> tuple[int, int]:
+        """Pose writes to this view, and the body transform timestamp if a frame follows a body."""
+        self._require_initialized()
+        backend = self._backend_manager.get_scene_data_backend()
+        return self._write_count, 0 if self._body_view is None else backend.transforms_timestamp
 
     # ------------------------------------------------------------------
     # Initialization guard for deferred-init users

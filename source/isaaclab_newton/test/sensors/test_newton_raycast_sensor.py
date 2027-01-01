@@ -419,7 +419,6 @@ def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
     cfg = RaycastCameraSceneCfg(num_envs=1)
     cfg.raycast.use_cuda_graph = sim.cfg.physics.use_cuda_graph
     cfg.camera.renderer_cfg.use_cuda_graph = sim.cfg.physics.use_cuda_graph
-    cfg.camera.update_latest_camera_pose = True
     cfg.camera.renderer_cfg.depth_clipping_behavior = "max" if sim.cfg.physics.use_cuda_graph else "none"
     scene = InteractiveScene(cfg, sim)
     y, x = torch.meshgrid(

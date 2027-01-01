@@ -124,9 +124,8 @@ Read camera data
 ----------------
 
 ``camera.get_world_poses(convention="opengl")`` reads the current world poses without capturing images
-or changing cached measurement poses. This includes motion of the camera's parent body even when
-``update_latest_camera_pose=False``. It accepts the same orientation conventions as
-``set_world_poses`` and returns device tensors for positions and quaternions.
+or changing the poses in ``camera.data``, which belong to the captured images. It accepts the same
+orientation conventions as ``set_world_poses`` and returns device tensors for positions and quaternions.
 
 :attr:`~sensors.CameraData.output` maps each requested name to a
 :class:`~isaaclab.utils.warp.ProxyArray`. For ``N`` camera views, height ``H``, width ``W``, and
@@ -142,8 +141,9 @@ view or ``warp`` for the underlying Warp array:
 
 Camera pose and intrinsic buffers are also ``ProxyArray`` objects. ``pos_w`` has shape ``(N, 3)``,
 ``intrinsic_matrices`` has shape ``(N, 3, 3)``, and camera quaternions have shape ``(N, 4)`` in
-``(x, y, z, w)`` order. Set ``update_latest_camera_pose=True`` only when current pose data is needed;
-updating it adds frame-query overhead.
+``(x, y, z, w)`` order. Every capture renders the current camera pose, including motion of the
+camera's parent body, and records it in ``pos_w`` and the camera quaternions. Between captures they
+keep the pose of the last image.
 
 .. _camera-output-types:
 
@@ -345,7 +345,8 @@ remove the processor.
 With ``update_period > 0``, environments that reset at different times become due on different steps, but each
 capture renders every environment. The camera calls each processor with ``env_mask``, a boolean mask of the
 environments due for the capture, whose frame and timestamp advance. Stateful processors (frame stacking, temporal
-filters, video generation) use it to advance only those rows.
+filters, video generation) use it to advance only those rows. ``pos_w`` and the camera quaternions describe the new
+capture in every row.
 
 With asynchronous rendering, images may be delayed or repeated, and processors receive ``env_mask=None``.
 Use synchronous rendering (``async_rendering=False``) for processors that advance frame history.

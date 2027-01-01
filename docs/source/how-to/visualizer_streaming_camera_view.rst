@@ -234,7 +234,7 @@ and mouse navigation moves the selected sensor's copies by the same camera-local
 and rotation across all environments, including copies not displayed. It does not move other
 camera choices. These are real sensor pose changes, so policies and other viewers using that
 sensor observe the new viewpoint too. Navigation reads the live sensor pose, including parent-body
-motion, independently of ``CameraCfg.update_latest_camera_pose``. Pausing rendering freezes the
+motion. Pausing rendering freezes the
 displayed image and sensor navigation; pausing training alone does not.
 
 With ``InteractiveSceneCfg.lazy_sensor_update=True``, the viewer reads only the selected camera.

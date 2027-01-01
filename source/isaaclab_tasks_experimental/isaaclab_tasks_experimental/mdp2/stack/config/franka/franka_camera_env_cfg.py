@@ -70,7 +70,6 @@ class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
         spawn=replace(camera.spawn, focal_length=12.0),
         width=WRIST_IMAGE_SIZE,
         height=WRIST_IMAGE_SIZE,
-        update_latest_camera_pose=True,
     )
 
 
