@@ -8,28 +8,27 @@
 This script loads a trained robomimic policy and evaluates it in an Isaac Lab environment
 across multiple lighting evaluation settings and seeds. It saves the results
 to a specified output directory.
-
-Args:
-    task: Name of the environment.
-    input_dir: Directory containing the model checkpoints to evaluate.
-    horizon: Step horizon of each rollout.
-    num_rollouts: Number of rollouts per model per setting.
-    num_seeds: Number of random seeds to evaluate.
-    seeds: Optional list of specific seeds to use instead of random ones.
-    log_dir: Directory to write results to.
-    log_file: Name of the output file.
-    output_vis_file: File path to export recorded episodes.
-    norm_factor_min: If provided, minimum value of the action space normalization factor.
-    norm_factor_max: If provided, maximum value of the action space normalization factor.
 """
 
 import argparse
+import copy
+import random
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+
+import gymnasium as gym
+import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.envs.utils._manual_success import _prepare_success_term
+
+from isaaclab_tasks.contrib.stack.mdp.stack_events import LIGHTING_SETTINGS
+from isaaclab_tasks.utils import parse_env_cfg
 
 parser = argparse.ArgumentParser(description="Evaluate robomimic policy for Isaac Lab environment.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
-parser.add_argument("--input_dir", type=str, default=None, help="Directory containing models to evaluate.")
+parser.add_argument("--input_dir", type=Path, required=True, help="Directory containing models to evaluate.")
 parser.add_argument(
     "--start_epoch", type=int, default=100, help="Epoch of the checkpoint to start the evaluation from."
 )
@@ -38,7 +37,7 @@ parser.add_argument("--num_rollouts", type=int, default=15, help="Number of roll
 parser.add_argument("--num_seeds", type=int, default=3, help="Number of random seeds to evaluate.")
 parser.add_argument("--seeds", nargs="+", type=int, default=None, help="List of specific seeds to use.")
 parser.add_argument(
-    "--log_dir", type=str, default="/tmp/policy_evaluation_results", help="Directory to write results to."
+    "--log_dir", type=Path, default="/tmp/policy_evaluation_results", help="Directory to write results to."
 )
 parser.add_argument("--log_file", type=str, default="results", help="Name of output file.")
 parser.add_argument(
@@ -52,36 +51,16 @@ parser.add_argument(
 )
 
 add_launcher_args(parser)
-# parse the arguments, forwarding unrecognized ones as Hydra-style task config overrides.
-# ``overrides`` must be passed explicitly to the config parser: this script keeps its own flags in
-# ``sys.argv`` rather than stripping them, so letting Hydra fall back to reading ``sys.argv`` makes it
-# reject them.
-args_cli, hydra_overrides = parser.parse_known_args()
-
-import copy
-import os
-import pathlib
-import random
-
-import gymnasium as gym
-import robomimic.utils.file_utils as FileUtils
-import robomimic.utils.torch_utils as TorchUtils
-import torch
-
-from isaaclab.envs.utils._manual_success import _prepare_success_term
-
-from isaaclab_tasks.contrib.stack.mdp.stack_events import LIGHTING_SETTINGS
-from isaaclab_tasks.utils import parse_env_cfg
 
 
-def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.device) -> tuple[bool, dict]:
+def rollout(policy, env: gym.Env, success_term, args: argparse.Namespace, device: torch.device) -> tuple[bool, dict]:
     """Perform a single rollout of the policy in the environment.
 
     Args:
         policy: The robomimic policy to evaluate.
         env: The environment to evaluate in.
         success_term: The success termination term, evaluated each step to detect task success.
-        horizon: The step horizon of each rollout.
+        args: Rollout horizon and optional action normalization bounds.
         device: The device to run the policy on.
 
     Returns:
@@ -92,7 +71,7 @@ def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.devi
     obs_dict, _ = env.reset()
     traj = dict(actions=[], obs=[], next_obs=[])
 
-    for _ in range(horizon):
+    for _ in range(args.horizon):
         # Prepare policy observations
         obs = copy.deepcopy(obs_dict["policy"])
         for ob in obs:
@@ -116,10 +95,8 @@ def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.devi
         actions = policy(obs)
 
         # Unnormalize actions if normalization factors are provided
-        if args_cli.norm_factor_min is not None and args_cli.norm_factor_max is not None:
-            actions = (
-                (actions + 1) * (args_cli.norm_factor_max - args_cli.norm_factor_min)
-            ) / 2 + args_cli.norm_factor_min
+        if args.norm_factor_min is not None and args.norm_factor_max is not None:
+            actions = ((actions + 1) * (args.norm_factor_max - args.norm_factor_min)) / 2 + args.norm_factor_min
 
         actions = torch.from_numpy(actions).to(device=device).view(1, env.action_space.shape[1])
 
@@ -140,185 +117,89 @@ def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.devi
 
 
 def evaluate_model(
-    model_path: str,
-    env: gym.Env,
-    device: torch.device,
-    success_term,
-    num_rollouts: int,
-    horizon: int,
-    seed: int,
-    output_file: str,
-) -> float:
-    """Evaluate a single model checkpoint across multiple rollouts.
+    model: Path, env: gym.Env, success_term, args: argparse.Namespace, device: torch.device, seed: int
+) -> Iterator[bool]:
+    """Yield each trial outcome as soon as its rollout finishes."""
+    from robomimic.utils.file_utils import policy_from_checkpoint
 
-    Args:
-        model_path: Path to the model checkpoint.
-        env: The environment to evaluate in.
-        device: The device to run the policy on.
-        success_term: The success termination term, evaluated each step to detect task success.
-        num_rollouts: Number of rollouts to perform.
-        horizon: Step horizon of each rollout.
-        seed: Random seed to use.
-        output_file: File to write results to.
-
-    Returns:
-        float: Success rate of the model
-    """
-    # Set seed
     torch.manual_seed(seed)
     env.seed(seed)
     random.seed(seed)
+    policy, _ = policy_from_checkpoint(ckpt_path=str(model), device=device, verbose=False)
+    for trial in range(args.num_rollouts):
+        print(f"[Model: {model.name}] Starting trial {trial}")
+        success, _ = rollout(policy, env, success_term, args, device)
+        yield success
 
-    # Load policy
-    policy, _ = FileUtils.policy_from_checkpoint(ckpt_path=model_path, device=device, verbose=False)
 
-    # Run policy
-    results = []
-    for trial in range(num_rollouts):
-        print(f"[Model: {os.path.basename(model_path)}] Starting trial {trial}")
-        terminated, _ = rollout(policy, env, success_term, horizon, device)
-        results.append(terminated)
-        with open(output_file, "a") as file:
-            file.write(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}\n")
-        print(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}")
+def evaluate_models(env: gym.Env, success_term, args: argparse.Namespace, device: torch.device) -> None:
+    """Write trials and summaries in order to one line-buffered log per seed."""
+    models = [
+        path
+        for path in args.input_dir.iterdir()
+        if path.is_file() and int(path.name.split(".")[0].split("_")[-1]) >= args.start_epoch
+    ]
+    seeds = random.sample(range(10000), args.num_seeds) if args.seeds is None else args.seeds
+    for seed in seeds:
+        path = args.log_dir / f"{args.log_file}_seed_{seed}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        scores = {setting: {} for setting in LIGHTING_SETTINGS}
+        with path.open("w", buffering=1) as file:
+            for setting in LIGHTING_SETTINGS:
+                env.cfg.eval_type = setting
+                header = f"Evaluation setting: {setting}\n" + "=" * 80
+                print(header)
+                print(header, file=file, end="\n\n")
 
-    # Calculate and log results
-    success_rate = results.count(True) / len(results)
-    with open(output_file, "a") as file:
-        file.write(
-            f"[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
-            f" {len(results)} trials\n"
-        )
-        file.write(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
-        file.write(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
-        file.write("-" * 80 + "\n\n")
+                for model in models:
+                    label = f"[Model: {model.name}]"
+                    results = []
+                    for trial, success in enumerate(evaluate_model(model, env, success_term, args, device, seed)):
+                        results.append(success)
+                        message = f"{label} Trial {trial}: {success}"
+                        print(message, file=file)
+                        print(message)
 
-    print(
-        f"\n[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
-        f" {len(results)} trials"
-    )
-    print(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
-    print(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
+                    successes = results.count(True)
+                    rate = successes / len(results)
+                    scores[setting][model.name] = rate
+                    summary = (
+                        f"{label} Successful trials: {successes}, out of {len(results)} trials\n"
+                        f"{label} Success rate: {rate}\n"
+                        f"{label} Results: {results}"
+                    )
+                    print(summary, file=file)
+                    print("-" * 80 + "\n", file=file)
+                    print(f"\n{summary}\n")
+                    env.reset()
 
-    return success_rate
+                print("=" * 80 + "\n", file=file)
+                env.reset()
+
+            overall = {m.name: sum(row[m.name] for row in scores.values()) / len(scores) for m in models}
+            print("\nResults Summary (success rate):", file=file)
+            for setting, rates in {"overall": overall, **scores}.items():
+                print(f"\nSetting: {setting}", file=file)
+                for model, rate in rates.items():
+                    print(f"{model}: {rate}", file=file)
+                best = max(rates, key=rates.get)
+                print(f"\nBest model for setting {setting} is {best} with success rate {rates[best]}", file=file)
 
 
 def main() -> None:
-    """Run evaluation of trained policies from robomimic with Isaac Lab environment."""
-    # Parse configuration
-    env_cfg = parse_env_cfg(
-        args_cli.task,
-        device=args_cli.device,
-        num_envs=1,
-        overrides=hydra_overrides,
-    )
+    """Launch the task and evaluate every checkpoint across the requested seeds."""
+    args, overrides = parser.parse_known_args()
+    from robomimic.utils.torch_utils import get_torch_device
 
-    # Set observations to dictionary mode for Robomimic
+    env_cfg = parse_env_cfg(args.task, device=args.device, num_envs=1, overrides=overrides)
     env_cfg.observations.policy.concatenate_terms = False
-
-    # Set termination conditions
     env_cfg.terminations.time_out = None
-
-    # Disable recorder
     env_cfg.recorders = None
-
-    # Extract success checking function
     success_term = _prepare_success_term(env_cfg)
-
-    # Set evaluation settings
     env_cfg.eval_mode = True
 
-    with launch_simulation(env_cfg, args_cli):
-        evaluate_models(env_cfg, success_term)
-
-
-def evaluate_models(env_cfg, success_term) -> None:
-    """Create the environment and evaluate every checkpoint under each evaluation setting."""
-    # Create environment
-    env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
-
-    # Acquire device
-    device = TorchUtils.get_torch_device(try_to_use_cuda=False)
-
-    # Get model checkpoints
-    model_checkpoints = [f.name for f in os.scandir(args_cli.input_dir) if f.is_file()]
-
-    # Set up seeds
-    seeds = random.sample(range(0, 10000), args_cli.num_seeds) if args_cli.seeds is None else args_cli.seeds
-
-    # Create log directory if it doesn't exist
-    os.makedirs(args_cli.log_dir, exist_ok=True)
-
-    # Evaluate each seed
-    for seed in seeds:
-        output_path = os.path.join(args_cli.log_dir, f"{args_cli.log_file}_seed_{seed}")
-        path = pathlib.Path(output_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Initialize results summary
-        results_summary = dict()
-        results_summary["overall"] = {}
-        for setting in LIGHTING_SETTINGS:
-            results_summary[setting] = {}
-
-        with open(output_path, "w") as file:
-            # Evaluate each setting
-            for setting in LIGHTING_SETTINGS:
-                env.cfg.eval_type = setting
-
-                file.write(f"Evaluation setting: {setting}\n")
-                file.write("=" * 80 + "\n\n")
-
-                print(f"Evaluation setting: {setting}")
-                print("=" * 80)
-
-                # Evaluate each model
-                for model in model_checkpoints:
-                    # Skip early checkpoints
-                    model_epoch = int(model.split(".")[0].split("_")[-1])
-                    if model_epoch < args_cli.start_epoch:
-                        continue
-
-                    model_path = os.path.join(args_cli.input_dir, model)
-                    success_rate = evaluate_model(
-                        model_path=model_path,
-                        env=env,
-                        device=device,
-                        success_term=success_term,
-                        num_rollouts=args_cli.num_rollouts,
-                        horizon=args_cli.horizon,
-                        seed=seed,
-                        output_file=output_path,
-                    )
-
-                    # Store results
-                    results_summary[setting][model] = success_rate
-                    if model not in results_summary["overall"].keys():
-                        results_summary["overall"][model] = 0.0
-                    results_summary["overall"][model] += success_rate
-
-                    env.reset()
-
-                file.write("=" * 80 + "\n\n")
-                env.reset()
-
-            # Calculate overall success rates
-            for model in results_summary["overall"].keys():
-                results_summary["overall"][model] /= len(LIGHTING_SETTINGS)
-
-            # Write final summary
-            file.write("\nResults Summary (success rate):\n")
-            for setting in results_summary.keys():
-                file.write(f"\nSetting: {setting}\n")
-                for model in results_summary[setting].keys():
-                    file.write(f"{model}: {results_summary[setting][model]}\n")
-                max_key = max(results_summary[setting], key=results_summary[setting].get)
-                file.write(
-                    f"\nBest model for setting {setting} is {max_key} with success rate"
-                    f" {results_summary[setting][max_key]}\n"
-                )
-
-        env.close()
+    with launch_simulation(env_cfg, args), closing(gym.make(args.task, cfg=env_cfg).unwrapped) as env:
+        evaluate_models(env, success_term, args, get_torch_device(try_to_use_cuda=False))
 
 
 if __name__ == "__main__":
