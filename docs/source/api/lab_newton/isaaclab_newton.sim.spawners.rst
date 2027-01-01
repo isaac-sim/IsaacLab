@@ -62,7 +62,9 @@ Newton provides the backend-specific deformable material cfgs. Deformable materi
     MPMParticleSpawnerCfg
     MPMGridCfg
     MPMPointsCfg
+    StreamingMPMGridCfg
     MPMParticleMaterialCfg
+    ParticleSurfaceCfg
 
 MPM Particles
 -------------
@@ -87,7 +89,16 @@ through its normal USD path during replication.
     :show-inheritance:
     :exclude-members: __init__, func
 
+.. autoclass:: StreamingMPMGridCfg
+    :members:
+    :show-inheritance:
+    :exclude-members: __init__, func
+
 .. autoclass:: MPMParticleMaterialCfg
     :members:
     :show-inheritance:
+    :exclude-members: __init__
+
+.. autoclass:: ParticleSurfaceCfg
+    :members:
     :exclude-members: __init__
