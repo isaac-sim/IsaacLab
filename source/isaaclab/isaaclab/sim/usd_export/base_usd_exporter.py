@@ -15,6 +15,7 @@ import shutil
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Collection
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
@@ -505,13 +506,14 @@ class BaseUsdExporter(ABC):
         """
         temporary = os.path.realpath(tempfile.gettempdir())
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
-        if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
+        # Path.is_relative_to is also False for a path on another Windows drive, where os.path.commonpath raises.
+        if source is None or not os.path.isfile(source) or not Path(source).is_relative_to(temporary):
             return asset
         if Sdf.FileFormat.FindByExtension(source):
             # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.
             converted = os.path.join(temporary, "IsaacLab")
             rewritten = os.path.relpath(source, temporary).split(os.sep)[0].startswith("isaaclab_usd_")
-            if os.path.commonpath([source, converted]) != converted and not rewritten:
+            if not Path(source).is_relative_to(converted) and not rewritten:
                 return asset
             raise ValueError(
                 f"USD layer '{source}' is in the temporary directory and would be lost with it; reference a persistent"

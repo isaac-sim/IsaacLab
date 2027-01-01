@@ -279,6 +279,7 @@ Guidelines for modifications:
 * Yun Liu
 * Yusuf Guenena
 * YuTeh Shen
+* Yuya Bunya
 * Zehao Wang
 * Zeng Qingcheng
 * Zihan Xu

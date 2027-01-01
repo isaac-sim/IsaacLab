@@ -7,6 +7,8 @@
 
 import contextlib
 import shutil
+import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -686,8 +688,6 @@ def test_scenes_with_deformable_or_cable_objects_are_refused():
 
 def test_converted_usd_in_the_temporary_directory_is_refused(tmp_path, monkeypatch):
     """A layer an asset converter wrote to its default temporary folder would be lost; other USD stays referenced."""
-    import tempfile
-
     from isaaclab.sim.usd_export.base_usd_exporter import BaseUsdExporter
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
@@ -703,6 +703,17 @@ def test_converted_usd_in_the_temporary_directory_is_refused(tmp_path, monkeypat
         with pytest.raises(ValueError, match="temporary directory"):
             BaseUsdExporter._copy_temporary_file(str(layer), export)
     assert BaseUsdExporter._copy_temporary_file(str(authored), export) == str(authored)
+
+
+@pytest.mark.windows_ci
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has drives.")
+def test_an_asset_on_another_drive_than_the_temporary_directory_stays_referenced(tmp_path, monkeypatch):
+    asset = tmp_path / "robot.usda"
+    Sdf.Layer.CreateNew(str(asset)).Save()
+    drive = "Y:" if asset.resolve().drive.upper() == "Z:" else "Z:"
+    monkeypatch.setattr(tempfile, "tempdir", drive + "\\Temp")
+
+    assert BaseUsdExporter._copy_temporary_file(str(asset), str(tmp_path / "exported.usda")) == str(asset)
 
 
 def test_material_shared_with_a_collider_not_exported_is_not_changed():
