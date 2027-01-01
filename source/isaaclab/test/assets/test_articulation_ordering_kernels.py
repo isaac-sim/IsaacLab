@@ -10,7 +10,7 @@ import pytest
 import warp as wp
 
 from isaaclab.assets.articulation.ordering_kernels import (
-    launch_reorder_joint_targets_user_to_backend,
+    make_write_joint_targets,
     reorder_2d_backend_to_user,
     reorder_body_state_backend_to_user,
     reorder_generalized_vector_backend_to_user,
@@ -148,19 +148,13 @@ def test_reorder_joint_targets_user_to_backend_writes_only_flagged_outputs(
     backend_vel = wp.array(vel_sentinel, dtype=wp.float32, device="cpu")
     backend_act = wp.array(act_sentinel, dtype=wp.float32, device="cpu")
 
-    launch_reorder_joint_targets_user_to_backend(
-        user_effort=user_effort,
-        user_pos_target=user_pos,
-        user_vel_target=user_vel,
-        backend_to_user=backend_to_user,
-        write_effort=write_effort,
-        write_pos_target=write_pos,
-        write_vel_target=write_vel,
-        write_joint_act=write_act,
-        backend_effort=backend_effort,
-        backend_pos_target=backend_pos,
-        backend_vel_target=backend_vel,
-        backend_joint_act=backend_act,
+    wp.launch(
+        make_write_joint_targets(
+            ordered=True, effort=write_effort, position=write_pos, velocity=write_vel, actuation=write_act
+        ),
+        dim=user_effort.shape,
+        inputs=[user_effort, user_pos, user_vel, backend_to_user],
+        outputs=[backend_effort, backend_pos, backend_vel, backend_act],
         device="cpu",
     )
 

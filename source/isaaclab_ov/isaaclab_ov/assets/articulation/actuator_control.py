@@ -133,26 +133,21 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
             user_effort = collection._joint_effort_target_sim
             user_pos_target = collection._joint_pos_target_sim
             user_vel_target = collection._joint_vel_target_sim
-        if articulation.data.has_joint_ordering:
-            if write_effort or write_pos or write_vel:
-                ordering_kernels.launch_reorder_joint_targets_user_to_backend(
-                    user_effort=user_effort,
-                    user_pos_target=user_pos_target,
-                    user_vel_target=user_vel_target,
-                    backend_to_user=articulation.data.joint_ordering.backend_to_user,
-                    write_effort=write_effort,
-                    write_pos_target=write_pos,
-                    write_vel_target=write_vel,
-                    write_joint_act=False,
-                    backend_effort=articulation._applied_effort_backend,
-                    backend_pos_target=articulation._joint_pos_target_backend,
-                    backend_vel_target=articulation._joint_vel_target_backend,
-                    backend_joint_act=None,
-                    device=self.device,
-                )
+        ordering = articulation.data.joint_ordering
+        if ordering is not None:
             effort = articulation._applied_effort_backend
             pos_target = articulation._joint_pos_target_backend
             vel_target = articulation._joint_vel_target_backend
+            if write_effort or write_pos or write_vel:
+                wp.launch(
+                    ordering_kernels.make_write_joint_targets(
+                        ordered=True, effort=write_effort, position=write_pos, velocity=write_vel, actuation=False
+                    ),
+                    dim=user_effort.shape,
+                    inputs=[user_effort, user_pos_target, user_vel_target, ordering.backend_to_user],
+                    outputs=[effort, pos_target, vel_target, None],
+                    device=self.device,
+                )
         else:
             effort = user_effort
             pos_target = user_pos_target
