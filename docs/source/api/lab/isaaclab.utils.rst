@@ -13,6 +13,7 @@
       buffers
       datasets
       dict
+      faults
       interpolation
       logger
       math
@@ -90,6 +91,15 @@ Dictionary operations
 
 .. automodule:: isaaclab.utils.dict
    :members:
+   :show-inheritance:
+
+Observation faults
+~~~~~~~~~~~~~~~~~~
+
+.. automodule:: isaaclab.utils.faults
+   :members:
+   :imported-members:
+   :special-members: __call__
    :show-inheritance:
 
 Interpolation operations

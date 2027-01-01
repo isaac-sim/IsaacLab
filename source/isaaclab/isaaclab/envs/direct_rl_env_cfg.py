@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from ..scene import InteractiveSceneCfg
 from ..sim import SimulationCfg
 from ..utils import configclass
+from ..utils.faults import FaultModelCfg
 from ..utils.noise import NoiseModelCfg
 from .common import SpaceType, ViewerCfg
 from .utils.video_recorder_cfg import VideoRecorderCfg
@@ -73,8 +74,8 @@ class DirectRLEnvCfg:
     Under Same-Step autoreset (see :attr:`~isaaclab.envs.DirectRLEnv.metadata`), an environment that
     terminates is reset within the same :meth:`~isaaclab.envs.DirectRLEnv.step` call, so the returned
     observation belongs to the *new* episode. When this flag is True, the observation is computed once
-    more *before* the reset and stored under ``extras["final_obs"]`` (with the same observation noise
-    as the returned observation applied), so wrappers can report it as the true terminal observation
+    more *before* the reset and stored under ``extras["final_obs"]`` with the ending episode's
+    observation noise and faults, so wrappers can report it as the true terminal observation
     for value bootstrapping.
 
     Defaults to False, which preserves the previous behavior: no terminal observation is captured,
@@ -179,6 +180,13 @@ class DirectRLEnvCfg:
     which means no noise is added.
 
     Please refer to the :class:`isaaclab.utils.noise.NoiseModel` class for more details.
+    """
+
+    observation_fault_model: FaultModelCfg | None = None
+    """Scheduled faults applied to the policy tensor after noise. Defaults to disabled.
+
+    Schedules use the environment seed (zero if unset). When :attr:`log_dir` is set, the model writes
+    its configuration and realized schedules there at reset. See :class:`isaaclab.utils.faults.FaultModel`.
     """
 
     action_space: SpaceType = MISSING
