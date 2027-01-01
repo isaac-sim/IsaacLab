@@ -254,9 +254,9 @@ def _power_consumption(
 
 
 power_consumption = Term(
-    torch=lambda actions, joint_vel, joint_ids, scaled_gears: (
-        (actions * joint_vel[:, joint_ids] * scaled_gears).abs().sum(dim=1)
-    ),
+    torch=lambda actions, joint_vel, joint_ids, scaled_gears: (actions * joint_vel[:, joint_ids] * scaled_gears)
+    .abs()
+    .sum(dim=1),
     warp=_power_consumption,
     init=_init_gears,
     state={"scaled_gears": State(("joint_ids",), initial=float("nan"), persistent=True)},

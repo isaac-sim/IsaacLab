@@ -83,7 +83,7 @@ def joint_pos_out_of_bounds(joints: Entity | SubsetSelector, bounds: tuple[float
 
     Args:
         joints: The joints to check, or an entity for all of its joints.
-        bounds: Lower and upper joint position [rad or m].
+        bounds: Lower and upper joint position [m or rad, depending on joint type].
     """
 
 

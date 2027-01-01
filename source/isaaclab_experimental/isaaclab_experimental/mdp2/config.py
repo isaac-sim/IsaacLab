@@ -24,6 +24,9 @@ MISSING: Any = dataclasses.MISSING
 """Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
 checkers accept it in a task's dicts of uses and in any field."""
 
+SCENE_FIELDS = ("env_origins", "gravity_w", "level_origins")
+"""Fields of the scene that typed terms bind by name, see :func:`typed_term`."""
+
 
 class Phase(enum.IntEnum):
     """Kind of a term use, which determines where it runs in a step.
@@ -393,10 +396,6 @@ class Action(TermCfg):
     rate: ActionRate = ActionRate.PHYSICS
 
 
-SCENE_FIELDS = ("env_origins", "gravity_w", "level_origins")
-"""Fields of the scene that typed terms bind by name, see :func:`typed_term`."""
-
-
 @dataclass(frozen=True)
 class TypedTerm(Term, Generic[P, U]):
     """A term that is also the typed constructor of its uses, see :func:`typed_term`."""
@@ -729,7 +728,9 @@ def _hook_names(term: Term) -> tuple[list[str], set[str]]:
     """Return the arguments that the Torch hooks of a term need, in order, and all that its hooks and ``init`` take."""
     needed, taken = {}, set()
     for hook in (*vars(term.torch).values(), term.init):
-        for name, p in inspect.signature(hook).parameters.items() if hook is not None else ():
+        if hook is None:
+            continue
+        for name, p in inspect.signature(hook).parameters.items():
             if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
                 taken.add(name)
                 if p.default is p.empty and hook is not term.init:
@@ -762,7 +763,6 @@ def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
     if isinstance(selection, SubsetSelector) and not {"joint_ids", "body_ids"} & set(needed):
         raise TypeError(f"{term.__name__} reads every element of its entity; pass the entity, not {selection}.")
 
-    # The other inputs come from the MDP, the scene, or the selected entity
     passed = {"mask", "out", "cache", "rng", *term.state, *term.params, *params, *fields}
     passed |= {Command: {"command"}, Action: {"action"}}.get(use_type, set())
     known = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}

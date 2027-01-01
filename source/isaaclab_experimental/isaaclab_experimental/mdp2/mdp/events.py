@@ -104,7 +104,8 @@ def reset_joints(
 
     Args:
         joints: The joints to reset, or an entity for all of its joints.
-        offset: Ranges ``(low, high)`` of the position [rad or m] and velocity [rad/s or m/s] offsets.
+        offset: Ranges ``(low, high)`` of the offsets of the position [m or rad, depending on joint type] and the
+            velocity [m/s or rad/s, depending on joint type].
         scale: Ranges ``(low, high)`` of the factors of the default position and velocity.
     """
 
@@ -188,8 +189,10 @@ def reset_root_state_uniform(
 
     Args:
         entity: The entity to reset.
-        pose_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the pose offset [m, rad].
-        velocity_range: Six ranges in the same order of the velocity offset [m/s, rad/s].
+        pose_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the pose offset [m, rad]. The position
+            is relative to the environment origin and offset along the world axes, and the rotation is applied in the
+            default root frame.
+        velocity_range: Six ranges in the same order of the velocity offset [m/s, rad/s], along the world axes.
     """
 
 
@@ -228,7 +231,8 @@ def push_by_setting_velocity(
 
     Args:
         entity: The entity to push.
-        velocity_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the velocity change [m/s, rad/s].
+        velocity_range: Six ranges ``(low, high)``, for x, y, z, roll, pitch, yaw, of the velocity change [m/s, rad/s],
+            along the world axes.
         interval_range_s: Range ``(low, high)`` [s] of the time between pushes, which interval events need.
         mode: When the event runs.
     """
@@ -519,8 +523,9 @@ def randomize_actuator_gains(
 
     Args:
         joints: The joints to randomize, or an entity for all of its joints.
-        stiffness_distribution_params: Stiffness range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
-        damping_distribution_params: Damping range, likewise.
+        stiffness_distribution_params: Stiffness range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it
+            [N/m or N·m/rad, depending on joint type], or a factor for ``"scale"``.
+        damping_distribution_params: Damping range, likewise [N·s/m or N·m·s/rad, depending on joint type].
         operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
         distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
         mode: When the event runs.
@@ -592,15 +597,16 @@ def randomize_joint_parameters(
     *,
     mode: EventMode = EventMode.RESET,
 ) -> Event:
-    """Randomize the friction coefficients and armatures of joints from their values at startup.
+    """Randomize the friction efforts and armatures of joints from their values at startup.
 
-    Each world and joint gets one sample. Friction coefficients stay non-negative. MDP1's joint position limit
+    Each world and joint gets one sample. Friction efforts stay non-negative. MDP1's joint position limit
     randomization is not supported.
 
     Args:
         joints: The joints to randomize, or an entity for all of its joints.
-        friction_distribution_params: Friction range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it.
-        armature_distribution_params: Armature range, likewise.
+        friction_distribution_params: Friction range ``(low, high)`` or Gaussian ``(mean, std)``, or None to keep it
+            [N or N·m, depending on joint type], or a factor for ``"scale"``.
+        armature_distribution_params: Armature range, likewise [kg or kg·m², depending on joint type].
         operation: How a sample applies to the startup value: ``"add"``, ``"scale"``, or ``"abs"`` to replace it.
         distribution: ``"uniform"``, ``"log_uniform"``, or ``"gaussian"``.
         mode: When the event runs.
@@ -646,7 +652,8 @@ def randomize_rigid_body_com(
 
     Args:
         bodies: The bodies to randomize, or an entity for all of its bodies.
-        com_range: Three ranges ``(low, high)`` [m] of the offset, in the order x, y, z, where MDP1 takes a dict.
+        com_range: Three ranges ``(low, high)`` [m] of the offset in the body frame, in the order x, y, z, where MDP1
+            takes a dict.
         mode: When the event runs.
     """
 

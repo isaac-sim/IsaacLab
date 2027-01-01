@@ -340,7 +340,7 @@ def joint_pos_target_l2(
 
     Args:
         joints: The joints to compare, or an entity for all of its joints.
-        target: Target position of every selected joint [rad or m].
+        target: Target position of every selected joint [m or rad, depending on joint type].
         weight: Weight of the reward, negative for a penalty.
         scale: Field of one value per world that multiplies the reward, such as a curriculum's ramp, or None.
     """
@@ -953,7 +953,7 @@ def feet_air_time_variance(
     weight: float | Tunable = 1.0,
     scale: FieldSelector | None = None,
 ) -> Reward:
-    """Sum of the variances [s²] across the feet of their last swing and stance times.
+    """Sum of the sample variances [s²] across the feet of their last swing and stance times.
 
     Zero for planar velocity commands of at most 0.1 m/s.
 

@@ -199,7 +199,7 @@ def hold(joints: mdp2.SubsetSelector, offset: float = 0.0) -> mdp2.Event:
     )
 
 
-def reset_to(source: mdp.FromTask | mdp.FromSources, **params) -> mdp2.Event:
+def reset_to(source: mdp.FromTask | mdp.FromSources, *, shared: bool = True, **params) -> mdp2.Event:
     return mdp.reset_to_states(
         STATE,
         source,
@@ -207,7 +207,7 @@ def reset_to(source: mdp.FromTask | mdp.FromSources, **params) -> mdp2.Event:
         env_origins=scene.env_origins,
         terminated=mdp2.terminated,
         time_out=mdp2.time_out,
-        shared=True,
+        shared=shared,
         **params,
     )
 

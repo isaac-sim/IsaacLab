@@ -41,8 +41,8 @@ def joint_pos(
 
     Args:
         joints: The joints to observe, or an entity for all of its joints.
-        noise: Noise added to the observation [rad or m].
-        clip: Range ``(low, high)`` [rad or m] to clip to after the noise.
+        noise: Noise added to the observation [m or rad, depending on joint type].
+        clip: Range ``(low, high)`` [m or rad, depending on joint type] to clip to after the noise.
         scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
@@ -77,8 +77,8 @@ def joint_pos_rel(
 
     Args:
         joints: The joints to observe, or an entity for all of its joints.
-        noise: Noise added to the observation [rad or m].
-        clip: Range ``(low, high)`` [rad or m] to clip to after the noise.
+        noise: Noise added to the observation [m or rad, depending on joint type].
+        clip: Range ``(low, high)`` [m or rad, depending on joint type] to clip to after the noise.
         scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
@@ -104,8 +104,8 @@ def joint_vel(
 
     Args:
         joints: The joints to observe, or an entity for all of its joints.
-        noise: Noise added to the observation [rad/s or m/s].
-        clip: Range ``(low, high)`` [rad/s or m/s] to clip to after the noise.
+        noise: Noise added to the observation [m/s or rad/s, depending on joint type].
+        clip: Range ``(low, high)`` [m/s or rad/s, depending on joint type] to clip to after the noise.
         scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
@@ -140,8 +140,8 @@ def joint_vel_rel(
 
     Args:
         joints: The joints to observe, or an entity for all of its joints.
-        noise: Noise added to the observation [rad/s or m/s].
-        clip: Range ``(low, high)`` [rad/s or m/s] to clip to after the noise.
+        noise: Noise added to the observation [m/s or rad/s, depending on joint type].
+        clip: Range ``(low, high)`` [m/s or rad/s, depending on joint type] to clip to after the noise.
         scale: Factor applied after the clip.
         history_length: Number of last observations to stack, or 0 for only the current one.
     """
@@ -219,8 +219,8 @@ def joint_pos_normalized(
 
     Args:
         joints: The joints to observe, or an entity for all of its joints.
-        zero: Position [rad or m] that maps to 0.
-        one: Position [rad or m] that maps to 1.
+        zero: Position [m or rad, depending on joint type] that maps to 0.
+        one: Position [m or rad, depending on joint type] that maps to 1.
         noise: Noise added to the observation.
         clip: Range ``(low, high)`` to clip to after the noise.
         scale: Factor applied after the clip.

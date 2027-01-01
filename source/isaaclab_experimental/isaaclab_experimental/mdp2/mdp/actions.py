@@ -65,8 +65,8 @@ def binary_joint_position(
 
     Args:
         joints: The gripper's joints, whose position targets to write.
-        open_position: Target [rad or m] of the open gripper.
-        close_position: Target [rad or m] of the closed gripper.
+        open_position: Target [m or rad, depending on joint type] of the open gripper.
+        close_position: Target [m or rad, depending on joint type] of the closed gripper.
         threshold: Action value that separates open from closed.
         close_above: Whether actions above the threshold close the gripper, rather than those at or below it.
     """
