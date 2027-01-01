@@ -142,18 +142,10 @@ class AssemblyEnv(DirectRLEnv):
         self.curriculum_height_bound, self.curriculum_height_step = self._get_curriculum_info(self.disassembly_dists)
         self._load_disassembly_data()
 
-        # Load grasp pose from json files given assembly ID
-        # Grasp pose tensors
-        self.palm_to_finger_center = (
-            torch.tensor([0.0, 0.0, -self.cfg_task.palm_to_finger_dist], device=self.device)
-            .unsqueeze(0)
-            .repeat(self.num_envs, 1)
+        # Fingertip pose in the plug frame when the plug is grasped
+        self.plug_grasp_pos_local, self.plug_grasp_quat_local = automate_algo.get_fingertip_grasp_pose(
+            self.plug_grasps, self.cfg_task.palm_to_finger_dist
         )
-        self.robot_to_gripper_quat = (
-            torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).unsqueeze(0).repeat(self.num_envs, 1)
-        )
-        self.plug_grasp_pos_local = self.plug_grasps[: self.num_envs, :3]
-        self.plug_grasp_quat_local = torch.roll(self.plug_grasps[: self.num_envs, 3:], -1, 1)
 
         # Computer body indices.
         self.fingertip_body_idx = self._robot.body_names.index("panda_fingertip_centered")
@@ -266,13 +258,6 @@ class AssemblyEnv(DirectRLEnv):
             self.fixed_quat,
             self.plug_grasp_pos_local,
             self.plug_grasp_quat_local,
-        )
-
-        self.gripper_goal_pos, self.gripper_goal_quat = combine_frame_transforms(
-            self.gripper_goal_pos,
-            self.gripper_goal_quat,
-            self.palm_to_finger_center,
-            self.robot_to_gripper_quat,
         )
 
         # Finite-differencing results in more reliable velocity estimates.
@@ -589,13 +574,6 @@ class AssemblyEnv(DirectRLEnv):
             self.held_quat,
             self.plug_grasp_pos_local,
             self.plug_grasp_quat_local,
-        )
-
-        gripper_goal_pos, gripper_goal_quat = combine_frame_transforms(
-            gripper_goal_pos,
-            gripper_goal_quat,
-            self.palm_to_finger_center,
-            self.robot_to_gripper_quat,
         )
 
         # Set target_pos
