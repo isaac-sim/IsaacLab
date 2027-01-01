@@ -17,6 +17,8 @@ The following table summarizes the interpretation of the prim paths for differen
 +---------------------+---------------------------+---------------------------------------------------------------+
 | Sensor Type         | Example Prim Path         | Pre-check                                                     |
 +=====================+===========================+===============================================================+
+| SpatialRT Camera    | /World/robot/base         | Leaf exists and resolves through :class:`FrameView`           |
++---------------------+---------------------------+---------------------------------------------------------------+
 | Visuo-Tactile Sensor| /World/robot/base         | Leaf exists and is a physics body (Rigid Body)                |
 +---------------------+---------------------------+---------------------------------------------------------------+
 

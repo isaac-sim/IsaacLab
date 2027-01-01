@@ -1,0 +1,1 @@
+* Added :class:`~isaaclab_contrib.sensors.SpatialRTCamera` and :class:`~isaaclab_contrib.sensors.SpatialRTCameraCfg` for pure-CUDA and Metal RGB-D rendering via SpatialRT on RTX and RT-core-free datacenter GPUs.
