@@ -34,6 +34,7 @@ from isaaclab_experimental.envs import (
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
+from isaaclab_newton.controllers import NewtonDifferentialIKControllerCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
@@ -124,6 +125,136 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
         seed=42,
         capture=capture,
     )
+
+
+@pytest.mark.parametrize("backend, rate", [("torch", mdp2.ActionRate.PHYSICS), ("warp", mdp2.ActionRate.CONTROL)])
+def test_differential_ik_holds_a_relative_cart_target(backend, rate):
+    """Two subtasks move their own carts in opposite directions, once per command even with decimation."""
+    cfg = cartpole_cfg(backend)
+    cfg.sim.use_newton_actuators = False  # Exercise multiple action calls in PHYSICS mode.
+    cfg.scene.robot.actuators["cart"].stiffness = 100.0
+    cfg.task.events.clear()
+
+    controller = NewtonDifferentialIKControllerCfg(
+        ik_method="pseudo_inverse", bandwidth=1.0 / cfg.sim.dt, damping=None, axis_weight=(1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    )
+    arm = mdp2.Entity("arm")
+
+    def drive(scale):
+        action = mdp2.Action(
+            mdp.differential_ik,
+            inputs={
+                "robot": arm,
+                "joint_ids": arm.joints("slider_to_cart"),
+                "body_ids": arm.bodies("cart"),
+                "joint_pos": arm.joint_pos,
+                "root_link_pose_w": arm.root_link_pose_w,
+                "body_link_pose_w": arm.body_link_pose_w,
+                "soft_joint_pos_limits": arm.soft_joint_pos_limits,
+                "episode_length": mdp2.episode_length,
+            },
+            outputs={"joint_pos_target": arm.joint_pos_target},
+            params={"controller": controller, "action_dim": 3, "use_relative_mode": True, "scale": scale},
+            rate=rate,
+        )
+        task = replace(cfg.task, actions={"cart": action})
+        return mdp2.rename(task, arm="robot")
+
+    cfg.task = mdp2.split(forward=drive(1.0), reverse=drive(-1.0))
+    env = MDP2RLEnv(cfg)
+    try:
+        assert mdp2.actions_capturable(env.mdp)
+        env.reset()
+        actions = torch.zeros(env.num_envs, 3, device=env.device)
+        data = env.scene["robot"].data
+        direction = torch.ones(env.num_envs, device=env.device)
+        direction[env.num_envs // 2 :] = -1
+        for delta in (0.1, -0.1):
+            # The cart's X Jacobian is one, so the desired joint position is known exactly.
+            actions[:, 0] = delta
+            expected = data.joint_pos.torch[:, 0] + direction * delta
+            env.step(actions)
+            torch.testing.assert_close(
+                env.scene["robot"].actuators.target_command.position.torch[:, 0], expected, atol=1e-5, rtol=1e-5
+            )
+        assert env.is_captured and env.num_graphs == 1
+
+        tool_target = mdp2.Observation(
+            mdp2.Term(torch=lambda target: target, shape=("worlds", 7)),
+            inputs={"target": mdp2.term_state("actions.cart", "target")},
+        )
+        task = replace(cfg.task, observations={"tool_target": {"pose": tool_target}})
+        env.update_task(task, truncate=False)
+        for delta in (0.04, -0.06):
+            actions[:, 0] = delta
+            expected = data.joint_pos.torch[:, 0] + direction * delta
+            observations, *_ = env.step(actions)
+            torch.testing.assert_close(observations["tool_target"][:, 0], expected, atol=1e-5, rtol=1e-5)
+        assert env.is_captured and env.num_graphs == 1
+    finally:
+        env.close()
+
+
+def test_pink_ik_applies_at_each_physics_step():
+    """Bind a Pink action with a stub to exercise the MDP2 lifecycle without Pink installed."""
+    calls = []
+
+    class StubAction:
+        action_dim = 7
+
+        def __init__(self, cfg, env):
+            self.asset = env.scene[cfg.asset_name]
+            self.joint_ids, _ = self.asset.find_joints("slider_to_cart")
+
+        def reset(self, _env_ids):
+            pass
+
+        def process_actions(self, action):
+            calls.append("process")
+            self.target = action[:, :1].clone()
+
+        def apply_actions(self):
+            calls.append("apply")
+            self.asset.actuators.target_command.set_position_index(value=self.target, joint_ids=self.joint_ids)
+
+    @configclass
+    class StubCfg:
+        class_type: type = StubAction
+        asset_name: str = "robot"
+        controller: SimpleNamespace = SimpleNamespace(articulation_name="robot")
+        enable_gravity_compensation: bool = True
+
+    cfg = cartpole_cfg(capture=False)
+    cfg.sim.use_newton_actuators = False
+    cfg.task.events.clear()
+    action = mdp2.Action(
+        mdp.pink_ik,
+        inputs={"episode_length": mdp2.episode_length},
+        outputs={"joint_pos_target": robot.joint_pos_target, "joint_effort_target": robot.joint_effort_target},
+        params={"cfg": StubCfg(), "action_dim": 7},
+    )
+    cfg.task = replace(cfg.task, actions={"cart": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        assert not mdp2.actions_capturable(env.mdp)
+        env.reset()
+        actions = torch.zeros(env.num_envs, 7, device=env.device)
+        actions[:, 6] = 1.0
+        for position in (0.07, -0.03):
+            actions[:, 0] = position
+            env.step(actions)
+            target = env.scene["robot"].actuators.target_command.position.torch
+            torch.testing.assert_close(target[:, 0], actions[:, 0])
+        assert calls == (["process"] + ["apply"] * cfg.decimation) * 2
+
+        wrong_dim = replace(action, params={**action.params, "action_dim": 6})
+        with pytest.raises(ValueError, match="Expected 6 Pink command columns, but the controller takes 7"):
+            env.update_task(replace(cfg.task, actions={"cart": wrong_dim}), truncate=False)
+        missing_effort = replace(action, outputs={"joint_pos_target": robot.joint_pos_target})
+        with pytest.raises(ValueError, match="gravity compensation requires a joint_effort_target output"):
+            env.update_task(replace(cfg.task, actions={"cart": missing_effort}), truncate=False)
+    finally:
+        env.close()
 
 
 def rollout(cfg: MDP2RLEnvCfg, num_steps: int) -> tuple[int, list[dict[str, torch.Tensor]]]:
@@ -615,7 +746,8 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
-def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs(backend):
     """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
     graphs, so that it runs every time rather than only at capture."""
     calls = []
@@ -623,7 +755,7 @@ def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
     def count(action: torch.Tensor, mask: torch.Tensor | None) -> None:
         calls.append(1)
 
-    cfg = cartpole_cfg()
+    cfg = cartpole_cfg(backend)
     action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
     cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
     env = MDP2RLEnv(cfg)

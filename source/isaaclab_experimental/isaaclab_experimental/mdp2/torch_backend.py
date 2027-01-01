@@ -26,12 +26,20 @@ def compile_launches(mdp: MDP) -> Launches:
         startup=_launches(mdp, mdp.plan.startup),
         # The actions are stored once per control step: with the actions that apply once, if any.
         process_actions=(
-            (Launch(lambda call: _apply_actions(mdp, call, mdp.plan.process_actions, store=True)),)
+            (
+                Launch(
+                    lambda call: _apply_actions(mdp, call, mdp.plan.process_actions, store=True),
+                    capturable=all(step.capturable for step in mdp.plan.process_actions),
+                ),
+            )
             if mdp.plan.process_actions
             else ()
         ),
         apply_actions=(
-            Launch(lambda call: _apply_actions(mdp, call, mdp.plan.apply_actions, store=not mdp.plan.process_actions)),
+            Launch(
+                lambda call: _apply_actions(mdp, call, mdp.plan.apply_actions, store=not mdp.plan.process_actions),
+                capturable=all(step.capturable for step in mdp.plan.apply_actions),
+            ),
         ),
         evaluate=(Launch(lambda call: _begin_evaluate(mdp, call)), *_launches(mdp, mdp.plan.evaluate, stepping=True)),
         reset=(Launch(lambda call: _begin_reset(mdp, call)), *_launches(mdp, mdp.plan.reset)),
@@ -68,6 +76,8 @@ def _apply_actions(mdp: MDP, call: Call, steps: tuple[Step, ...], store: bool) -
         offset = op.offset
         if isinstance(offset, FieldSelector):
             offset = call.state.arrays[offset].torch.view(mdp.num_worlds, -1)[:, ids]
+        elif isinstance(offset, tuple):
+            offset = call.state.arrays["action_offset", op.name].torch
         scale = call.state.arrays["action_scale", op.name].torch if isinstance(op.scale, tuple) else op.scale
         value = actions[:, op.columns] * scale + offset
         if op.clip is not None:

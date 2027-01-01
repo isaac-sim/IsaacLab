@@ -12,6 +12,9 @@ __all__ = [
     "uniform_variation",
     "variation",
     "binary_joint_position",
+    "signed_binary_joint_position",
+    "differential_ik",
+    "pink_ik",
     "heading_velocity_command",
     "heading_velocity_command_steered_on_resample",
     "uniform_pose_command",
@@ -104,7 +107,8 @@ __all__ = [
     "root_height_below_minimum",
 ]
 
-from .actions import binary_joint_position
+from .actions import binary_joint_position, signed_binary_joint_position
+from .inverse_kinematics import differential_ik, pink_ik
 from .commands import (
     heading_velocity_command,
     heading_velocity_command_steered_on_resample,

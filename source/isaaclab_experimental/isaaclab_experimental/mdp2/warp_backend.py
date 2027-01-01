@@ -157,6 +157,8 @@ def _actions(mdp: MDP, name: str, steps: tuple[Step, ...], store: bool) -> tuple
         if isinstance(op.offset, FieldSelector):
             offsets = code.argument(op.offset, wp.array2d(dtype=wp.float32), lambda call, op=op: rows(call, op.offset))
             offset = f"{offsets}[world, {index}]"
+        elif isinstance(op.offset, tuple):
+            offset = f"{_array(code, ('action_offset', op.name), wp.array(dtype=wp.float32))}[element]"
         else:
             offset = code.constant(float, op.offset)
         if isinstance(op.scale, tuple):

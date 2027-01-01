@@ -381,6 +381,15 @@ episode ended.
   :data:`~isaaclab_experimental.mdp2.mdp.binary_joint_position` for a gripper, which closes on either side of a
   threshold, as MDP1's binary joint actions do. A Python hook takes ``mask``, the worlds where the action applies,
   such as those that drew its task of a choice, and writes only there.
+  :data:`~isaaclab_experimental.mdp2.mdp.differential_ik` uses Newton's differential IK controller in the robot
+  root frame and supports CUDA graph capture while holding the tool target for the control step.
+  When porting from MDP1, set ``action_dim`` to 3 for position, 6 for relative pose, or 7 for absolute pose.
+  Use the equivalent Newton solver options, for example ``dls`` with ``lambda_val`` becomes
+  ``damped_least_squares`` with ``damping``. Set
+  ``bandwidth = 1 / physics_dt`` to apply the full correction at each solve as in MDP1, and divide any MDP1
+  ``joint_limit_avoidance_gain`` by ``physics_dt`` to preserve its per-solve correction.
+  If the arm has fewer joints than active command axes, use ``axis_weight`` to select the axes it controls,
+  since ``pseudo_inverse`` rejects an overconstrained task and ``adaptive_damping`` uses its maximum damping.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
   by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it

@@ -1011,5 +1011,5 @@ def _minus_origin(pose: torch.Tensor, origins: torch.Tensor) -> torch.Tensor:
     return relative
 
 
-def _as_warp(value: Any) -> wp.array:
-    return wp.from_torch(value) if isinstance(value, torch.Tensor) else value
+def _as_warp(value: Any, dtype: type | None = None) -> wp.array:
+    return wp.from_torch(value, dtype=dtype) if isinstance(value, torch.Tensor) else value
