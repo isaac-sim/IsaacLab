@@ -70,6 +70,13 @@ class MPMSolverCfg(NewtonSolverCfg):
     counts for the other grid types.
     """
 
+    max_active_cells_per_world: int = -1
+    """Active grid-cell capacity per world.
+
+    Set a positive integer to reserve this many cells times the number of worlds at solver construction.
+    Leave :attr:`max_active_cell_count` at ``-1`` when using this option. The default ``-1`` disables per-world sizing.
+    """
+
     max_leaf_node_count: int = -1
     """Maximum sparse-grid leaf-node count shared by all worlds.
 
@@ -89,7 +96,11 @@ class MPMSolverCfg(NewtonSolverCfg):
     """
 
     separate_worlds: bool = False
-    """Whether each Newton world uses an independent local MPM grid environment."""
+    """Whether each Newton world uses an independent local MPM grid.
+
+    Enable this for independent resets. Multi-world couplers require it unless both
+    :attr:`strain_basis` and :attr:`collider_basis` use particle bases such as ``"pic27"``.
+    """
 
     transfer_scheme: Literal["apic", "pic"] = "apic"
     """Particle-grid transfer scheme."""

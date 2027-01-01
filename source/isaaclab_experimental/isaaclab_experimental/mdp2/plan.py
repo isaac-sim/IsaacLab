@@ -426,6 +426,14 @@ def build_plan(
                 pending.clear()
             events[kind].append(Step(StepKind.COMPUTE, op))
             pending.update(selector for selector in op.writes if selector.scene)
+    # A state reset hook may read a derived field, such as a hand pose after a joint reset.
+    if pending:
+        for op in stateful:
+            if op.reset is not None and _reads_stale(op, pending, schema):
+                events["start"].append(
+                    Step(StepKind.COMMIT, op, capturable_commit=schema.capturable_commit, writes=frozenset(pending))
+                )
+                break
 
     return ExecutionPlan(
         startup=tuple(Step(StepKind.COMPUTE, op) for op in ops[Phase.STARTUP_EVENTS]),

@@ -139,9 +139,9 @@ class StateGenerator:
     simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
     terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
 
-    With ``capture``, on scene data that can capture, such as an environment's, the first roll runs eagerly and the
-    next ones replay CUDA graphs: one of the proposal, and one of a control step, which each step replays. The task's
-    terms must then be safe to capture, as an environment's are, see :class:`~isaaclab_experimental.mdp2.Term`.
+    With ``capture`` and scene data that supports capture, the first roll runs eagerly. Later rolls replay a CUDA
+    graph for the proposal and another for each control step. The task's terms must be safe to capture, see
+    :class:`~isaaclab_experimental.mdp2.Term`.
     """
 
     def __init__(
@@ -195,23 +195,21 @@ class StateGenerator:
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
-        captured = False
         if self._runs is None and self._capture and self._rolled:
-            # The first roll loaded every kernel module, so the capture records launches only. Capturing did the host
-            # work of the physics steps of one control step.
+            # Capture records launches only. Every replay must publish the steps it integrates.
             capture = functools.partial(self._scene_data.capture, pool=self._pool)
-            self._runs, captured = (capture(self._proposal), capture(self._settle_step) if self._steps else []), True
+            self._runs = capture(self._proposal), capture(self._settle_step) if self._steps else []
         proposal, settle_step = self._runs or ([work for _, work in self._proposal], None)
         for run in proposal:
             run()
-        for step in range(self._steps):
+        for _ in range(self._steps):
             if settle_step is None:
                 for _, work in self._settle_step:
                     work()
                 continue
             for run in settle_step:
                 run()
-            if self._physics_capturable and not (captured and step == 0):
+            if self._physics_capturable:
                 # The graph replayed the physics steps, but not their host work, such as counting them.
                 self._scene_data.sim.after_replay(self._scene_data.physics_steps)
         self._rolled = True
@@ -753,6 +751,13 @@ def _init(
         and any(value.shape[0] != num_groups for value in states.values())
     ):
         raise ValueError("Every output needs the same number of states, per group of worlds unless they are shared.")
+    for name, value in states.items():
+        output = ctx.outputs[name]
+        if value.shape[leading:] != output.shape[1:] or value.dtype != output.dtype or not value.isfinite().all():
+            raise ValueError(
+                f"The reset states for {name} must be finite {output.dtype} with trailing shape"
+                f" {tuple(output.shape[1:])}, got {value.dtype} {tuple(value.shape)}."
+            )
 
     strata_shape = None if strata is None else tuple(strata.values())
     stratum = None if strata is None else _strata(states, strata)

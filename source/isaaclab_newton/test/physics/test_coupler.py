@@ -59,6 +59,10 @@ class _FakeArray:
 
     data: np.ndarray
 
+    @property
+    def shape(self):
+        return self.data.shape
+
     def numpy(self) -> np.ndarray:
         return self.data.copy()
 
@@ -70,6 +74,7 @@ class _FakeArray:
 class _FakeModel:
     """Fields consulted by the coupler's pure configuration helpers."""
 
+    world_count: int = 1
     body_count: int = 3
     body_label: list[str] = field(
         default_factory=lambda: [
@@ -421,6 +426,15 @@ def test_proxy_build_uses_custom_and_default_collision_pipelines(monkeypatch):
     assert solver.coupling.proxies[0].collision_pipeline is custom_pipeline
     assert solver.coupling.proxies[1].collision_pipeline("soft-view") == ("soft-view", "explicit")
     assert isinstance(cfg.proxies[1].collision_pipeline, NewtonCollisionPipelineCfg)
+
+
+@pytest.mark.parametrize(("collider", "strain"), [("pic27", "P0"), ("S2", "pic27")])
+def test_coupled_mpm_requires_independent_grids_for_grid_backed_history(collider, strain):
+    """A coupled reset reaches every entry, even when only the robot was moved."""
+    cfg = MPMSolverCfg(collider_basis=collider, strain_basis=strain)
+    entry = CouplerEntryCfg(name="sand", solver_cfg=cfg, all_particles=True, in_place=True)
+    with pytest.raises(ValueError, match="sand.*separate_worlds=True"):
+        CouplerSolver(CouplerProxyCfg(entries=[entry]), _FakeModel(world_count=2), _NG)
 
 
 def test_mpm_entry_forwards_config_and_execution_policy():
