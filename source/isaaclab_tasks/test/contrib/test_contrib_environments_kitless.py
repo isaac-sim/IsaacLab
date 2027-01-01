@@ -11,10 +11,11 @@ import gymnasium as gym
 import pytest
 import torch
 
-from isaaclab.utils.math import euler_xyz_from_quat
+from isaaclab.utils.math import euler_xyz_from_quat, quat_apply
 
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.nist as nist
+from isaaclab_tasks.contrib.automate import automate_algo_utils
 from isaaclab_tasks.contrib.factory import factory_utils
 
 # Local imports should be imported last
@@ -32,6 +33,15 @@ def test_factory_one_sided_yaw_preserves_policy_action():
     target = factory_utils.fingertip_target_quat(upright, action, torch.full_like(action, 0.1), unidirectional_rot=True)
     torch.testing.assert_close(euler_xyz_from_quat(target)[2], torch.tensor([0.0, -0.05, -0.1]))
     torch.testing.assert_close(action[:, 2], yaw)
+
+
+@pytest.mark.unit
+def test_automate_grasp_places_fingertips_below_palm():
+    """A palm that points down, stored as (w, x, y, z), must hold the plug between the fingertips."""
+    grasp = torch.tensor([[0.01, -0.02, 0.1429, 0.0, 1.0, 0.0, 0.0]])
+    pos, quat = automate_algo_utils.get_fingertip_grasp_pose(grasp, palm_to_finger_dist=0.1134)
+    torch.testing.assert_close(pos, torch.tensor([[0.01, -0.02, 0.0295]]))
+    torch.testing.assert_close(quat_apply(quat, torch.tensor([[0.0, 0.0, 1.0]])), torch.tensor([[0.0, 0.0, -1.0]]))
 
 
 def test_nist_registration():

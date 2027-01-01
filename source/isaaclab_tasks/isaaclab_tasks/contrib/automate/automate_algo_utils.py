@@ -8,6 +8,7 @@ import trimesh
 import warp as wp
 
 from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.math import combine_frame_transforms, normalize
 
 """
 Util Functions
@@ -20,6 +21,24 @@ def get_gripper_open_width(obj_filepath):
     aabb = obj_mesh.bounds
 
     return min(0.04, (aabb[1][1] - aabb[0][1]) / 1.25)
+
+
+def get_fingertip_grasp_pose(
+    plug_grasps: torch.Tensor, palm_to_finger_dist: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Convert the stored palm poses to fingertip poses in the plug frame.
+
+    Args:
+        plug_grasps: Palm position [m] and orientation in (w, x, y, z) in the plug frame. Shape is (N, 7).
+        palm_to_finger_dist: Distance from the palm to the fingertip center along the z-axis of the palm [m].
+
+    Returns:
+        Fingertip position [m], shape (N, 3), and orientation in (x, y, z, w), shape (N, 4), in the plug frame.
+    """
+    # Some quaternions in the grasp file are not exactly of unit length.
+    palm_quat = normalize(plug_grasps[:, 3:].roll(-1, dims=1))
+    offset = plug_grasps.new_tensor([0.0, 0.0, palm_to_finger_dist]).expand(len(plug_grasps), -1)
+    return combine_frame_transforms(plug_grasps[:, :3], palm_quat, offset)
 
 
 """
