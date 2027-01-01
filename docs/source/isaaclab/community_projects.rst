@@ -10,6 +10,8 @@ Follow each project's documentation for its supported versions and setup.
   Quadruped locomotion with sim-to-sim and sim-to-real transfer.
 * `IsaacSwim <https://github.com/danyichen/IsaacSwim>`_:
   Underwater robotics: hydrodynamics, buoyancy, currents, thrusters and marine sensors for any articulation.
+* `MORobo <https://github.com/Scentience/scentience-isaacsim>`_:
+  Simulated gas plumes and stereo gas sensors for robotic odor source localization.
 * `robot_lab <https://github.com/fan-ziqi/robot_lab>`_:
   Locomotion tasks for quadrupeds, wheeled-legged robots, and humanoids.
 
