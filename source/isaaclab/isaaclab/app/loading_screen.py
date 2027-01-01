@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import ntpath
 import os
 import random
 import re
@@ -18,9 +19,11 @@ import tempfile
 import threading
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import wraps
 from typing import IO, Any
+from urllib.parse import urlparse
 
 from rich.cells import cell_len, chop_cells, set_cell_size
 from rich.color import ColorSystem
@@ -30,6 +33,8 @@ from rich.live import Live
 from rich.text import Text
 
 from ._remote_greetings import RemoteGreetings
+
+logger = logging.getLogger(__name__)
 
 _LABEL_WIDTH = 14
 _STAGE_WIDTH = 22
@@ -139,6 +144,28 @@ def report_activity(activity: str | None) -> None:
     """
     if _active_screen is not None:
         _active_screen.set_activity(activity)
+
+
+@contextmanager
+def loading_asset(path: str, *, group: str = "", index: int = 1, total: int = 1) -> Iterator[None]:
+    """Show the file under the stage bar and log the first file and each tenth of a batch."""
+    name = ntpath.basename(urlparse(path).path)
+    label = f"Loading asset [{index}/{total}] {group}: {name}" if group else f"Loading asset {name}"
+    if group and (index == 1 or index * 10 // total != (index - 1) * 10 // total):
+        logger.info("%s", label)
+
+    # The spawner's label already includes the file being retrieved. Live refreshes it at the display rate.
+    screen = _active_screen
+    if screen is None or not screen._enabled or screen._asset:
+        yield
+        return
+    with screen._render_lock:
+        screen._asset = label
+    try:
+        yield
+    finally:
+        with screen._render_lock:
+            screen._asset = ""
 
 
 def _format_run_summary(title: str, fields: dict[str, str], *, width: int, ascii_only: bool = False) -> str:
@@ -367,6 +394,7 @@ class LoadingScreen:
         self._stage = ""
         self._steps = 0
         self._activities: list[str] = []
+        self._asset = ""
         self._progress_percent = 0.0
         self._show_progress = False
         self._summary_title: str | None = None
@@ -591,6 +619,8 @@ class LoadingScreen:
                 ascii_only=self._ascii_only,
             )
             renderables.append(Text(progress, no_wrap=True, overflow="crop"))
+            if self._asset:
+                renderables.append(Text(f"  {self._asset}", no_wrap=True, overflow="ellipsis"))
         return Constrain(Group(*renderables) if renderables else Text(""), display_width)
 
     def _write(self, text: str) -> None:
