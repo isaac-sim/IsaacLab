@@ -174,6 +174,7 @@ Guidelines for modifications:
 * Mark Finean
 * Masoud Moghani
 * Mateo Guaman Castro
+* Matt Van Horn
 * Matthew Taylor
 * Maurice Rahme
 * Michael Gussert
