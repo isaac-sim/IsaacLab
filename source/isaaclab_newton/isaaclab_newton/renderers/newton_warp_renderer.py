@@ -60,7 +60,7 @@ def _check_shared_intrinsics(intrinsics: wp.array(dtype=wp.mat33f), different: w
 
 
 @wp.kernel(enable_backward=False)
-def _update_camera_rays(intrinsics: wp.array(dtype=wp.mat33f), rays: wp.array4d(dtype=wp.vec3f)):
+def _update_camera_rays(intrinsics: wp.array(dtype=wp.mat33f), near: float, rays: wp.array4d(dtype=wp.vec3f)):
     y, x = wp.tid()
     matrix = intrinsics[0]
     direction = wp.vec3f(
@@ -68,8 +68,16 @@ def _update_camera_rays(intrinsics: wp.array(dtype=wp.mat33f), rays: wp.array4d(
         -(float(y) + 0.5 - matrix[1, 2]) / matrix[1, 1],
         -1.0,
     )
-    rays[y, x, 0, 0] = wp.vec3f(0.0)
+    # Rays start on the near plane. Newton's planar depth includes the offset of their origins.
+    rays[y, x, 0, 0] = near * direction
     rays[y, x, 0, 1] = wp.normalize(direction)
+
+
+@wp.kernel(enable_backward=False)
+def _add_ray_origin_distance(rays: wp.array4d(dtype=wp.vec3f), distance: wp.array3d(dtype=wp.float32)):
+    view, y, x = wp.tid()
+    if distance[view, y, x] > 0.0:
+        distance[view, y, x] += wp.length(rays[y, x, 0, 0])
 
 
 @wp.kernel(enable_backward=False)
@@ -124,6 +132,7 @@ class NewtonCameraRenderData:
         self.device = model.device
 
         self.camera_rays: wp.array(dtype=wp.vec3f, ndim=4) = None
+        self.rays_start_at_near_plane = False
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
@@ -132,7 +141,7 @@ class NewtonCameraRenderData:
         self._seg_dests: dict[str, tuple[wp.array, NewtonSegmentationMapping]] = {}
         self.width = spec.cfg.width
         self.height = spec.cfg.height
-        # Newton has no near plane; only the far clip applies.
+        # OpenCV cameras and custom rays have no near plane; only the far clip applies.
         spawn = spec.cfg.spawn
         clipping_range = spawn.clipping_range if spawn is not None else None
         self.near_clip: float | None = float(clipping_range[0]) if clipping_range is not None else None
@@ -250,7 +259,9 @@ class NewtonCameraRenderData:
         rays = self.camera_rays
         if rays is None:
             rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
-        wp.launch(_update_camera_rays, (self.height, self.width), [intrinsics, rays], device=self.device)
+        near = self.near_clip or 0.0
+        wp.launch(_update_camera_rays, (self.height, self.width), [intrinsics, near, rays], device=self.device)
+        self.rays_start_at_near_plane = True
         self.camera_rays = rays
 
     def _build_distortion_rays(self) -> wp.array(dtype=wp.vec3f, ndim=4):
@@ -432,6 +443,7 @@ class NewtonWarpRenderer(BaseRenderer):
             data.camera_rays = rays
         else:
             wp.copy(data.camera_rays, rays)
+        data.rays_start_at_near_plane = False
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
@@ -521,6 +533,14 @@ class NewtonWarpRenderer(BaseRenderer):
             clear_data=SensorCamera.ClearData(clear_color=sensor_data.clear_color, **clear_depth),
             render_config=sensor_data.render_config,
         )
+
+        if sensor_data.rays_start_at_near_plane and outputs.depth_image is not None:
+            wp.launch(
+                _add_ray_origin_distance,
+                outputs.depth_image.shape,
+                [sensor_data.camera_rays, outputs.depth_image],
+                device=outputs.depth_image.device,
+            )
 
         if outputs.hdr_color_image is not None and sensor_data._hdr_background_color is not None:
             wp.launch(
