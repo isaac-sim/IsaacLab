@@ -324,6 +324,13 @@ def _check_random_actions(
             # A bank sized for training takes most of a run with a few environments.
             size = min(32, conditional_reset.params["buffer_size_per_group"])
             conditional_reset.params["buffer_size_per_group"] = size
+        if task_name.startswith("IsaacContrib-TableTop-"):
+            # Cooking the collision of all 100 assets takes minutes. Three per category still fill every task family.
+            for slot in env_cfg.scene.objects.rigid_objects.values():
+                by_category = {}
+                for asset in slot.spawn.assets_cfg:
+                    by_category.setdefault(dict(asset.semantic_tags)["category"], []).append(asset)
+                slot.spawn.assets_cfg = [asset for assets in by_category.values() for asset in assets[:3]]
         # set config args
         env_cfg.sim.create_stage_in_memory = create_stage_in_memory
 

@@ -83,7 +83,7 @@ LONG_RUNNING_TESTS = {"test_nerd_solver.py", "test_contact_sensor.py"}
 """Start long single-worker files early so shorter tests can fill the remaining slots."""
 
 EXCLUSIVE_TESTS = [
-    "test_ovrtx_renderer_contract.py",  # One test needs about 13 GB of GPU memory.
+    "test_ovrtx_split_search_memory.py",  # Needs about 13 GB of GPU memory.
     "test_system_check.py",  # The real CPU benchmark skips noisy measurements.
 ]
 """Test files that run with no other test file alongside them, when a job runs several files at once."""

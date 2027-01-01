@@ -2907,65 +2907,6 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
             SimulationContext.from_stage().close_backend(renderer.scene)
 
 
-@pytest.mark.integration
-@pytest.mark.rendering
-def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplog):
-    """A real failed first frame of OVRTX starts the search, so the error text of OVRTX still matches."""
-    import ovrtx
-
-    from pxr import Gf, UsdGeom
-
-    if not torch.cuda.is_available():
-        pytest.skip("OVRTX rendering requires CUDA")
-    device = "cuda:0"
-    if torch.cuda.get_device_properties(torch.device(device)).total_memory < 16 * 1024**3:
-        pytest.skip("The failed frame allocates its oversized buffer first and needs about 13 GB of GPU memory")
-    num_envs, image_size, spp = 4, 1024, 40
-    SimulationContext.from_stage().device = device
-    env_template = "/World/envs/env_{}"
-    stage, renderer = _make_live_scene(env_template, num_envs, num_envs, OVRTXRendererCfg())
-    UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam0").AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
-    UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(_SPLIT_CUBE_SIZE)
-
-    errors = []
-    native_step = ovrtx.Renderer.step
-
-    def recording_step(renderer, render_products, *args, **kwargs):
-        try:
-            return native_step(renderer, render_products, *args, **kwargs)
-        except RuntimeError as error:
-            errors.append(str(error))
-            raise
-
-    monkeypatch.setattr(ovrtx.Renderer, "step", recording_step)
-    try:
-        renderer.prepare_stage(stage, num_envs)
-        camera_cfg = _make_camera_cfg(["rgb"])
-        camera_cfg.height = camera_cfg.width = image_size
-        camera_cfg.render_settings = RtxRenderSettingsCfg(
-            samples_per_pixel=spp, attributes={"omni:rtx:post:aa:op": ("Token", "rtxaa")}
-        )
-        positions = torch.tensor([[0.0, 0.0, 5.0]] * num_envs, device=device)
-        path, data = _add_live_camera(
-            renderer, camera_cfg, tuple(env_template.format(i) + "/cam0" for i in range(num_envs)), positions
-        )
-
-        with caplog.at_level(logging.WARNING):
-            renderer.render(path)
-        renderer.read_output(path, data)
-
-        assert len(errors) == 1 and ovrtx_renderer_module._FAILED_FRAME_TEXT in errors[0], errors
-        assert [product.num_envs for product in renderer._camera_render_data[path].products] == [2, 2]
-        assert any("ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=2 " in record.getMessage() for record in caplog.records)
-        # The environments show the same scene, so each one has the same mean color, and none stays black.
-        means = data.output["rgb"].torch.float().mean(dim=(1, 2, 3))
-        assert means.min() > 0
-        torch.testing.assert_close(means, means[:1].expand(num_envs), atol=1.0, rtol=0)
-    finally:
-        renderer.close()
-        SimulationContext.from_stage().close_backend(renderer.backend)
-
-
 @pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
 def test_async_cameras_publish_independently_with_capture_metadata_and_reset(monkeypatch, batch):
     """Real captures match delayed metadata; generated images and other cameras cannot replace them."""
