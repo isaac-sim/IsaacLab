@@ -31,9 +31,8 @@ class UniformPoseCommand(CommandTerm):
     regions in cartesian space. For orientation, it samples uniformly the euler angles
     (roll-pitch-yaw) and converts them into quaternion representation (x, y, z, w).
 
-    The position and orientation commands are generated in the base frame of the robot, and not the
-    simulation world frame. This means that users need to handle the transformation from the
-    base frame to the simulation world frame themselves.
+    The sampled command is expressed in the robot base frame. Read :attr:`pose_command_w`
+    for its world pose at the current robot state.
 
     .. caution::
 
@@ -64,7 +63,6 @@ class UniformPoseCommand(CommandTerm):
         # -- commands: (x, y, z, qx, qy, qz, qw) in root frame
         self.pose_command_b = torch.zeros(self.num_envs, 7, device=self.device)
         self.pose_command_b[:, 6] = 1.0
-        self.pose_command_w = self.pose_command_b.clone()
         # -- metrics
         self.metrics["position_error"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["orientation_error"] = torch.zeros(self.num_envs, device=self.device)
@@ -98,26 +96,30 @@ class UniformPoseCommand(CommandTerm):
         """
         return self.pose_command_b
 
+    @property
+    def pose_command_w(self) -> torch.Tensor:
+        """Target pose expressed in the current world frame."""
+        data = self.robot.data
+        pose = self.command
+        position, orientation = combine_frame_transforms(
+            data.root_pos_w.torch, data.root_quat_w.torch, pose[:, :3], pose[:, 3:]
+        )
+        return torch.cat((position, orientation), dim=-1)
+
     def compute_success(self) -> torch.Tensor:
         """Compute whether the current body pose satisfies the configured success thresholds.
-
-        Successful entries are also recorded by the episode-level success tracker when enabled.
 
         Returns:
             A boolean tensor indicating which environments satisfy every configured threshold.
             If no success threshold is configured, all entries are false.
         """
-        position_error, orientation_error = self._compute_error()
-        success = self._compute_success(position_error, orientation_error)
-        if self._track_success:
-            self._succeeded |= success
-        return success
+        return self._compute_success(*self._compute_error())
 
     """
     Implementation specific functions.
     """
 
-    def _update_metrics(self):
+    def record(self):
         position_error, orientation_error = self._compute_error()
         self.metrics["position_error"] = position_error
         self.metrics["orientation_error"] = orientation_error
@@ -125,17 +127,10 @@ class UniformPoseCommand(CommandTerm):
             self._succeeded |= self._compute_success(position_error, orientation_error)
 
     def _compute_error(self) -> tuple[torch.Tensor, torch.Tensor]:
-        # transform command from base frame to simulation world frame
-        self.pose_command_w[:, :3], self.pose_command_w[:, 3:] = combine_frame_transforms(
-            self.robot.data.root_pos_w.torch,
-            self.robot.data.root_quat_w.torch,
-            self.pose_command_b[:, :3],
-            self.pose_command_b[:, 3:],
-        )
-        # compute the error
+        target = self.pose_command_w
         pos_error, rot_error = compute_pose_error(
-            self.pose_command_w[:, :3],
-            self.pose_command_w[:, 3:],
+            target[:, :3],
+            target[:, 3:],
             self.robot.data.body_pos_w.torch[:, self.body_idx],
             self.robot.data.body_quat_w.torch[:, self.body_idx],
         )
@@ -179,9 +174,6 @@ class UniformPoseCommand(CommandTerm):
         # make sure the quaternion has real part as positive
         self.pose_command_b[env_ids, 3:] = quat_unique(quat) if self.cfg.make_quat_unique else quat
 
-    def _update_command(self):
-        pass
-
     def _set_debug_vis_impl(self, debug_vis: bool):
         # create markers if necessary for the first time
         if debug_vis:
@@ -206,11 +198,8 @@ class UniformPoseCommand(CommandTerm):
         # update the markers
         environment_ids = self._env.scene._ALL_INDICES
         # -- goal pose
-        self.goal_pose_visualizer.visualize(
-            self.pose_command_w[:, :3],
-            self.pose_command_w[:, 3:],
-            environment_ids=environment_ids,
-        )
+        target = self.pose_command_w
+        self.goal_pose_visualizer.visualize(target[:, :3], target[:, 3:], environment_ids=environment_ids)
         # -- current body pose
         body_link_pose_w = self.robot.data.body_link_pose_w.torch[:, self.body_idx]
         self.current_pose_visualizer.visualize(

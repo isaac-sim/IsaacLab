@@ -26,16 +26,19 @@ def test_handover_goal_update_does_not_synchronize(device):
     poses[..., 6] = 1.0
     goal = HandoverGoal(poses, (0.0, 0.0, 0.0))
     with pytest.raises(ValueError, match="success_steps_required"):
-        goal.update(torch.zeros(2, dtype=torch.bool, device=device), 0)
+        goal.record(torch.zeros(2, dtype=torch.bool, device=device), 0)
 
     succeeded = torch.tensor([True, False], device=device)
     previous = torch.cuda.get_sync_debug_mode()
     torch.cuda.set_sync_debug_mode("error")
     try:
-        switched = goal.update(succeeded, 1)
+        goal.record(succeeded, 1)
+        active = goal.position.clone()
+        goal.resample()
     finally:
         torch.cuda.set_sync_debug_mode(previous)
-    assert switched.tolist() == [True, False]
+    assert active[:, 0].tolist() == [1.0, 1.0]
+    assert goal.goals_reached.tolist() == [1, 0]
     torch.testing.assert_close(goal.position.cpu(), torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
 
 
@@ -180,7 +183,8 @@ def test_handover_alternates_after_cumulative_success_steps_and_resets_one_episo
         goal_cfg.success_distance_threshold = 10.0
         env.reset()
         targets[0] = torch.tensor([0.0, -0.5, 0.1], device=device)
-        observations, _, _, _, _ = step_at(targets)
+        observations, _, _, _, extras = step_at(targets)
+        assert extras["log"]["Metrics/consecutive_success"].item() == 1.0
         torch.testing.assert_close(observations[0, 146:149], left)
         targets[0] = left
         observations, _, _, _, _ = step_at(targets)

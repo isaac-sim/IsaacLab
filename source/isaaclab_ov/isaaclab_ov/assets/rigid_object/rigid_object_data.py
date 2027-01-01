@@ -145,6 +145,10 @@ class RigidObjectData(BaseRigidObjectData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
+        self.pose_version += 1
+        # Native binding reads synchronize the host. Publish graph inputs here, before replay.
+        if self._root_pose_captured:
+            self.root_link_pose_w
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object properties.
@@ -159,6 +163,7 @@ class RigidObjectData(BaseRigidObjectData):
         # The root com pose is derived from the root link pose, so only invalidate it when the link
         # pose was the quantity written (otherwise we would clobber the freshly-written com pose).
         # The composite root state buffers always go stale on a pose write.
+        self.pose_version += 1
         reset_timestamps(
             [
                 self._root_com_pose_w if from_link else None,
@@ -293,7 +298,9 @@ class RigidObjectData(BaseRigidObjectData):
         This quantity is the pose of the actor frame of the root rigid body relative to the world.
         The orientation is provided in (x, y, z, w) format.
         """
-        if self._root_link_pose_w.timestamp < self._sim_timestamp:
+        if self._root_link_pose_w.data.device.is_capturing:
+            self._root_pose_captured = True
+        elif self._root_link_pose_w.timestamp < self._sim_timestamp:
             # read data from simulation
             self._read_binding_into(TT.RIGID_BODY_POSE, self._root_link_pose_w.data)
             self._root_link_pose_w.timestamp = self._sim_timestamp
@@ -515,7 +522,9 @@ class RigidObjectData(BaseRigidObjectData):
             This quantity is computed by assuming that the forward-direction of the base
             frame is along x-direction, i.e. :math:`(1, 0, 0)`.
         """
-        if self._heading_w.timestamp < self._sim_timestamp:
+        # A warm eager cache must not omit the heading kernel from graph replay.
+        capturing = self._heading_w.data.device.is_capturing
+        if capturing or self._heading_w.timestamp < self._sim_timestamp:
             self._read_launch_cache.launch(
                 "heading_w",
                 wp.launch,
@@ -524,7 +533,8 @@ class RigidObjectData(BaseRigidObjectData):
                 inputs=[self.FORWARD_VEC_B, self.root_link_quat_w],
                 outputs=[self._heading_w.data],
             )
-            self._heading_w.timestamp = self._sim_timestamp
+            if not capturing:
+                self._heading_w.timestamp = self._sim_timestamp
         if self._heading_w_ta is None:
             self._heading_w_ta = ProxyArray(self._heading_w.data)
         return self._heading_w_ta
@@ -868,6 +878,7 @@ class RigidObjectData(BaseRigidObjectData):
         body_shape = (num_instances, 1)
         # Initialize the lazy buffers.
         # -- link frame w.r.t. world frame
+        self._root_pose_captured = False
         self._root_link_pose_w = TimestampedBuffer(wp.zeros(num_instances, dtype=wp.transformf, device=device))
         self._root_link_vel_w = TimestampedBuffer(wp.empty(num_instances, dtype=wp.spatial_vectorf, device=device))
         # -- com frame w.r.t. link frame

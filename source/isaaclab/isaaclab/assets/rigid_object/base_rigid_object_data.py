@@ -56,6 +56,9 @@ class BaseRigidObjectData(ABC):
     is older than the current simulation timestamp. The timestamp is updated whenever the data is updated.
     """
 
+    pose_version: int = 0
+    """Revision of the pose, advanced by simulation updates and explicit pose writes."""
+
     def __init__(self, root_view, device: str):
         """Initializes the rigid object data.
 

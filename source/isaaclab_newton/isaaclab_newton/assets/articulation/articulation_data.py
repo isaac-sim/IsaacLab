@@ -157,6 +157,7 @@ class ArticulationData(BaseArticulationData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
+        self.pose_version += 1
         # Replaying an outer capture of the step skips the backend's timestamp increments, so invalidate here.
         self._backend_manager.backend.timestamp += 1
         # Advance joint velocity history even when acceleration is not read.
@@ -170,6 +171,7 @@ class ArticulationData(BaseArticulationData):
 
     def _reset_pose(self) -> None:
         """Invalidate pose-dependent caches after an authoritative state write."""
+        self.pose_version += 1
         reset_timestamps(
             [
                 self._root_com_pose_w,

@@ -82,24 +82,17 @@ class MotionCommand(CommandTerm):
         if cfg.body_names[0] != self.robot.body_names[0]:
             raise ValueError("The first tracked body must be the articulation root.")
         self.time_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._frame_offset = torch.zeros_like(self.time_steps)
+        self.last_frame = torch.zeros_like(self.time_steps)
         self.bin_count = int(self.motion.time_step_total // (1 / (env.cfg.decimation * env.cfg.sim.dt))) + 1
         self.bin_failed_count = torch.zeros(self.bin_count, dtype=torch.float, device=self.device)
+        self._last_sample_step = 0
         self._current_bin_failed = torch.zeros(self.bin_count, dtype=torch.float, device=self.device)
         self.kernel = torch.tensor(
             [self.cfg.adaptive_lambda**i for i in range(self.cfg.adaptive_kernel_size)], device=self.device
         )
         self.kernel = self.kernel / self.kernel.sum()
         self.metrics = {
-            "error_anchor_pos": torch.zeros(self.num_envs, device=self.device),
-            "error_anchor_rot": torch.zeros(self.num_envs, device=self.device),
-            "error_anchor_lin_vel": torch.zeros(self.num_envs, device=self.device),
-            "error_anchor_ang_vel": torch.zeros(self.num_envs, device=self.device),
-            "error_body_pos": torch.zeros(self.num_envs, device=self.device),
-            "error_body_lin_vel": torch.zeros(self.num_envs, device=self.device),
-            "error_body_ang_vel": torch.zeros(self.num_envs, device=self.device),
-            "error_body_rot": torch.zeros(self.num_envs, device=self.device),
-            "error_joint_pos": torch.zeros(self.num_envs, device=self.device),
-            "error_joint_vel": torch.zeros(self.num_envs, device=self.device),
             "sampling_entropy": torch.zeros(self.num_envs, device=self.device),
             "sampling_top1_prob": torch.zeros(self.num_envs, device=self.device),
             "sampling_top1_bin": torch.zeros(self.num_envs, device=self.device),
@@ -112,6 +105,12 @@ class MotionCommand(CommandTerm):
         msg += f"\tAnchor body name: {self.cfg.anchor_body_name}\n"
         msg += f"\tBody names: {self.cfg.body_names}"
         return msg
+
+    def resample(self) -> None:
+        """Publish the next reference in place so captured readers keep the same frame indices."""
+        super().resample()
+        torch.add(self._frame_offset, self._env.command_manager.step, out=self.time_steps)
+        self.time_steps.clamp_max_(self.last_frame)
 
     @property
     def command(self) -> torch.Tensor:
@@ -223,7 +222,8 @@ class MotionCommand(CommandTerm):
         """The current anchor angular velocity of the robot in the world frame. Shape is (num_envs, 3)."""
         return self.robot.data.body_ang_vel_w.torch[:, self.robot_anchor_body_index]
 
-    def _update_metrics(self) -> None:
+    def reset(self, env_ids: Sequence[int] | slice | None = None) -> dict[str, torch.Tensor]:
+        """Measure the final tracking errors before sampling and writing the next reference."""
         self.metrics["error_anchor_pos"] = torch.norm(self.anchor_pos_w - self.robot_anchor_pos_w, dim=-1)
         self.metrics["error_anchor_rot"] = quat_error_magnitude(self.anchor_quat_w, self.robot_anchor_quat_w)
         self.metrics["error_anchor_lin_vel"] = torch.norm(self.anchor_lin_vel_w - self.robot_anchor_lin_vel_w, dim=-1)
@@ -243,18 +243,25 @@ class MotionCommand(CommandTerm):
         self.metrics["error_joint_pos"] = torch.norm(self.joint_pos - self.robot.data.joint_pos.torch, dim=-1)
         self.metrics["error_joint_vel"] = torch.norm(self.joint_vel - self.robot.data.joint_vel.torch, dim=-1)
 
+        return super().reset(env_ids)
+
+    def _start_clip(self, env_ids: Sequence[int] | slice, frames: torch.Tensor, step: int) -> None:
+        self._frame_offset[env_ids] = frames - step
+        self.last_frame[env_ids] = self.motion.clip_end(frames) - 1
+        self.time_steps[env_ids] = frames
+
     def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         if num_envs == 0:
             return
         if self.cfg.sampling_mode == "start":
             ids = torch.arange(self.num_envs, device=self.device)[env_ids]
-            self.time_steps[env_ids] = self.motion.motion_starts[ids % len(self.motion.names)]
+            frames = self.motion.motion_starts[ids % len(self.motion.names)]
         elif self.cfg.sampling_mode == "adaptive":
-            self._adaptive_sampling(env_ids)
+            frames = self._adaptive_sampling(env_ids)
         else:
             raise ValueError(f"Unknown motion sampling mode: {self.cfg.sampling_mode}.")
-        frames = self.time_steps[env_ids]
+        self._start_clip(env_ids, frames, self._env.command_manager.step)
         root_pos = self.motion.body_pos_w[frames, 0] + self._env.scene.env_origins[env_ids]
         root_ori = self.motion.body_quat_w[frames, 0]
         root_lin_vel = self.motion.body_lin_vel_w[frames, 0]
@@ -283,16 +290,17 @@ class MotionCommand(CommandTerm):
             torch.cat([root_pos, root_ori, root_lin_vel, root_ang_vel], dim=-1), env_ids=env_ids
         )
 
-    def _update_command(self) -> None:
-        # The termination manager resets completed clips; keep disabled expiry safe for playback.
-        last = self.motion.clip_end(self.time_steps) - 1
-        self.time_steps.copy_(torch.minimum(self.time_steps + 1, last))
-        self.bin_failed_count.lerp_(self._current_bin_failed, self.cfg.adaptive_alpha)
-        self._current_bin_failed.zero_()
-
-    def _adaptive_sampling(self, env_ids: Sequence[int] | slice) -> None:
+    def _adaptive_sampling(self, env_ids: Sequence[int] | slice) -> torch.Tensor:
         """Adaptive sampling to compute the starting index of the motion."""
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+        # The previous failures enter the EMA once. Intervening steps only decay it.
+        step = self._env.command_manager.step
+        elapsed = step - self._last_sample_step
+        if elapsed:
+            alpha = self.cfg.adaptive_alpha
+            self.bin_failed_count.lerp_(self._current_bin_failed, alpha).mul_((1 - alpha) ** (elapsed - 1))
+            self._current_bin_failed.zero_()
+            self._last_sample_step = step
         episode_failed = self._env.termination_manager.terminated[env_ids]
         if torch.any(episode_failed):
             current_bin_index = torch.clamp(
@@ -307,7 +315,7 @@ class MotionCommand(CommandTerm):
         sampling_probabilities = torch.nn.functional.conv1d(sampling_probabilities, self.kernel.view(1, 1, -1)).view(-1)
         sampling_probabilities = sampling_probabilities / sampling_probabilities.sum()
         sampled_bins = torch.multinomial(sampling_probabilities, num_envs, replacement=True)
-        self.time_steps[env_ids] = (
+        frames = (
             (sampled_bins + sample_uniform(0.0, 1.0, (num_envs,), device=self.device))
             / self.bin_count
             * (self.motion.time_step_total - 1)
@@ -318,3 +326,4 @@ class MotionCommand(CommandTerm):
         self.metrics["sampling_entropy"][:] = normalized_entropy
         self.metrics["sampling_top1_prob"][:] = max_prob
         self.metrics["sampling_top1_bin"][:] = max_bin.float() / self.bin_count
+        return frames

@@ -60,12 +60,6 @@ class SelectedUniformPoseCommand(CommandTerm):
         euler[:, 2].uniform_(*ranges.yaw)
         self.pose_command[selected_env_ids, 3:] = quat_unique(quat_from_euler_xyz(*euler.unbind(-1)))
 
-    def _update_metrics(self) -> None:
-        pass
-
-    def _update_command(self) -> None:
-        pass
-
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         if debug_vis and not hasattr(self, "goal_pose_visualizer"):
             self.goal_pose_visualizer = VisualizationMarkers(self.cfg.goal_pose_visualizer_cfg)

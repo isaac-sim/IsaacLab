@@ -26,15 +26,12 @@ def test_str(env):
     assert "NullCommand" in str(command_term)
 
 
-def test_compute(env):
-    """Test the compute function. For null command generator, it does nothing."""
+def test_null_command(env):
+    """Resetting a null command never produces a target."""
     cfg = NullCommandCfg()
     command_term = instantiate(cfg, env)
 
-    # test the reset function
-    command_term.reset()
-    # test the compute function
-    command_term.compute(dt=env.dt)
-    # expect error
+    assert command_term.reset() == {}
+    assert command_term.record is None
     with pytest.raises(RuntimeError):
         command_term.command

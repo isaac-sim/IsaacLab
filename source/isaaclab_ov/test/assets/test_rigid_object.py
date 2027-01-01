@@ -563,11 +563,21 @@ def test_body_root_state_properties(scene: _RigidScene) -> None:
     spin_twist = torch.zeros(6, device=device)
     spin_twist[5] = 2.0
 
+    # A warm heading cache must still follow physics when only the graph reads the new pose.
+    if spin_twist.is_cuda:
+        heading = wp.empty_like(cube_object.data.heading_w.warp)
+        with wp.ScopedCapture(device=device) as capture:
+            wp.copy(heading, cube_object.data.heading_w.warp)
+
     for _ in range(10):
         # Keep spinning about the z-axis through the center of mass.
         cube_object.write_root_velocity_to_sim_index(root_velocity=spin_twist.repeat(_NUM_CUBES, 1))
         sim.step()
         cube_object.update(sim.cfg.dt)
+
+        if spin_twist.is_cuda:
+            wp.capture_launch(capture.graph)
+            torch.testing.assert_close(wp.to_torch(heading), cube_object.data.heading_w.torch)
 
         root_link_pose_w = cube_object.data.root_link_pose_w.torch
         root_link_vel_w = cube_object.data.root_link_vel_w.torch

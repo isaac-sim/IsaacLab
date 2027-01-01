@@ -209,9 +209,6 @@ class LetterTypingCommand(CommandTerm):
         self.target_len = torch.zeros(n, dtype=torch.long, device=self.device)
         self.typed_len = torch.zeros(n, dtype=torch.long, device=self.device)
         self._prev_pressed = torch.zeros((n, self.num_keys), dtype=torch.bool, device=self.device)
-        # Set on reset so the first post-reset update adopts the current key state as the baseline
-        # (keys already depressed at reset must be released before they count as keystrokes).
-        self._just_reset = torch.zeros(n, dtype=torch.bool, device=self.device)
         self.distance = torch.zeros(n, device=self.device)
         self.prefix_len = torch.zeros(n, dtype=torch.long, device=self.device)
         # Per-episode STARTING distance-to-success (target_len + typed_len - 2*prefix at reset), captured at the
@@ -221,7 +218,7 @@ class LetterTypingCommand(CommandTerm):
         self._distance_bands = tuple(range(2, 2 * self.max_len + 1, 2))
 
         # High-water-mark progress: per-episode extremes of the correct-prefix length and the per-step
-        # new-record flags the ratchet reward reads (see :meth:`_update_metrics` and
+        # new-record flags the ratchet reward reads (see :meth:`record` and
         # :func:`~...mdp.rewards.letter_typing_progress`). Seeded from the (possibly pre-filled) reset buffer.
         self.max_prefix = torch.zeros(n, dtype=torch.long, device=self.device)
         self.min_prefix = torch.zeros(n, dtype=torch.long, device=self.device)
@@ -335,7 +332,7 @@ class LetterTypingCommand(CommandTerm):
         if self.cfg.command_mode == "letter_left":
             # hide the already-correct prefix; show only target slots still to be (correctly) typed
             pos = torch.arange(self.max_len, device=self.device)
-            in_prefix = pos < self._prefix_len()[:, None]
+            in_prefix = pos < self.prefix_len[:, None]
             return torch.where(in_prefix, -1.0, target_n)
         typed_n = torch.where(self.typed >= 0, self.typed.float() / scale, -1.0)
         return torch.cat([target_n, typed_n], dim=1)
@@ -643,8 +640,6 @@ class LetterTypingCommand(CommandTerm):
         self.typed[env_ids] = self._buf_typed[snap]
         self.target_len[env_ids] = self._buf_target_len[snap]
         self.typed_len[env_ids] = self._buf_typed_len[snap]
-        index_fill_(self._prev_pressed, env_ids, False)
-        index_fill_(self._just_reset, env_ids, True)
         prefix = self._prefix_len()[env_ids]
         self.prefix_len[env_ids] = prefix
         self.distance[env_ids] = (self.target_len[env_ids] + self.typed_len[env_ids] - 2 * prefix).float()
@@ -687,12 +682,11 @@ class LetterTypingCommand(CommandTerm):
             ],
             device=str(self.device),
         )
-        index_fill_(self._prev_pressed, env_ids_t, False)
-        index_fill_(self._just_reset, env_ids_t, True)
         index_fill_(self.new_high, env_ids_t, False)
         index_fill_(self.new_low, env_ids_t, False)
 
-    def _update_command(self):
+    @property
+    def _pressed(self) -> torch.Tensor:
         if self._press_level is None:
             # Convention (keyboard_schema.KEY_ACTUATION_FRACTION): rest at upper_limit (~0), bottom at
             # lower_limit (-travel); a key actuates once depressed past a fraction of its travel.
@@ -701,12 +695,11 @@ class LetterTypingCommand(CommandTerm):
             self._press_level = upper - self.cfg.actuation_fraction * (upper - lower)
 
         pos = self.keyboard.data.joint_pos.torch[self._inst_idx, self._col_idx]  # (N, K)
-        pressed = pos < self._press_level
-        # First control step after a reset: adopt the carried-over pressed keys as the baseline so a key
-        # already held at reset is not counted as a fresh keystroke. Applied unconditionally via a masked
-        # write, so there is no per-step ``.any()`` device->host sync.
-        self._prev_pressed = torch.where(self._just_reset[:, None], pressed, self._prev_pressed)
-        self._just_reset.zero_()
+        return pos < self._press_level
+
+    def record(self) -> None:
+        """Apply key-down edges before scoring the resulting text."""
+        pressed = self._pressed
         new_press = pressed & ~self._prev_pressed
         self._prev_pressed = pressed
 
@@ -741,7 +734,6 @@ class LetterTypingCommand(CommandTerm):
         self.typed.copy_(buf[:, : self.max_len])
         self.typed_len = self.typed_len + fits.sum(dim=1)
 
-    def _update_metrics(self):
         # Sequential typing: only the contiguous correct prefix counts. Anything typed past the first
         # mismatch is "non-prefix" and must be backspaced even if it coincidentally matches later.
         prefix = self._prefix_len()
@@ -839,6 +831,8 @@ class LetterTypingCommand(CommandTerm):
                 # Buffer-restored envs already sit at their snapshot pose; only re-solve the normal-path envs.
                 snap_ids = ids[self._env_source[ids] < 0]
             self._solve_reset_pose(snap_ids)
+        # A key held through reset must be released before it can be typed again.
+        self._prev_pressed[ids] = self._pressed[ids]
         return extras
 
     def _solve_reset_pose(self, env_ids: torch.Tensor):

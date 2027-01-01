@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 import inspect
+import math
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -31,11 +32,12 @@ class CommandTerm(ManagerTermBase):
     in the case of a goal-conditioned navigation task, the command term can be used to
     generate a target position for the robot to navigate to.
 
-    It implements a resampling mechanism that allows the command to be resampled at a fixed
-    frequency. The resampling frequency can be specified in the configuration object.
-    Additionally, it is possible to assign a visualization function to the command term
-    that can be used to visualize the command in the simulator.
+    Read the target through :attr:`command`. Only terms that retain history across
+    steps need to implement :attr:`record`.
     """
+
+    record: Callable[[], None] | None = None
+    """Record feedback after physics, before rewards and resets. Keep the active target unchanged."""
 
     def __init__(self, cfg: CommandTermCfg, env: ManagerBasedRLEnv):
         """Initialize the command generator class.
@@ -46,13 +48,10 @@ class CommandTerm(ManagerTermBase):
         """
         super().__init__(cfg, env)
 
-        # create buffers to store the command
-        # -- metrics that can be used for logging
         self.metrics = {}
-        # -- time left before resampling
-        self.time_left = torch.zeros(self.num_envs, device=self.device)
-        # -- counter for the number of times the command has been resampled within the current episode
         self.command_counter = torch.zeros(self.num_envs, device=self.device, dtype=torch.long)
+        self._deadline = torch.full((self.num_envs,), math.inf, dtype=torch.float64, device=self.device)
+        self._next_due = math.inf
 
         # set initial state of debug visualization
         self.set_debug_vis(self.cfg.debug_vis)
@@ -64,8 +63,13 @@ class CommandTerm(ManagerTermBase):
     @property
     @abstractmethod
     def command(self) -> torch.Tensor:
-        """The command tensor. Shape is (num_envs, command_dim)."""
+        """Read the current command without advancing it. Shape is (num_envs, command_dim)."""
         raise NotImplementedError
+
+    @property
+    def time_left(self) -> torch.Tensor:
+        """Seconds until the next scheduled sample in each environment."""
+        return (self._deadline - self._env.common_step_counter).float() * self._env.step_dt
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -132,62 +136,41 @@ class CommandTerm(ManagerTermBase):
 
         return extras
 
-    def compute(self, dt: float):
-        """Compute the command.
-
-        Args:
-            dt: The time step passed since the last call to compute.
-        """
-        # update the metrics based on current state
-        self._update_metrics()
-        # reduce the time left before resampling
-        self.time_left -= dt
-        # resample the command if necessary
-        resample_env_ids = (self.time_left <= 0.0).nonzero().flatten()
-        if len(resample_env_ids) > 0:
-            self._resample(resample_env_ids)
-        # update the command
-        self._update_command()
-
-    """
-    Helper functions.
-    """
+    def resample(self) -> None:
+        """Replace expired targets for the next action."""
+        step = self._env.command_manager.step
+        if step < self._next_due:
+            return
+        expired = (self._deadline <= step).nonzero().flatten()
+        if len(expired):
+            self._resample(expired)
+        else:
+            # Only look ahead on an empty tick. Dense schedules already have work every step.
+            self._next_due = self._deadline.min().item()
 
     def _resample(self, env_ids: Sequence[int] | slice):
-        """Resample the command.
-
-        This function resamples the command and time for which the command is applied for the
-        specified environment indices.
-
-        Args:
-            env_ids: Environment slice or device-resident indices to resample.
-        """
-        num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
-        if num_envs != 0:
-            # resample the time left before resampling
-            self.time_left[env_ids] = self.time_left[env_ids].uniform_(*self.cfg.resampling_time_range)
-            # resample the command
-            self._resample_command(env_ids)
-            # increment the command counter
-            self.command_counter[env_ids] += 1
-
-    """
-    Implementation specific functions.
-    """
-
-    @abstractmethod
-    def _update_metrics(self):
-        """Update the metrics based on the current state."""
-        raise NotImplementedError
+        """Draw targets and schedule their expiry in control steps."""
+        count = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+        if not count:
+            return
+        low, high = self.cfg.resampling_time_range
+        if low != math.inf:
+            step = self._env.common_step_counter
+            dt = self._env.step_dt
+            # Use control steps as the time unit so long runs never accumulate countdown error.
+            duration = low / dt
+            first = step + max(1, math.ceil(duration - 2 * math.ulp(duration)))
+            if low == high:
+                self._deadline[env_ids] = first
+            else:
+                self._deadline[env_ids] = self._deadline.new_empty(count).uniform_(step + duration, step + high / dt)
+            self._next_due = first if count == self.num_envs else min(self._next_due, first)
+        self._resample_command(env_ids)
+        self.command_counter[env_ids] += 1
 
     @abstractmethod
     def _resample_command(self, env_ids: Sequence[int] | slice):
         """Resample the command for the specified environments."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def _update_command(self):
-        """Update the command based on the current state."""
         raise NotImplementedError
 
     def _set_debug_vis_impl(self, debug_vis: bool):
@@ -231,13 +214,12 @@ class CommandManager(ManagerBase):
             cfg: The configuration object or dictionary (``dict[str, CommandTermCfg]``).
             env: The environment instance.
         """
-        # create buffers to parse and store terms
         self._terms: dict[str, CommandTerm] = {}
+        # Targets stay on this step through reward and terminal observation reads.
+        self.step = 0
 
-        # call the base class constructor (this prepares the terms)
         super().__init__(cfg, env)
-        # store the commands
-        self._commands = dict()
+        self._recorders = [term.record for term in self._terms.values() if term.record is not None]
         if self.cfg:
             self.cfg.debug_vis = False
             for term in self._terms.values():
@@ -296,12 +278,7 @@ class CommandManager(ManagerBase):
             The active terms.
         """
 
-        terms = []
-        idx = 0
-        for name, term in self._terms.items():
-            terms.append((name, term.command[env_idx].cpu().tolist()))
-            idx += term.command.shape[1]
-        return terms
+        return [(name, term.command[env_idx].cpu().tolist()) for name, term in self._terms.items()]
 
     def set_debug_vis(self, debug_vis: bool):
         """Sets whether to visualize the command data.
@@ -338,19 +315,16 @@ class CommandManager(ManagerBase):
         # return logged information
         return extras
 
-    def compute(self, dt: float):
-        """Updates the commands.
+    def record(self) -> None:
+        """Capture history for the completed step while its targets are still active."""
+        for record in self._recorders:
+            record()
 
-        This function calls each command term managed by the class.
-
-        Args:
-            dt: The time-step interval of the environment.
-
-        """
-        # iterate over all the command terms
+    def resample(self, step: int) -> None:
+        """Select the next targets after completed episodes have reset."""
+        self.step = step
         for term in self._terms.values():
-            # compute term's value
-            term.compute(dt)
+            term.resample()
 
     def get_command(self, name: str) -> torch.Tensor:
         """Returns the command for the specified command term.
@@ -389,7 +363,7 @@ class CommandManager(ManagerBase):
                     f"Configuration for the term '{term_name}' is not of type CommandTermCfg."
                     f" Received: '{type(term_cfg)}'."
                 )
-            # create the action term
+            # create the command term
             term = instantiate(term_cfg, self._env)
             # sanity check if term is valid type
             if not isinstance(term, CommandTerm):

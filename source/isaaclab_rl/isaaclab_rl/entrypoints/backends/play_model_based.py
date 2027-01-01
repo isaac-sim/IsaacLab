@@ -228,10 +228,6 @@ class _PublishedMotionCommand(MotionCommand):
             raise ValueError("The published reference joint order must match the articulation.")
         super().__init__(cfg, env)
 
-    def _update_command(self):
-        last = self.motion.clip_end(self.time_steps) - 1
-        self.time_steps.copy_(torch.minimum(self.time_steps + (self._env.episode_length_buf > 0).long(), last))
-
     def _resample_command(self, env_ids):
         ids = torch.arange(self.num_envs, device=self.device)[env_ids]
         frames = self.motion.motion_starts[ids % len(self.motion.names)]
@@ -250,7 +246,8 @@ class _PublishedMotionCommand(MotionCommand):
         )
         self.robot.write_joint_state_to_sim_index(position=joints, velocity=motion.joint_vel[frames], env_ids=ids)
         self.robot.actuators.target_command.set_position_index(value=joints, env_ids=ids)
-        self.time_steps[ids] = frames
+        # The published controller holds the first frame through an automatic reset.
+        self._start_clip(ids, frames, self._env.common_step_counter)
 
 
 def legacy_agent_cfg(checkpoint):

@@ -52,18 +52,5 @@ class NullCommand(CommandTerm):
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
         return {}
 
-    def compute(self, dt: float):
-        pass
-
-    """
-    Implementation specific functions.
-    """
-
-    def _update_metrics(self):
-        pass
-
     def _resample_command(self, env_ids: Sequence[int]):
-        pass
-
-    def _update_command(self):
         pass

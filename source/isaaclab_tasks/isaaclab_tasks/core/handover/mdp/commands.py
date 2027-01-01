@@ -61,16 +61,22 @@ class HandoverCommand(CommandTerm):
         """Goal pose in the environment frame [m, unit quaternion]. Shape is (num_envs, 7)."""
         return torch.cat((self.pos_command_e, self.quat_command_w), dim=-1)
 
-    def _update_metrics(self) -> None:
+    def record(self) -> None:
         object_pos = self._object.data.root_pos_w.torch - self._env.scene.env_origins
         goal_distance = torch.linalg.norm(object_pos - self.pos_command_e, ord=2, dim=-1)
         self.metrics["goal_distance"][:] = goal_distance
         self._minimum_goal_distance.update(goal_distance)
+        self._goal.record(goal_distance < self.cfg.success_distance_threshold, self.cfg.success_steps_required)
+
+    def resample(self) -> None:
+        super().resample()
+        self._goal.resample()
+        self._env.extras.setdefault("log", {})["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
         if env_ids is None:
             env_ids = slice(None)
-        goals = self._goal.success.snapshot(env_ids)
+        goals = self._goal.goals_reached[env_ids]
         self.metrics["success_rate"][env_ids] = goals / (goals + 1.0)
         self.metrics["consecutive_success"][env_ids] = goals
         extras = super().reset(env_ids)
@@ -98,13 +104,6 @@ class HandoverCommand(CommandTerm):
         self._object.write_root_velocity_to_sim_index(
             root_velocity=torch.zeros((len(env_ids), 6), device=self.device), env_ids=env_ids
         )
-
-    def _update_command(self) -> None:
-        succeeded = self.metrics["goal_distance"] < self.cfg.success_distance_threshold
-        # Commands follow autoreset; the reset pose must not count as a success step.
-        succeeded &= ~(self._env.reset_terminated | self._env.reset_time_outs)
-        self._goal.update(succeeded, self.cfg.success_steps_required)
-        self._env.extras.setdefault("log", {})["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
 
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         if debug_vis:

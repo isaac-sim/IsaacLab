@@ -125,7 +125,7 @@ class CommandTermCfg:
     """
 
     resampling_time_range: tuple[float, float] = MISSING
-    """Time before commands are changed [s]."""
+    """Time before commands are changed [s]. Use ``(math.inf, math.inf)`` to disable timed resampling."""
     debug_vis: bool = False
     """Whether to visualize debug information. Defaults to False."""
 

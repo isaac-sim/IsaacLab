@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -18,12 +17,11 @@ from isaaclab.assets import Articulation
 from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils import index_fill_
+from isaaclab.utils.buffers import TimestampedBuffer
 
 if TYPE_CHECKING:
     from ... import ManagerBasedEnv
     from .commands_cfg import NormalVelocityCommandCfg, UniformVelocityCommandCfg
-
-logger = logging.getLogger(__name__)
 
 
 class UniformVelocityCommand(CommandTerm):
@@ -72,29 +70,20 @@ class UniformVelocityCommand(CommandTerm):
                 "The velocity command has heading commands active (heading_command=True) but the `ranges.heading`"
                 " parameter is set to None."
             )
-        if self.cfg.ranges.heading and not self.cfg.heading_command:
-            logger.warning(
-                f"The velocity command has the 'ranges.heading' attribute set to '{self.cfg.ranges.heading}'"
-                " but the heading command is not active. Consider setting the flag for the heading command to True."
-            )
-
         # obtain the robot asset
         # -- robot
         self.robot: Articulation = env.scene[cfg.asset_name]
 
-        # crete buffers to store the command
+        self._command = TimestampedBuffer()
         # -- command: x vel, y vel, yaw vel, heading
         self.vel_command_b = torch.zeros(self.num_envs, 3, device=self.device)
         self.heading_target = torch.zeros(self.num_envs, device=self.device)
         self.is_heading_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.is_standing_env = torch.zeros_like(self.is_heading_env)
-        # -- metrics: finalized per-episode means/rates, written at reset() and read by the base class
+        # Accumulate tracking errors and report their means at reset.
         self.metrics["error_vel_xy"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["error_vel_yaw"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["success_rate"] = torch.zeros(self.num_envs, device=self.device)
-        # -- per-episode running sums (cleared at episode reset)
-        self._error_xy_sum = torch.zeros(self.num_envs, device=self.device)
-        self._error_yaw_sum = torch.zeros(self.num_envs, device=self.device)
         self._step_count = torch.zeros(self.num_envs, device=self.device)
 
         # adds (optional) cmd kind and element names for leapp export
@@ -113,51 +102,48 @@ class UniformVelocityCommand(CommandTerm):
         msg += f"\tStanding probability: {self.cfg.rel_standing_envs}"
         return msg
 
-    """
-    Properties
-    """
-
     @property
     def command(self) -> torch.Tensor:
-        """The desired base velocity command in the base frame. Shape is (num_envs, 3)."""
-        return self.vel_command_b
+        """Desired base velocity with the yaw rate evaluated at the current heading."""
+        if not self.cfg.heading_command:
+            return self.vel_command_b
+        data = self.robot.data
+        # Capture the calculation even if eager execution already populated the cache.
+        capturing = self.vel_command_b.is_cuda and torch.cuda.is_current_stream_capturing()
+        if not capturing and self._command.timestamp == data.pose_version:
+            return self._command.data
+        error = math_utils.wrap_to_pi(self.heading_target - data.heading_w.torch)
+        yaw = torch.clip(self.cfg.heading_control_stiffness * error, *self.cfg.ranges.ang_vel_z)
+        yaw = torch.where(self.is_heading_env & ~self.is_standing_env, yaw, self.vel_command_b[:, 2])
+        command = torch.cat((self.vel_command_b[:, :2], yaw[:, None]), dim=1)
+        if not capturing:
+            self._command.data, self._command.timestamp = command, data.pose_version
+        return command
 
     """
     Implementation specific functions.
     """
 
-    def _update_metrics(self):
-        # accumulate per-step tracking error sums; the per-episode mean is finalized in
-        # :meth:`reset` so the value is independent of episode length and
-        # ``resampling_time_range`` (no magic ``max_command_step`` divisor).
+    def record(self):
         error_xy = torch.linalg.norm(self.vel_command_b[:, :2] - self.robot.data.root_lin_vel_b.torch[:, :2], dim=-1)
-        error_yaw = torch.abs(self.vel_command_b[:, 2] - self.robot.data.root_ang_vel_b.torch[:, 2])
-        self._error_xy_sum += error_xy
-        self._error_yaw_sum += error_yaw
+        error_yaw = torch.abs(self.command[:, 2] - self.robot.data.root_ang_vel_b.torch[:, 2])
+        self.metrics["error_vel_xy"] += error_xy
+        self.metrics["error_vel_yaw"] += error_yaw
         self._step_count += 1.0
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, torch.Tensor]:
-        # Finalize the just-ended episode's metrics into ``self.metrics`` BEFORE the base
-        # class reads them. ``success_rate`` is per-env binary: the *episode-mean* error
-        # is below both thresholds. Then super().reset() logs and zeros ``self.metrics``;
-        # we zero the running sums for ``env_ids`` afterwards so the next episode starts clean.
         if env_ids is None:
             env_ids = slice(None)
         denom = self._step_count[env_ids].clamp_min(1.0)
-        mean_error_xy = self._error_xy_sum[env_ids] / denom
-        mean_error_yaw = self._error_yaw_sum[env_ids] / denom
+        mean_error_xy = self.metrics["error_vel_xy"][env_ids] / denom
+        mean_error_yaw = self.metrics["error_vel_yaw"][env_ids] / denom
         self.metrics["error_vel_xy"][env_ids] = mean_error_xy
         self.metrics["error_vel_yaw"][env_ids] = mean_error_yaw
         self.metrics["success_rate"][env_ids] = (
             (mean_error_xy < self.cfg.vel_xy_success_threshold) & (mean_error_yaw < self.cfg.vel_yaw_success_threshold)
         ).float()
         extras = super().reset(env_ids)
-        # Route success_rate to the unified ``Metrics/success_rate`` path (shared TensorBoard
-        # / wandb card across tasks); pop it from the returned dict so CommandManager does
-        # not additionally log it under ``Metrics/<term_name>/success_rate``.
         self._env.extras.setdefault("log", {})["Metrics/success_rate"] = extras.pop("success_rate")
-        index_fill_(self._error_xy_sum, env_ids, 0.0)
-        index_fill_(self._error_yaw_sum, env_ids, 0.0)
         index_fill_(self._step_count, env_ids, 0.0)
         return extras
 
@@ -179,23 +165,11 @@ class UniformVelocityCommand(CommandTerm):
         # update standing envs
         self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
 
-    def _update_command(self):
-        """Post-processes the velocity command.
-
-        This function sets velocity command to zero for standing environments and computes angular
-        velocity from heading direction if the heading_command flag is set.
-        """
-        # Compute angular velocity from heading direction
-        if self.cfg.heading_command:
-            heading_error = math_utils.wrap_to_pi(self.heading_target - self.robot.data.heading_w.torch)
-            heading_ang_vel = torch.clip(
-                self.cfg.heading_control_stiffness * heading_error,
-                min=self.cfg.ranges.ang_vel_z[0],
-                max=self.cfg.ranges.ang_vel_z[1],
-            )
-            self.vel_command_b[:, 2] = torch.where(self.is_heading_env, heading_ang_vel, self.vel_command_b[:, 2])
-        # Enforce standing (i.e., zero velocity command) for standing envs
-        index_fill_(self.vel_command_b, self.is_standing_env, 0.0)
+    def _resample(self, env_ids):
+        super()._resample(env_ids)
+        self._command.timestamp = -1
+        # Standing is part of the sampled target, including any task-specific sampling.
+        self.vel_command_b[env_ids] = torch.where(self.is_standing_env[env_ids, None], 0.0, self.vel_command_b[env_ids])
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         # set visibility of markers
@@ -282,19 +256,6 @@ class NormalVelocityCommand(UniformVelocityCommand):
     cfg: NormalVelocityCommandCfg
     """The command generator configuration."""
 
-    def __init__(self, cfg: NormalVelocityCommandCfg, env: ManagerBasedEnv):
-        """Initializes the command generator.
-
-        Args:
-            cfg: The command generator configuration.
-            env: The environment.
-        """
-        super().__init__(cfg, env)
-        # create buffers for zero commands envs
-        self.is_zero_vel_x_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
-        self.is_zero_vel_y_env = torch.zeros_like(self.is_zero_vel_x_env)
-        self.is_zero_vel_yaw_env = torch.zeros_like(self.is_zero_vel_x_env)
-
     def __str__(self) -> str:
         """Return a string representation of the command generator."""
         msg = "NormalVelocityCommand:\n"
@@ -307,31 +268,10 @@ class NormalVelocityCommand(UniformVelocityCommand):
         # sample velocity commands
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         r = torch.empty(num_envs, device=self.device)
-        # -- linear velocity - x direction
-        self.vel_command_b[env_ids, 0] = r.normal_(mean=self.cfg.ranges.mean_vel[0], std=self.cfg.ranges.std_vel[0])
-        self.vel_command_b[env_ids, 0] *= torch.where(r.uniform_(0.0, 1.0) <= 0.5, 1.0, -1.0)
-        # -- linear velocity - y direction
-        self.vel_command_b[env_ids, 1] = r.normal_(mean=self.cfg.ranges.mean_vel[1], std=self.cfg.ranges.std_vel[1])
-        self.vel_command_b[env_ids, 1] *= torch.where(r.uniform_(0.0, 1.0) <= 0.5, 1.0, -1.0)
-        # -- angular velocity - yaw direction
-        self.vel_command_b[env_ids, 2] = r.normal_(mean=self.cfg.ranges.mean_vel[2], std=self.cfg.ranges.std_vel[2])
-        self.vel_command_b[env_ids, 2] *= torch.where(r.uniform_(0.0, 1.0) <= 0.5, 1.0, -1.0)
-
-        # update element wise zero velocity command
-        # TODO what is zero prob ?
-        self.is_zero_vel_x_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[0]
-        self.is_zero_vel_y_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[1]
-        self.is_zero_vel_yaw_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[2]
-
-        # update standing envs
-        self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
-
-    def _update_command(self):
-        """Sets velocity command to zero for standing envs."""
-        # Enforce standing (i.e., zero velocity command) for standing envs
-        index_fill_(self.vel_command_b, self.is_standing_env, 0.0)
-
-        # Enforce zero velocity for individual elements
-        index_fill_(self.vel_command_b[:, 0], self.is_zero_vel_x_env, 0.0)
-        index_fill_(self.vel_command_b[:, 1], self.is_zero_vel_y_env, 0.0)
-        index_fill_(self.vel_command_b[:, 2], self.is_zero_vel_yaw_env, 0.0)
+        for axis, (mean, std) in enumerate(zip(self.cfg.ranges.mean_vel, self.cfg.ranges.std_vel, strict=True)):
+            self.vel_command_b[env_ids, axis] = r.normal_(mean=mean, std=std)
+            self.vel_command_b[env_ids, axis] *= torch.where(r.uniform_() <= 0.5, 1.0, -1.0)
+        for axis, probability in enumerate(self.cfg.ranges.zero_prob):
+            zero = r.uniform_() <= probability
+            self.vel_command_b[env_ids, axis] = torch.where(zero, 0.0, self.vel_command_b[env_ids, axis])
+        self.is_standing_env[env_ids] = r.uniform_() <= self.cfg.rel_standing_envs

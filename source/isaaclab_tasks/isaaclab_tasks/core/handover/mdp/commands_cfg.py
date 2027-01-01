@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import MISSING
 
 from isaaclab.managers import CommandTermCfg
@@ -22,7 +23,7 @@ class HandoverCommandCfg(CommandTermCfg):
     """Configuration for :class:`HandoverCommand`."""
 
     class_type: type[HandoverCommand] = HandoverCommand
-    resampling_time_range: tuple[float, float] = (1.0e6, 1.0e6)
+    resampling_time_range: tuple[float, float] = (math.inf, math.inf)
     asset_name: str = MISSING
     right_hand_name: str = "right_hand"
     left_hand_name: str = "left_hand"

@@ -62,6 +62,9 @@ class BaseArticulationData(ABC):
     __backend_name__: str = "base"
     """The name of the backend for the articulation data container."""
 
+    pose_version: int = 0
+    """Revision of the pose, advanced by simulation updates and explicit pose writes."""
+
     def __init__(self, root_view, device: str):
         """Initializes the articulation data.
 

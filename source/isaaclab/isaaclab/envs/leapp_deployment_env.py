@@ -170,7 +170,7 @@ class LeappDeploymentEnv:
         self.cfg = cfg
         self._is_closed = False
         self._leapp_yaml_path = leapp_yaml_path
-        self._step_count = 0
+        self.common_step_counter = 0
         self._sim_step_counter = 0
         self.extras: dict = {}
 
@@ -355,7 +355,7 @@ class LeappDeploymentEnv:
         self.scene.reset(env_ids)
 
         if self.event_manager is not None and "reset" in self.event_manager.available_modes:
-            self.event_manager.apply(mode="reset", env_ids=env_ids, global_env_step_count=self._step_count)
+            self.event_manager.apply(mode="reset", env_ids=env_ids, global_env_step_count=self.common_step_counter)
         if self.command_manager is not None:
             self.command_manager.reset(env_ids)
 
@@ -377,27 +377,21 @@ class LeappDeploymentEnv:
         Returns:
             The dict of pipeline outputs from ``InferenceManager.run_policy()``.
         """
-        self._step_count += 1
-
-        # 1. Update commands
-        if self.command_manager is not None:
-            self.command_manager.compute(dt=self.step_dt)
-
-        # 2. Read inputs
+        # 1. Read inputs
         inputs = self._read_inputs()
 
-        # 3. Merge external overrides
+        # 2. Merge external overrides
         if external_inputs is not None:
             inputs.update(external_inputs)
 
-        # 4. Infer
+        # 3. Infer
         with torch.inference_mode():
             outputs = self.inference.run_policy(inputs)
 
-        # 5. Write outputs to scene entities
+        # 4. Write outputs to scene entities
         self._write_outputs(outputs)
 
-        # 6. Decimation loop
+        # 5. Decimation loop
         needs_visualization_step = self.sim.needs_visualization_step
         for _ in range(self.cfg.decimation):
             self._sim_step_counter += 1
@@ -407,6 +401,10 @@ class LeappDeploymentEnv:
                 self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt)
 
+        self.common_step_counter += 1
+        if self.command_manager is not None:
+            self.command_manager.record()
+            self.command_manager.resample(self.common_step_counter)
         return outputs
 
     def close(self):

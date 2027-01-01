@@ -15,8 +15,6 @@ from isaaclab.utils import index_fill_
 from isaaclab.utils.math import quat_apply
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.core.reorient.utils import SuccessTracker
-
 __all__ = [
     "GOAL_MARKER_CFG",
     "HOLD_POSITION_OFFSET",
@@ -77,7 +75,8 @@ class HandoverGoal:
         self._positions = hand_root_poses[..., :3] + quat_apply(hand_root_poses[..., 3:7], offset)
         self.position = self._positions[1].clone()
         self.success_steps = torch.zeros(num_envs, dtype=torch.long, device=device)
-        self.success = SuccessTracker(num_envs, device)
+        self.goals_reached = torch.zeros(num_envs, device=device)
+        self._completed = torch.zeros(num_envs, dtype=torch.bool, device=device)
         self._left = torch.ones(num_envs, dtype=torch.bool, device=device)
 
     @property
@@ -85,8 +84,8 @@ class HandoverGoal:
         """Whether each environment's current goal is at the left hand."""
         return self._left
 
-    def update(self, succeeded: torch.Tensor, steps_required: int) -> torch.Tensor:
-        """Accumulate success steps, switch completed goals, and return the mask of switched environments.
+    def record(self, succeeded: torch.Tensor, steps_required: int) -> None:
+        """Count completed transfers while keeping the current goal for reward and observation reads.
 
         Raises:
             ValueError: If ``steps_required`` is not positive, which would switch goals every step.
@@ -94,12 +93,14 @@ class HandoverGoal:
         if steps_required < 1:
             raise ValueError(f"success_steps_required must be positive, got {steps_required}.")
         self.success_steps += succeeded
-        switched = self.success_steps >= steps_required
-        self.success.record_goal_reached(env_mask=switched)
-        self._left ^= switched
-        self.success_steps.masked_fill_(switched, 0)
+        self._completed = self.success_steps >= steps_required
+        self.goals_reached += self._completed
+        self.success_steps.masked_fill_(self._completed, 0)
+
+    def resample(self) -> None:
+        """Switch hands for completed transfers after episode resets."""
+        self._left ^= self._completed
         torch.where(self._left.unsqueeze(-1), self._positions[1], self._positions[0], out=self.position)
-        return switched
 
     def start_position(self, env_ids: Sequence[int] | torch.Tensor | slice) -> torch.Tensor:
         """Object start position for each episode: the hold point of the hand opposite its first goal.
@@ -119,7 +120,8 @@ class HandoverGoal:
         else:
             index_fill_(self._left, env_ids, True)
         index_fill_(self.success_steps, env_ids, 0)
+        index_fill_(self._completed, env_ids, False)
         self.position[env_ids] = torch.where(
             self._left[env_ids].unsqueeze(-1), self._positions[1, env_ids], self._positions[0, env_ids]
         )
-        self.success.clear(env_ids, skip_next_update=torch.zeros_like(self.success_steps[env_ids], dtype=torch.bool))
+        index_fill_(self.goals_reached, env_ids, 0.0)

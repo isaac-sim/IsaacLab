@@ -27,7 +27,6 @@ from isaaclab_tasks.core.lift.config.franka_soft.franka_soft_env_cfg import Fran
 from isaaclab_tasks.core.lift.mdp.commands import pose_commands
 from isaaclab_tasks.core.lift.mdp.commands.pose_commands import (
     CableUniformPoseCommand,
-    DeformableUniformPoseCommand,
     ObjectUniformPoseCommand,
 )
 from isaaclab_tasks.core.lift.mdp.utils import collect_collision_meshes
@@ -395,22 +394,29 @@ def test_lift_pose_markers_forward_environment_ids(monkeypatch: pytest.MonkeyPat
     command.success_visualizer.calls.clear()
     command.cfg.position_only = True
     command.pose_command_b[:, 0] = torch.tensor([1.0, 0.0, 1.0])
-    command._update_metrics()
+    command.record()
     assert torch.equal(command.success_visualizer.calls[0][1]["marker_indices"], torch.tensor([0, 1, 0]))
     failure, success = command.cfg.success_vis_colors
     torch.testing.assert_close(colors[-1], torch.tensor([[failure, success, failure]]))
-    DeformableUniformPoseCommand._update_metrics(command)
-    command._segment_position_w = lambda: root_pos_w
-    CableUniformPoseCommand._update_metrics(command)
-    CableUniformPoseCommand._debug_vis_callback(command, None)
+    # Moving the robot changes the world target even without recording another step.
+    root_pos_w[:, 0] += 2.0
+    command._debug_vis_callback(None)
+    torch.testing.assert_close(command.goal_visualizer.calls[-1][0][0][:, 0], torch.tensor([3.0, 2.0, 3.0]))
 
-    expected_call_counts = {
-        command.success_visualizer: 3,
-        command.goal_visualizer: 3,
-        command.curr_visualizer: 3,
-    }
-    for visualizer, expected_count in expected_call_counts.items():
-        assert len(visualizer.calls) == expected_count
+    command.object.num_segments = 2
+    command.object.data.segment_pose_w = SimpleNamespace(torch=torch.stack([root_pos_w, root_pos_w + 1], dim=1))
+    command.cfg.segment_index = 1
+    cable = CableUniformPoseCommand(command.cfg, command._env)
+    cable._set_debug_vis_impl(True)
+    cable._debug_vis_callback(None)
+    torch.testing.assert_close(cable.curr_visualizer.calls[-1][0][0], root_pos_w + 1)
+    for visualizer in (
+        command.success_visualizer,
+        command.goal_visualizer,
+        command.curr_visualizer,
+        cable.curr_visualizer,
+    ):
+        assert visualizer.calls
         for _, kwargs in visualizer.calls:
             assert torch.equal(kwargs["environment_ids"], environment_ids)
     if static:

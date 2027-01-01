@@ -15,7 +15,9 @@ import pytest
 import torch
 
 from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
-from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
+from isaaclab.envs.mdp.commands.commands_cfg import UniformVelocityCommandCfg
+from isaaclab.envs.mdp.observations import generated_commands
+from isaaclab.managers import CommandManager, ObservationGroupCfg, ObservationManager, ObservationTermCfg
 
 pytestmark = pytest.mark.unit
 
@@ -135,6 +137,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     def reset(ids) -> None:
         calls.append("reset")
         state[ids] = -1
+        if env_kind == "manager":
+            tracking_errors.append(command.reset(ids)["error_vel_yaw"])
         for agent in agents:
             task_terminated = env.terminated_dict[agent] if agent else env.reset_terminated
             task_timeouts = env.time_out_dict[agent] if agent else env.reset_time_outs
@@ -144,9 +148,13 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     def simulate(**kwargs) -> None:
         state.add_(1)
         poses.copy_(state)
+        if env_kind == "manager":
+            data.pose_version += 1
 
     def forward() -> None:
         poses.copy_(state)
+        if env_kind == "manager":
+            data.pose_version += 1
         calls.append("forward")
 
     def render(**kwargs) -> None:
@@ -161,7 +169,12 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         forward=forward,
         step_visualization=render,
     )
-    env.scene = SimpleNamespace(
+
+    class Scene(SimpleNamespace):
+        def __getitem__(self, name):
+            return getattr(self, name)
+
+    env.scene = Scene(
         num_envs=2,
         write_data_to_sim=lambda: calls.append("write"),
         update=lambda **kwargs: None,
@@ -189,9 +202,34 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     reward = torch.zeros(2)
     actions = torch.zeros(2, 1)
     if env_kind == "manager":
+        # A zero heading target projects to a yaw rate that depends on the current pose.
+        data = SimpleNamespace(
+            pose_version=0,
+            heading_w=SimpleNamespace(torch=poses[:, 0]),
+            root_lin_vel_b=SimpleNamespace(torch=torch.zeros(2, 3)),
+            root_ang_vel_b=SimpleNamespace(torch=torch.zeros(2, 3)),
+        )
+        env.scene.robot = SimpleNamespace(data=data)
+        env.sim.vis_marker_registry = SimpleNamespace(clear_debug_vis_callback=lambda term: None)
+        cfg = UniformVelocityCommandCfg(
+            asset_name="robot",
+            heading_command=True,
+            rel_heading_envs=1.0,
+            rel_standing_envs=0.0,
+            resampling_time_range=(0.03, 0.03),
+            ranges=UniformVelocityCommandCfg.Ranges(
+                lin_vel_x=(0.0, 0.0), lin_vel_y=(0.0, 0.0), ang_vel_z=(-2.0, 2.0), heading=(0.0, 0.0)
+            ),
+        )
+        env.command_manager = CommandManager(SimpleNamespace(velocity=cfg), env)
+        tracking_errors = []
+        command = env.command_manager.get_term("velocity")
+        command.reset()
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
-        env.observation_manager = ObservationManager({"policy": group}, env)
+        target = ObservationGroupCfg()
+        target.velocity = ObservationTermCfg(func=generated_commands, params={"command_name": "velocity"})
+        env.observation_manager = ObservationManager({"policy": group, "target": target}, env)
         env.recorder_manager = SimpleNamespace(
             record_pre_step=lambda: None,
             record_post_step=lambda: None,
@@ -202,7 +240,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
-        env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
     else:
         env._pre_physics_step = lambda actions: None
         env._apply_action = lambda: None
@@ -231,6 +268,11 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
     assert calls.count("render") == int(rendering)  # Reset never advances the viewer.
+    if env_kind == "manager":
+        # Yaw 11 radians gives a wrapped heading error of 4π - 11. Reset sets yaw to -1.
+        assert env.extras["final_obs"]["target"][0, 2].item() == pytest.approx(4 * np.pi - 11)
+        assert tracking_errors[-1].item() == pytest.approx(4 * np.pi - 11)
+        torch.testing.assert_close(command.time_left, torch.tensor([0.03, 0.02]))
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -243,17 +285,32 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     # an explicit reset after an autoreset step drops the terminal observation but keeps the reset's log
     done[0] = True
     env.step(actions)
+    if env_kind == "manager":
+        # Only env 1 expires. Reset gave env 0 a new deadline before its previous one fired.
+        assert command.command_counter.tolist() == [1, 2]
+        torch.testing.assert_close(command.time_left, torch.tensor([0.03, 0.03]))
     assert all("final_obs" in extras_of(agent) for agent in agents)
     if env_kind != "marl":
         env.extras["images"] = {"tag": sentinel}
     calls.clear()
-    _, extras = env.reset()
+    obs, extras = env.reset()
+    if env_kind == "manager":
+        torch.testing.assert_close(obs["target"][:, 2], torch.ones(2))
     assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
         assert "images" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
+    if env_kind == "manager":
+        # Repeated reads reuse the command until its target or the robot pose changes.
+        assert env.command_manager.get_command("velocity") is command.command
+        command.cfg.ranges.heading = (0.25, 0.25)
+        command.reset([0])
+        torch.testing.assert_close(command.command[:, 2], torch.tensor([1.25, 1.0]))
+        poses.zero_()
+        data.pose_version += 1
+        torch.testing.assert_close(command.command[:, 2], torch.tensor([0.25, 0.0]))
     # External truncation must not change the task's own end reasons during reset.
     for task_terminated, task_timeout in ((False, False), (True, False), (False, True)):
         done[:] = torch.tensor([task_terminated, False])
@@ -279,7 +336,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     if env_kind == "manager":
         env.step(actions)
         assert "final_obs" in env.extras
-        env.reset_to({}, None)
+        env.scene.reset_to = lambda *args, **kwargs: state.fill_(3.0)
+        obs, _ = env.reset_to({}, None)
+        torch.testing.assert_close(obs["target"][:, 2], torch.full((2,), -2.0))
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
 

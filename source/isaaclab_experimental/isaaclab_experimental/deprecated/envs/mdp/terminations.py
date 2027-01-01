@@ -64,7 +64,6 @@ def _pose_command_success_kernel(
     position_threshold: float,
     check_orientation: bool,
     orientation_threshold: float,
-    succeeded: wp.array(dtype=wp.bool),
     out: wp.array(dtype=wp.bool),
 ):
     """Flag envs whose body pose is within every configured threshold.
@@ -88,11 +87,6 @@ def _pose_command_success_kernel(
         angle = quat_error_magnitude(body_quat_w[i, body_idx], des_q_w)
         success = success and (angle < orientation_threshold)
     out[i] = success
-    # sticky per-episode tracker, mirroring the stable term's ``self._succeeded |= success``.
-    # It must be written here rather than after the launch: the termination manager runs
-    # graph-captured by default, and host-side work between launches is not replayed.
-    if success:
-        succeeded[i] = True
 
 
 class pose_command_success(ManagerTermBase):
@@ -100,8 +94,7 @@ class pose_command_success(ManagerTermBase):
 
     Warp-first override of :func:`isaaclab.envs.mdp.terminations.pose_command_success`.
 
-    The command term, its thresholds, the tracked body index and the warp views of the command
-    and success buffers are all resolved at init, leaving :meth:`__call__` a single kernel launch.
+    The command view, thresholds and body index are resolved once at initialization.
 
     Note:
         Thresholds are read once. A curriculum that mutates ``position_success_threshold`` or
@@ -126,9 +119,6 @@ class pose_command_success(ManagerTermBase):
         self._asset: Articulation = command.robot
         cmd = env.command_manager.get_command(command_name)
         self._cmd_wp = cmd if isinstance(cmd, wp.array) else wp.from_torch(cmd)
-        # zero-copy alias of the command's persistent sticky-success buffer (allocated once, never
-        # reallocated), so the kernel's write lands in the tensor ``reset()`` reads and clears.
-        self._succeeded_wp = wp.from_torch(command._succeeded) if self._any_threshold else None
 
     def __call__(self, env: ManagerBasedRLEnv, out: wp.array(dtype=wp.bool), command_name: str) -> None:
         if not self._any_threshold:
@@ -148,7 +138,6 @@ class pose_command_success(ManagerTermBase):
                 self._position_threshold,
                 self._check_orientation,
                 self._orientation_threshold,
-                self._succeeded_wp,
                 out,
             ],
             device=env.device,

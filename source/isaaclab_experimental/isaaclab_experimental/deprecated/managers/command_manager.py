@@ -270,8 +270,6 @@ class CommandTerm(ManagerTermBase):
         )
         # resample masked envs
         self._resample(env_mask=self._resample_mask_wp)
-        # update the command
-        self._update_command()
 
     """
     Helper functions.
@@ -322,11 +320,6 @@ class CommandTerm(ManagerTermBase):
     @abstractmethod
     def _resample_command(self, env_mask: wp.array):
         """Resample the command for the specified masked environments."""
-        raise NotImplementedError
-
-    @abstractmethod
-    def _update_command(self):
-        """Update the command based on the current state."""
         raise NotImplementedError
 
     def _set_debug_vis_impl(self, debug_vis: bool):
