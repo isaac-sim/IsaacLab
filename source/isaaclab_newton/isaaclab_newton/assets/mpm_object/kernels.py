@@ -3,13 +3,28 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels that read and write the material parameters of MPM particles."""
+"""Warp kernels for MPM particle properties and resets."""
 
 from typing import Any
 
 import warp as wp
 
 from ..deformable_object.kernels import particle_env
+
+
+@wp.kernel
+def mark_reset_worlds(
+    selection: wp.array(dtype=Any),
+    offsets: wp.array(dtype=wp.int32),
+    particle_world: wp.array(dtype=wp.int32),
+    worlds: wp.array(dtype=wp.bool),
+):
+    """Map selected particle ranges to Newton worlds, including the final global-world entry."""
+    row = wp.tid()
+    env = particle_env(selection, row)
+    if env >= 0:
+        world = particle_world[offsets[env]]
+        worlds[world if world >= 0 else worlds.shape[0] - 1] = True
 
 
 @wp.func

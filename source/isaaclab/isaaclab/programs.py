@@ -176,6 +176,11 @@ EXAMPLES = (
         "Drop granular MPM material on obstacles.",
     ),
     ProgramSpec(
+        "mpm-sleeping",
+        "examples/mpm/newton_mpm_sleeping.py",
+        "Move a sphere through sand with optional sleeping and compact particle evaluation.",
+    ),
+    ProgramSpec(
         "mpm-two-way-coupling",
         "examples/mpm/newton_mpm_twoway_coupling.py",
         "Couple MPM sand with rigid bodies.",

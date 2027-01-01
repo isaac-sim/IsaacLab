@@ -260,6 +260,9 @@ source of truth for fields and defaults. The fields group as follows:
        and ``project_outside_colliders``
      - Collider velocity and normal computation, and an optional post-substep
        projection of particles out of colliders.
+   * - Particle activity
+     - ``sleeping``, ``sleep_velocity_threshold``, ``sleep_time``, and ``max_active_particle_count``
+     - :ref:`Sleep quiet patches and bound particle evaluation <newton-mpm-sleeping>` for settled beds.
 
 The implicit solve already resolves collider contact. ``project_outside_colliders``
 adds a hard post-step correction for particles that remain inside colliders;
@@ -281,8 +284,57 @@ capture-stable storage:
 
 Dense grids and unbounded grids run without capture.
 
+.. _newton-mpm-sleeping:
+
+Sleeping and compact evaluation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Sleeping removes quiet patches from grid transfers and holds a stationary support layer
+around moving sand. A disturbance also wakes the occupied column directly above it.
+Start with settled material and compare forces against full evaluation before narrowing the wake region.
+
+.. note::
+
+   The pinned Newton build lacks both options. Sleeping requires
+   `Newton #6043 <https://github.com/newton-physics/newton/pull/6043>`_ and bounded
+   evaluation requires `Newton #6042 <https://github.com/newton-physics/newton/pull/6042>`_.
+   With both changes installed, run ``uv run --no-sync isaaclab example mpm-sleeping --sleeping``.
+
+.. code-block:: python
+
+    from isaaclab_newton.physics import MPMSolverCfg
+
+    solver_cfg = MPMSolverCfg(
+        sleeping=True,
+        sleep_velocity_threshold=0.01,
+        sleep_time=0.5,
+        max_active_cell_count=32768,
+        max_active_particle_count=16384,
+    )
+
+Before each substep, overwrite ``MPMSolver.particle_wake`` in place with one boolean per particle.
+Cover the swept collider, its contact margin and any unsupported material across gaps or overhangs.
+Register a state callback with ``sim.backend_manager.register_state_force_callback`` or override
+``MPMSolver.step`` before calling ``super().step()`` as in ``examples/mpm/newton_mpm_sleeping.py``.
+Particle motion and external forces also wake patches.
+
+Sleeping requires standalone MPM with ``integration_scheme="pic"``, grid-based strain and contact
+bases, and no collider projection. The default APIC transfer works. Flags and masses are
+restored after each substep. A positive ``max_active_particle_count`` requires a rebuildable
+sparse grid. It bounds evaluation slots while keeping full particle history in memory.
+Include peak activity and support across all worlds. Without sleeping, a bed that starts
+fully active needs room for every particle. Leave the limit at ``-1`` for full evaluation.
+
+On capacity overflow, ``sim.step()`` raises. Discard the rollout and restore a valid state or
+rebuild with a larger capacity. To clear the shared error on the existing solver, call
+:func:`~isaaclab_newton.physics.reset_mpm_solver_state` for all worlds or a nonempty selection.
+An empty selection and ordinary asset resets preserve the error.
+
 Resets
 ^^^^^^
+
+With sleeping enabled, ``MPMObject.reset()`` and ``reset_mpm_solver_state()`` mark the selected
+worlds as settled. Rigid-body and articulation writes leave the sleep timers unchanged.
 
 With the MPM solver alone, automatic asset resets leave solver history
 untouched, because worlds that share one grid cannot have their history reset
