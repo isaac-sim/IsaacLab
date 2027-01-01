@@ -30,7 +30,7 @@ def get_fingertip_grasp_pose(
 
     Args:
         plug_grasps: Palm position [m] and orientation in (w, x, y, z) in the plug frame. Shape is (N, 7).
-        palm_to_finger_dist: Distance from the palm to the fingertip center along the z-axis of the palm [m].
+        palm_to_finger_dist: Distance from the palm to the fingertip center along the positive z-axis of the palm [m].
 
     Returns:
         Fingertip position [m], shape (N, 3), and orientation in (x, y, z, w), shape (N, 4), in the plug frame.

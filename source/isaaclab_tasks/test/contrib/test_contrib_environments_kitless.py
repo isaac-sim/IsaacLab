@@ -36,8 +36,8 @@ def test_factory_one_sided_yaw_preserves_policy_action():
 
 
 @pytest.mark.unit
-def test_automate_grasp_places_fingertips_below_palm():
-    """A palm that points down, stored as (w, x, y, z), must hold the plug between the fingertips."""
+def test_automate_grasp_places_fingertips_below_palm() -> None:
+    """For a palm that points down, the fingertip center lies below the palm and the fingertips point down."""
     grasp = torch.tensor([[0.01, -0.02, 0.1429, 0.0, 1.0, 0.0, 0.0]])
     pos, quat = automate_algo_utils.get_fingertip_grasp_pose(grasp, palm_to_finger_dist=0.1134)
     torch.testing.assert_close(pos, torch.tensor([[0.01, -0.02, 0.0295]]))
