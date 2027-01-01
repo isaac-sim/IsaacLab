@@ -149,6 +149,7 @@ Guidelines for modifications:
 * Jinqi Wei
 * Jinyeob Kim
 * Jiwen Cai
+* Jocelyn Deleuil
 * Johnson Sun
 * Juana Du
 * Kai Pei
