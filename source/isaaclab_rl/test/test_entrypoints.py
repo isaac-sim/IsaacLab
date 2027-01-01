@@ -11,6 +11,7 @@ import contextlib
 import importlib
 import importlib.util
 import os
+import runpy
 import signal
 import subprocess
 import sys
@@ -728,6 +729,74 @@ def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
     dispatch._run_backend("fake_train_backend", ["physics=newton_mjwarp"])
 
     assert sys.argv == original_argv
+
+
+def test_pbt_restart_repeats_the_original_launch(tmp_path, monkeypatch) -> None:
+    """A replaced policy restarts the same backend with its original options, checkpoint and parameters updated."""
+    pytest.importorskip("rl_games")
+    from isaaclab_rl.entrypoints.backends import train_rl_games
+
+    agent_cfg = {
+        "params": {"seed": 42, "config": {"name": "pbt_test", "device": "cpu", "gamma": 0.99}},
+        "pbt": {"enabled": True, "directory": ".", "mutation": {"agent.params.config.gamma": "mutate_discount"}},
+    }
+    command: list[str] = []
+
+    class ReplacedPolicyRunner:
+        def __init__(self, observer) -> None:
+            self.pbt = observer.observers[1]
+
+        def load(self, _agent_cfg) -> None:
+            self.pbt.algo = mock.Mock()
+
+        def reset(self) -> None:
+            self.pbt.new_params = {"agent.params.config.gamma": 0.9}
+            self.pbt.restart_from_checkpoint = "/leader.pth"
+            self.pbt.restart_flag[0] = 1
+
+        def run(self, _run_args) -> None:
+            self.pbt.after_steps()
+
+    for name in (
+        "launch_simulation",
+        "show_run_summary",
+        "apply_env_overrides",
+        "pre_launch_video_config",
+        "apply_video_recording",
+        "dump_train_configs",
+        "create_isaaclab_env",
+        "wrap_sensor_capture",
+        "RlGamesVecEnvWrapper",
+        "register_rl_games_env",
+    ):
+        monkeypatch.setattr(train_rl_games, name, mock.MagicMock())
+    monkeypatch.setattr(train_rl_games, "resolve_task_config", lambda *_: (mock.MagicMock(), agent_cfg))
+    monkeypatch.setattr(train_rl_games, "Runner", ReplacedPolicyRunner)
+    monkeypatch.setattr(os, "execv", lambda _path, args: command.extend(args))
+    monkeypatch.chdir(tmp_path)
+    options = ["--task", "Isaac-Cartpole", "--max_iterations", "7", "--video", "sensor:camera"]
+    options += ["--checkpoint", "/checkpoints/lr=0.1.pth"]
+    overrides = ["physics=newton_mjwarp", "agent.params.config.gamma=0.95"]
+    monkeypatch.setattr(train_rl_games, "retrieve_file_path", lambda path: path)
+    monkeypatch.setattr(sys, "argv", ["isaaclab", "train", "--rl_library", "rl_games", *options, *overrides])
+    cli.cli()
+
+    # Run the restart command up to the point where it hands over to a backend.
+    restarted: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(dispatch, "_run_backend", lambda module, argv: restarted.append((module, argv)))
+    monkeypatch.setattr(sys, "argv", command[1:])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(command[1], run_name="__main__")
+    assert exit_info.value.code == 0
+    ((module, argv),) = restarted
+    assert module == train_rl_games.__name__
+    args = train_rl_games._parse_args(argv)
+    assert (args.task, args.max_iterations, args.num_envs) == ("Isaac-Cartpole", 7, None)
+    assert (args.video, args.video_length) == ("sensor:camera", None)
+    assert args.checkpoint == "/leader.pth"
+    # Options that a restart repeats would pile up over a long training.
+    assert sum(arg.split("=")[0] == "--task" for arg in argv) == 1
+    assert sys.argv[1:] == ["physics=newton_mjwarp", "agent.params.config.gamma=0.9"]
 
 
 def test_play_request_uses_unified_checkpoint_argument(monkeypatch) -> None:
