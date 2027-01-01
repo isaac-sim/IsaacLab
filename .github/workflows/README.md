@@ -56,7 +56,8 @@ status-check rules that reference them.
   | `Multi-GPU unit tests` | Device shards, training smoke and split rendering | `Multi-GPU training smoke (kit-less)` |
 
 - The names in the last column, and `test-curobo`, are required by repository ruleset `16056339`. Their jobs start a runner only to fail when the combined job fails. Otherwise they are skipped, which counts as passing. Remove a job here once its name leaves the ruleset.
-- The two task jobs use `continue-on-error: true`. Each file runs in its own process.
+- The two task jobs use `continue-on-error: true`, so only their own checks turn red when they fail. They run six files at once because more simulations exhaust the memory of a 32 GB GPU.
+- Each test file runs in its own process.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` test job, test-subset, and OVRTX cache names remain until follow-up cleanup changes.
 - `base-docker.yml` reuses a clean FFmpeg/libav report only for the same image, scanner, decoder and rules. Trivy caches layer analysis separately. Relevant pushes to `main` populate both caches for subsequent PRs.
