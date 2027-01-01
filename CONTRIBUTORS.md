@@ -269,6 +269,7 @@ Guidelines for modifications:
 * Xinpeng Liu
 * Xin Xu
 * Xu Li
+* Xukun Qin
 * Yang Jin
 * Yanzi Zhu
 * Yijie Guo
