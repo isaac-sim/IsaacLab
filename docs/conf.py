@@ -54,7 +54,7 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_fovi"))
 # -- Project information -----------------------------------------------------
 
 project = "Isaac Lab"
-copyright = "2022-2025, The Isaac Lab Project Developers."
+copyright = "2022-2027, The Isaac Lab Project Developers."
 author = "The Isaac Lab Project Developers."
 
 # Read version from the package
