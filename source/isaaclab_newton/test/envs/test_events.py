@@ -29,7 +29,13 @@ from isaaclab.envs.mdp import (
     randomize_rigid_body_material,
     randomize_visual_shape,
 )
-from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
+from isaaclab.managers import (
+    EventTermCfg,
+    ObservationGroupCfg,
+    ObservationTermCfg,
+    SceneEntityCfg,
+    resolve_scene_entity,
+)
 from isaaclab.renderers import RenderContext, RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
@@ -235,7 +241,7 @@ def test_joint_friction_preserves_unselected_joints_and_environments(event_env: 
         (torch.tensor([1], device=env.device), 1, 0.9, [joint_name]),
     ):
         asset_cfg = SceneEntityCfg("robot", joint_names=joint_names)
-        asset_cfg.resolve(env.scene)
+        resolve_scene_entity(asset_cfg, env.scene)
         params = {"asset_cfg": asset_cfg, "operation": "abs"}
         term = randomize_joint_parameters(EventTermCfg(func=randomize_joint_parameters, params=params), env)
         term(env, selector, friction_distribution_params=(value, value), **params)

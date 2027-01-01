@@ -257,10 +257,10 @@ For example, play the best local checkpoint and record a short video:
 
 .. hint::
 
-   ``play`` applies the environment config's ``play_mode()`` method: it caps the
-   scene at 50 environments and disables observation noise or corruption,
-   depending on the workflow. Override that method on a task config to customize
-   playback.
+   By default, ``play`` caps the scene at 50 environments and disables observation
+   noise or corruption. Tasks can set ``play_num_envs`` for the scene size, declare
+   fields with ``preset(default=..., play=...)`` and override ``play_mode()`` on the
+   environment config. Pass ``--train_env_cfg`` to keep training defaults.
 
 .. _pretrained-checkpoints:
 

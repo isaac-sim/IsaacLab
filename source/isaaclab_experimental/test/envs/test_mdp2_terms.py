@@ -21,7 +21,7 @@ import isaaclab.envs.mdp as mdp1
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import SceneEntityCfg, resolve_scene_entity
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import JointWrenchSensorCfg
 from isaaclab.sim import SimulationCfg
@@ -142,14 +142,14 @@ class MDP1Env:
 def robot_cfg(env: MDP2Env, joint_names: tuple[str, ...] | None = None) -> SceneEntityCfg:
     """Return the resolved MDP1 configuration of the robot, or of the named joints of the robot."""
     cfg = SceneEntityCfg("robot", joint_names=list(joint_names)) if joint_names else SceneEntityCfg("robot")
-    cfg.resolve(env.scene)
+    resolve_scene_entity(cfg, env.scene)
     return cfg
 
 
 def bodies_cfg(env: MDP2Env, name: str, body_names: list[str]) -> SceneEntityCfg:
     """Return the resolved MDP1 configuration of the named bodies of a scene entity."""
     cfg = SceneEntityCfg(name, body_names=body_names)
-    cfg.resolve(env.scene)
+    resolve_scene_entity(cfg, env.scene)
     return cfg
 
 

@@ -40,5 +40,5 @@ class UnitreeGo1RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.terminations.base_contact.params["sensor_cfg"].body_names = "trunk"
         # events
         self.events.add_base_mass.params["asset_cfg"].body_names = "trunk"
-        self.events.base_external_force_torque.params["asset_cfg"].body_names = "trunk"
+        self.events.base_external_force_torque.default.params["asset_cfg"].body_names = "trunk"
         self.events.base_com.params["asset_cfg"].body_names = "trunk"

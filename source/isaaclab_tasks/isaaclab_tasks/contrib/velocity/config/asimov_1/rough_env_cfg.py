@@ -9,6 +9,7 @@ The policy is blind: terrain heights are used only for termination, and the terr
 """
 
 import math
+from typing import ClassVar
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -34,7 +35,7 @@ from isaaclab_tasks.core.velocity.velocity_env_cfg import (
     LocomotionVelocityRoughEnvCfg,
     MySceneCfg,
 )
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_assets.robots.asimov_1 import (
     ASIMOV_1_ACTION_SCALE,
@@ -350,20 +351,23 @@ class Asimov1EventsCfg(EventsCfg):
             "distribution": "uniform",
         },
     )
-    push_robot = EventTerm(
-        func=mdp.push_by_setting_velocity,
-        mode="interval",
-        interval_range_s=(1.0, 3.0),
-        params={
-            "velocity_range": {
-                "x": (-0.5, 0.5),
-                "y": (-0.5, 0.5),
-                "z": (-0.3, 0.3),
-                "roll": (-0.4, 0.4),
-                "pitch": (-0.4, 0.4),
-                "yaw": (-0.5, 0.5),
-            }
-        },
+    push_robot = preset(
+        default=EventTerm(
+            func=mdp.push_by_setting_velocity,
+            mode="interval",
+            interval_range_s=(1.0, 3.0),
+            params={
+                "velocity_range": {
+                    "x": (-0.5, 0.5),
+                    "y": (-0.5, 0.5),
+                    "z": (-0.3, 0.3),
+                    "roll": (-0.4, 0.4),
+                    "pitch": (-0.4, 0.4),
+                    "yaw": (-0.5, 0.5),
+                }
+            },
+        ),
+        play=None,
     )
 
 
@@ -542,22 +546,31 @@ class Asimov1RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.commands.base_velocity.ranges.ang_vel_z = (-0.8, 0.8)
         self.commands.base_velocity.ranges.heading = (0.0, 0.0)
 
-    def play_mode(self):
-        """Apply deterministic overrides for policy playback."""
-        super().play_mode()
-        self.scene.num_envs = 32
-        self.actions.joint_pos.zero_offset_range = (0.0, 0.0)
-        self.events.physics_material = None
-        self.events.base_com = None
-        self.events.actuator_gains = None
-        self.events.reset_robot_joints.params["position_range"] = (0.0, 0.0)
-        self.events.reset_robot_joints.params["velocity_range"] = (0.0, 0.0)
-        self.events.reset_base.params["pose_range"] = {
-            k: (0.0, 0.0) for k in self.events.reset_base.params["pose_range"]
-        }
-        self.events.reset_base.params["velocity_range"] = {
-            k: (0.0, 0.0) for k in self.events.reset_base.params["velocity_range"]
-        }
-        self.commands.base_velocity.ranges.lin_vel_x = (0.6, 0.8)
-        self.commands.base_velocity.ranges.lin_vel_y = (-0.5, 0.5)
-        self.commands.base_velocity.ranges.ang_vel_z = (-0.6, 0.6)
+        self.actions.joint_pos.zero_offset_range = preset(
+            default=self.actions.joint_pos.zero_offset_range, play=(0.0, 0.0)
+        )
+        self.events.physics_material = preset(default=self.events.physics_material, play=None)
+        self.events.base_com = preset(default=self.events.base_com, play=None)
+        self.events.actuator_gains = preset(default=self.events.actuator_gains, play=None)
+        self.events.reset_robot_joints.params["position_range"] = preset(
+            default=self.events.reset_robot_joints.params["position_range"], play=(0.0, 0.0)
+        )
+        self.events.reset_robot_joints.params["velocity_range"] = preset(
+            default=self.events.reset_robot_joints.params["velocity_range"], play=(0.0, 0.0)
+        )
+        self.events.reset_base.params["pose_range"] = preset(
+            default=self.events.reset_base.params["pose_range"],
+            play={k: (0.0, 0.0) for k in self.events.reset_base.params["pose_range"]},
+        )
+        self.events.reset_base.params["velocity_range"] = preset(
+            default=self.events.reset_base.params["velocity_range"],
+            play={k: (0.0, 0.0) for k in self.events.reset_base.params["velocity_range"]},
+        )
+        self.commands.base_velocity.ranges.lin_vel_x = preset(
+            default=self.commands.base_velocity.ranges.lin_vel_x, play=(0.6, 0.8)
+        )
+        self.commands.base_velocity.ranges.ang_vel_z = preset(
+            default=self.commands.base_velocity.ranges.ang_vel_z, play=(-0.6, 0.6)
+        )
+
+    play_num_envs: ClassVar[int] = 32

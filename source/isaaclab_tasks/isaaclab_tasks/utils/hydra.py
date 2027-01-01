@@ -32,6 +32,7 @@ import enum
 import sys
 import warnings
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import product
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -232,12 +233,21 @@ class PresetCfg(_Resolved):
         raise AttributeError(f"{type(self).__name__!s} object has no attribute {name!r}")
 
 
+@dataclass
+class _Playback(PresetCfg):
+    """A mode-dependent default with no additional selectable alternatives."""
+
+    default: Any
+    _play: Any
+
+
 def preset(**options) -> PresetCfg:
     """Create a :class:`PresetCfg` instance from keyword arguments.
 
     A convenience factory that dynamically builds a ``PresetCfg`` subclass
     with one field per keyword argument, then returns an instance of it.
-    The caller **must** supply a ``default`` key.
+    The caller **must** supply a ``default`` key. With only ``default`` and ``play``,
+    the ``play`` value becomes the default during playback.
 
     Example::
 
@@ -260,6 +270,9 @@ def preset(**options) -> PresetCfg:
     """
     if "default" not in options:
         raise ValueError("preset() requires a 'default' keyword argument.")
+    # Mode defaults are private to composition. They never expand the user-selectable domains.
+    if options.keys() == {"default", "play"}:
+        return _Playback(options["default"], options["play"])
     annotations = {k: type(v) if v is not None else object for k, v in options.items()}
     ns = {"__annotations__": annotations, **options}
     cls = configclass(type("_Preset", (PresetCfg,), ns))
@@ -323,7 +336,8 @@ def collect_presets(cfg, path: str = "") -> dict:
 class PresetSelection:
     """Apply the same name, alias and target rules during enumeration and CLI composition."""
 
-    def __init__(self, names, overrides=None, visualizer=None):
+    def __init__(self, names, overrides=None, visualizer=None, *, play_mode=False):
+        self.play_mode = play_mode
         self.names = names
         self.overrides = overrides or {}
         self.visualizer = visualizer
@@ -333,6 +347,8 @@ class PresetSelection:
         self.active = set()
 
     def pick(self, preset_obj, path, fields):
+        if isinstance(preset_obj, _Playback):
+            return preset_obj._play if self.play_mode else preset_obj.default
         field_names = fields.keys()
 
         def explicit(name):
@@ -412,6 +428,7 @@ def resolve_presets(
     selected=(),
     *,
     overrides: dict[str, str | Sequence[str]] | None = None,
+    play_mode: bool = False,
 ):
     """Replace every :class:`PresetCfg` in the tree with the best alternative.
 
@@ -426,17 +443,20 @@ def resolve_presets(
         cfg: A configclass, dict, or PresetCfg to resolve in-place.
         selected: Set of preset names chosen by the user (e.g. from CLI
             ``presets=peg_insert_4mm,eval``).
+        play_mode: Select playback values, then call the environment's ``play_mode()`` hook if present.
         overrides: Path-specific choices. A list of names selects a list of configurations.
 
     Returns:
         The resolved ``cfg`` (possibly a different object if the root itself
         was a PresetCfg).
     """
-    selection = PresetSelection(selected, overrides)
+    selection = PresetSelection(selected, overrides, play_mode=play_mode)
     cfg = selection.resolve(cfg)
     missing = sorted(selection.overrides.keys() - selection.used)
     if missing:
         raise ValueError(f"Unknown or inactive preset group(s): {', '.join(missing)}")
+    if play_mode and hasattr(cfg, "play_mode"):
+        cfg.play_mode()
     return cfg
 
 
@@ -461,8 +481,7 @@ def resolve_task_config(
     Args:
         task_name: Task name (e.g., "IsaacContrib-Velocity-Flat-AnymalC").
         agent_cfg_entry_point: Agent config entry point key (e.g., "rsl_rl_cfg_entry_point").
-        play_mode: Whether to apply the play-mode overrides defined by the environment
-            configuration's ``play_mode`` method after loading. Defaults to False.
+        play_mode: Whether to compose playback defaults before explicit scalar overrides.
         overrides: Optional Hydra arguments to use instead of reading them from
             :data:`sys.argv`. This keeps programmatic task composition on the same
             path as command-line composition. Defaults to None.
@@ -505,8 +524,7 @@ def register_task(
     Args:
         task_name: Task name (e.g., "Isaac-Reach-Franka").
         agent_entry: Agent config entry point key.
-        play_mode: Whether to apply the play-mode overrides defined by the environment
-            configuration's ``play_mode`` method after loading. Defaults to False.
+        play_mode: Whether to compose playback defaults before explicit scalar overrides.
         overrides: Optional Hydra arguments to compose instead of :data:`sys.argv`.
             Non-string literals replace resolved preset values; strings at preset paths select alternatives.
         env_cfg_entry_point: Registered environment configuration for this workflow.
@@ -551,7 +569,7 @@ def register_task(
 
     # Literal values replace the resolved value after presets and play-mode overrides.
     explicit = {key: val for key, val, _arg in override_items if isinstance(val, str)}
-    selection = PresetSelection(global_presets, explicit, visualizer)
+    selection = PresetSelection(global_presets, explicit, visualizer, play_mode=play_mode)
     cfgs = selection.resolve({"env": env_cfg, "agent": agent_cfg})
     env_cfg, agent_cfg = cfgs["env"], cfgs["agent"]
 

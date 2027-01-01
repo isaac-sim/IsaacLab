@@ -25,6 +25,7 @@ import tempfile
 import torch
 
 from ...actuators import DCMotorCfg, DelayedPDActuatorCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
+from ...managers import EventTermCfg, SceneEntityCfg, finalize_scene_entities
 
 # ---------------------------------------------------------------------------
 # Actuator configurations under test
@@ -339,7 +340,6 @@ class MockEnv:
 def build_dr_term(env, asset_name, joint_ids=None):
     """Build a ``randomize_actuator_gains`` event term bound to ``asset_name``."""
     from ...envs.mdp.events import randomize_actuator_gains  # noqa: PLC0415
-    from ...managers import EventTermCfg, SceneEntityCfg  # noqa: PLC0415
 
     asset_cfg = SceneEntityCfg(asset_name)
     if joint_ids is not None:
@@ -357,5 +357,5 @@ def build_dr_term(env, asset_name, joint_ids=None):
     term = randomize_actuator_gains(cfg, env)
     # term configs copy their params; finalize the term's selection as managers do after construction
     asset_cfg = cfg.params["asset_cfg"]
-    asset_cfg.finalize(env.device)
+    finalize_scene_entities([asset_cfg], env.device)
     return term, asset_cfg

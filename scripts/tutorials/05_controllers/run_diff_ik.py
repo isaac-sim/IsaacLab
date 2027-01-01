@@ -44,7 +44,7 @@ import torch
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import SceneEntityCfg, resolve_scene_entity
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.markers.config import FRAME_MARKER_CFG
 from isaaclab.scene import InteractiveSceneCfg
@@ -133,7 +133,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
     else:
         raise ValueError(f"Robot {args_cli.robot} is not supported. Valid: franka_panda, ur10")
     # Resolving the scene entities
-    robot_entity_cfg.resolve(scene)
+    resolve_scene_entity(robot_entity_cfg, scene)
     # Obtain the frame index of the end-effector
     # For a fixed base robot, the frame index is one less than the body index. This is because
     # the root body is not included in the returned Jacobians.

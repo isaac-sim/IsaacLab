@@ -750,9 +750,10 @@ examples of both patterns.
 Configuration Operations
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Keep configuration classes declarative. Cross-config default merging and runtime wiring belong
-in launch preparation or construction code, not methods on config objects. Validation hooks may
-check a configuration's own fields.
+Keep configuration classes declarative. Use ``__post_init__`` for initialization and ``validate_config``
+to check the configuration's own fields. RL environment configs also support ``play_mode()`` to customize
+playback after preset selection. Compose shared settings where presets are declared. Resolve runtime
+requirements in launch preparation or in the component that uses them.
 When changing ownership, use explicit declarations; do not add deprecated-selector translation
 or discover unselected scene entities to preserve earlier routing.
 

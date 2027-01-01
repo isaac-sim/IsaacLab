@@ -5,6 +5,8 @@
 
 """NIST composition with reset-selectable assembly variants."""
 
+from typing import ClassVar
+
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 
 from isaaclab.envs import ManagerBasedRLEnvCfg, ViewerCfg
@@ -16,6 +18,8 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.configclass import configclass
+
+from isaaclab_tasks.utils import preset
 
 from . import mdp
 from .assembly_variants import ASSEMBLY_VARIANT_NAMES
@@ -249,15 +253,16 @@ class NISTEnvCfg(ManagerBasedRLEnvCfg):
             use_cuda_graph=True,
         )
 
-    def play_mode(self) -> None:
-        """Evaluate from uniformly sampled random-start states."""
-        self.scene.num_envs = 128
-        uniform = ResetStateSamplerCfg(
-            history_length=1, scores=[BalancedVariantScoreCfg(beta_weight=0.0, floor=1.0)], uniform_weight=0.0
-        )
         reset = self.events.reset_strategies.params
-        reset["state_table_size"] = 500
-        reset["sampling"] = uniform
+        reset["state_table_size"] = preset(default=reset["state_table_size"], play=500)
+        reset["sampling"] = preset(
+            default=reset["sampling"],
+            play=ResetStateSamplerCfg(
+                history_length=1, scores=[BalancedVariantScoreCfg(beta_weight=0.0, floor=1.0)], uniform_weight=0.0
+            ),
+        )
         scene_reset = reset.get("reset_term", self.events.reset_strategies)
         choice = scene_reset.params["terms"]["reset_strategies"].params
-        choice["terms"] = {"start_random": choice["terms"]["start_random"]}
+        choice["terms"] = preset(default=choice["terms"], play={"start_random": choice["terms"]["start_random"]})
+
+    play_num_envs: ClassVar[int] = 128

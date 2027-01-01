@@ -49,6 +49,8 @@ from isaaclab.managers.manager_term_cfg import ActionTermCfg, ManagerTermBaseCfg
 from isaaclab.managers.scene_entity_cfg import SceneEntityCfg as _StableSceneEntityCfg
 from isaaclab.utils.configclass import config_items, walk_config
 
+from isaaclab_experimental.deprecated.managers.scene_entity_cfg import SceneEntityCfg as _WarpSceneEntityCfg
+
 logger = logging.getLogger(__name__)
 
 
@@ -254,15 +256,8 @@ class WarpFrontend:
     def _promote_scene_entity_cfgs(cls, cfg: Any) -> None:
         """Replace stable :class:`SceneEntityCfg` instances with the warp variant.
 
-        Iterates every term cfg in the tree (via :meth:`_walk_terms`) and
-        rebuilds any stable :class:`SceneEntityCfg` value under ``term.params``
-        through :meth:`isaaclab_experimental.deprecated.managers.SceneEntityCfg.from_stable`.
-        The warp variant subclasses the stable one, so type checks elsewhere
-        stay valid; the new fields (``joint_mask`` / ``joint_ids_wp`` /
-        ``body_ids_wp``) are filled at :meth:`resolve` time by the warp scene.
+        The Warp manager binds its masks once the scene is ready.
         """
-        from isaaclab_experimental.deprecated.managers.scene_entity_cfg import SceneEntityCfg as _WarpSceneEntityCfg
-
         promoted: list[str] = []
         for path, term in cls._walk_terms(cfg):
             if not path or path[0] not in cls.WARP_MANAGED_GROUPS:
@@ -274,7 +269,7 @@ class WarpFrontend:
                 # Skip non-entities and already-promoted values (idempotence).
                 if isinstance(value, _WarpSceneEntityCfg) or not isinstance(value, _StableSceneEntityCfg):
                     continue
-                params[key] = _WarpSceneEntityCfg.from_stable(value)
+                params[key] = _WarpSceneEntityCfg(**dict(config_items(value)))
                 promoted.append(f"{'.'.join(path)}.params[{key!r}] ({value.name!r})")
         if promoted:
             logger.info(

@@ -20,6 +20,8 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
 from isaaclab.utils import configclass, replace
 
+from isaaclab_tasks.utils import preset
+
 from isaaclab_assets.robots.microduck import MICRODUCK_CFG
 
 from ...velocity_env_cfg import (
@@ -118,7 +120,9 @@ POSE = {
     "body_pose_commands": _read(mdp2.commands.body_pose, 6),
 }
 POLICY = {
-    "imu": mdp2.Observation(IMU, params={"noise": True}, inputs={"robot": robot, "age": mdp2.episode_length}),
+    "imu": mdp2.Observation(
+        IMU, params={"noise": preset(default=True, play=False)}, inputs={"robot": robot, "age": mdp2.episode_length}
+    ),
     "joint_pos": mdp2.Observation(
         _vector(microduck.encoders, 14, microduck.servos),
         inputs={"robot": robot, "bias": bias},
@@ -241,10 +245,13 @@ EVENTS = {
         inputs={"asset": robot, "joint_ids": robot.joints(".*")},
         params={"armature_distribution_params": (0.9, 1.1), "operation": "scale"},
     ),
-    "push_robot": replace(
-        base.push_robot,
-        interval_range_s=(3.0, 6.0),
-        params={"velocity_range": ((-0.3, 0.3), (-0.3, 0.3)) + ((0.0, 0.0),) * 4},
+    "push_robot": preset(
+        default=replace(
+            base.push_robot.default,
+            interval_range_s=(3.0, 6.0),
+            params={"velocity_range": ((-0.3, 0.3), (-0.3, 0.3)) + ((0.0, 0.0),) * 4},
+        ),
+        play=None,
     ),
 }
 TASK = mdp2.TaskCfg(
@@ -385,8 +392,3 @@ class MicroDuckVelocityFlatEnvCfg(FlatVelocityEnvCfg):
     decimation: int = 4
     task: mdp2.TaskCfg = MicroDuckTaskCfg()
     backend: mdp2.Backend = mdp2.Backend.TORCH
-
-    def play_mode(self) -> None:
-        """Disable pushes and additive sensor noise while retaining hardware latency."""
-        super().play_mode()
-        self.task.observations["policy"]["imu"].params = {"noise": False}

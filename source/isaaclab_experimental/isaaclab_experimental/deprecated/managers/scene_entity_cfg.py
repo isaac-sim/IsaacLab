@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import warp as wp
 
 from isaaclab.assets import ArticulationCfg
+from isaaclab.managers import resolve_scene_entity as resolve_members
 from isaaclab.managers.scene_entity_cfg import SceneEntityCfg as _SceneEntityCfg
 
 if TYPE_CHECKING:
@@ -38,36 +39,25 @@ class SceneEntityCfg(_SceneEntityCfg):
     """Integer indices of selected bodies — used for subset-sized body gathers."""
     body_ids_wp: wp.array | None = None
 
-    @classmethod
-    def from_stable(cls, stable: _SceneEntityCfg) -> SceneEntityCfg:
-        """Build a warp scene-entity cfg from a stable one.
 
-        Copies every field declared on the stable cfg; the warp-specific fields
-        stay ``None`` and are filled by :meth:`resolve` at scene build time.
-        """
-        return cls(**{name: getattr(stable, name) for name in _SceneEntityCfg.__dataclass_fields__})
+def resolve_scene_entity(cfg: SceneEntityCfg, scene: InteractiveScene) -> None:
+    """Build Warp selectors from the same host IDs as stable manager terms."""
+    # run the stable resolution first (fills joint_ids/body_ids from names/regex)
+    resolve_members(cfg, scene)
 
-    def resolve(self, scene: InteractiveScene):
-        # run the stable resolution first (fills joint_ids/body_ids from names/regex)
-        super().resolve(scene)
+    entity = scene[cfg.name]
 
-        entity = scene[self.name]
+    # -- Warp joint mask / ids for articulations
+    if isinstance(entity.cfg, ArticulationCfg):
+        ids = cfg.joint_ids
+        selected = list(range(entity.num_joints)[ids]) if isinstance(ids, slice) else ids
+        mask = [False] * entity.num_joints
+        for idx in selected:
+            mask[idx] = True
+        cfg.joint_mask = wp.array(mask, dtype=wp.bool, device=scene.device)
+        cfg.joint_ids_wp = wp.array(selected, dtype=wp.int32, device=scene.device)
 
-        # -- Warp joint mask / ids for articulations
-        if isinstance(entity.cfg, ArticulationCfg):
-            if self.joint_ids == slice(None):
-                joint_ids_list = list(range(entity.num_joints))
-                mask_list = [True] * entity.num_joints
-            else:
-                joint_ids_list = list(self.joint_ids)
-                mask_list = [False] * entity.num_joints
-                for idx in joint_ids_list:
-                    mask_list[idx] = True
-            self.joint_mask = wp.array(mask_list, dtype=wp.bool, device=scene.device)
-            self.joint_ids_wp = wp.array(joint_ids_list, dtype=wp.int32, device=scene.device)
-
-        # -- Warp body ids
-        if self.body_ids is not None and self.body_ids != slice(None):
-            self.body_ids_wp = wp.array(list(self.body_ids), dtype=wp.int32, device=scene.device)
-        elif hasattr(entity, "num_bodies"):
-            self.body_ids_wp = wp.array(list(range(entity.num_bodies)), dtype=wp.int32, device=scene.device)
+    if hasattr(entity, "num_bodies"):
+        ids = cfg.body_ids
+        selected = list(range(entity.num_bodies)[ids]) if isinstance(ids, slice) else ids
+        cfg.body_ids_wp = wp.array(selected, dtype=wp.int32, device=scene.device)

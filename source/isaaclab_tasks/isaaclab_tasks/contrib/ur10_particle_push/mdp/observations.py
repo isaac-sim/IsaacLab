@@ -22,9 +22,9 @@ def build_bin_goal_mask(
     device: str | torch.device = "cpu",
 ) -> torch.Tensor:
     """Rasterize the calibrated bin region into the overhead heightmap frame."""
-    height_cells, width_cells = cfg.heightmap_shape
-    x_lo, x_hi = cfg.heightmap_x_bounds
-    y_lo, y_hi = cfg.heightmap_y_bounds
+    height_cells, width_cells = cfg.heightmap.shape
+    x_lo, x_hi = cfg.heightmap.x_bounds
+    y_lo, y_hi = cfg.heightmap.y_bounds
     x = torch.linspace(
         x_lo + 0.5 * (x_hi - x_lo) / width_cells,
         x_hi - 0.5 * (x_hi - x_lo) / width_cells,

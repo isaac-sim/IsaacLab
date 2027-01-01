@@ -15,11 +15,13 @@ from isaaclab.sensors import CameraCfg, ExposureCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
+from isaaclab_tasks.utils import preset
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from . import franka_env_cfg as shared
 from .franka_env_cfg import (
     GENERATORS,
+    PLAY_RESET,
     FrankaStackEnvCfg,
     FrankaStackSceneCfg,
     generator,
@@ -118,7 +120,7 @@ class ObservationsCfg:
 
 @configclass
 class EventsCfg:
-    reset = reset_bank(CAMERA_GENERATORS, num_states=2048)
+    reset = preset(default=reset_bank(CAMERA_GENERATORS, num_states=2048), play=PLAY_RESET)
 
 
 @configclass

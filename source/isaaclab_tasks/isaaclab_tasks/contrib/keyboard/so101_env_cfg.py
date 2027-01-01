@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from typing import ClassVar
+
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -140,7 +142,7 @@ class CommandsCfg:
         asset_name="robot",
         object_name="keyboard",
         resampling_time_range=(10.0, 10.0),
-        debug_vis=False,
+        debug_vis=preset(default=False, play=True),
         letter_length=(1, 5),
         max_len=5,
         command_mode="letter_full",
@@ -342,8 +344,4 @@ class SO101KeyboardEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = self.decimation
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.85, -0.75, 1.0), lookat=(0.25, 0.0, 0.1), focal_length=28.0)
 
-    def play_mode(self):
-        """Enable typing markers for every playback environment."""
-        super().play_mode()
-        self.num_envs = 36
-        self.commands.typing.debug_vis = True
+    play_num_envs: ClassVar[int] = 36

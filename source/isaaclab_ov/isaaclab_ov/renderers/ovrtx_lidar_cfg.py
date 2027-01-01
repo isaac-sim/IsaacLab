@@ -92,9 +92,9 @@ class OVRTXLidarCfg(LidarCfg):
     """Channel id of each ray. One entry is required for every azimuth."""
 
     tiled_subsampling: int = 0
-    """Published-slot stride for ``LidarWpm``. ``0`` and ``1`` publish every authored slot.
+    """Receiver stride for ``LidarWpm``. Zero and one keep every receiver.
 
-    A larger value keeps one slot out of that many authored slots and drops the remainder.
+    Larger values keep one receiver per complete group, including all its returns.
     """
 
     max_returns: int = 2
@@ -180,23 +180,3 @@ class OVRTXLidarCfg(LidarCfg):
         """Require the dense return layout used by the tiled point-cloud reader."""
         if not self.include_invalid_points:
             raise ValueError("Tiled OvRTX lidar requires include_invalid_points=True to preserve missed-ray slots.")
-
-    def num_rays(self) -> int:
-        """Return the number of point slots in one full scan.
-
-        A solid-state scan fires the pattern once. A rotary scan repeats it once per azimuth step
-        across the configured window. Each firing keeps :attr:`max_returns` slots. ``LidarWpm``
-        with :attr:`tiled_subsampling` above 1 publishes one slot out of that many and drops the remainder.
-        """
-        ticks = 1
-        if self.scan_type == "rotary":
-            span = self.valid_end_azimuth_deg - self.valid_start_azimuth_deg
-            if span <= 0.0:
-                span += 360.0
-            ticks = math.ceil(span / self.rot_pattern_firing_res_deg)
-
-        slots = ticks * len(self.azimuth_deg) * self.max_returns
-        # A stride of 2 on 7889 rays publishes 3944 slots.
-        if self.tiled_subsampling > 1:
-            slots //= self.tiled_subsampling
-        return slots

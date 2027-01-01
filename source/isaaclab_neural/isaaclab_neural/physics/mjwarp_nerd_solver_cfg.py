@@ -7,9 +7,8 @@
 
 from __future__ import annotations
 
-import dataclasses
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING
 
 from isaaclab_newton.physics import MJWarpSolverCfg
 
@@ -55,10 +54,3 @@ class MJWarpNeRDSolverCfg(MJWarpSolverCfg):
     def validate_config(self) -> None:
         """Raise ``ValueError`` if :attr:`checkpoint` is empty or does not exist, with training instructions."""
         require_checkpoint(self.checkpoint)
-
-    @classmethod
-    def from_mjwarp(cls, mujoco: MJWarpSolverCfg, **settings: Any) -> Self:
-        """Copy all settings from ``mujoco`` (excluding ``class_type``) and apply ``settings`` overrides."""
-        # Omit class_type so the constructed config keeps MJWarpNeRDSolver.
-        fields = (field.name for field in dataclasses.fields(MJWarpSolverCfg) if field.name != "class_type")
-        return cls(**{name: getattr(mujoco, name) for name in fields} | settings)

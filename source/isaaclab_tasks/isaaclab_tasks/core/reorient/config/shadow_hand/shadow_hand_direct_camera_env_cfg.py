@@ -5,13 +5,14 @@
 
 """Configuration for the direct-workflow Shadow Hand camera reorientation environment."""
 
-from __future__ import annotations
+from typing import ClassVar
 
 import isaaclab.sim as sim_utils
 from isaaclab.renderers import RendererCfg
 from isaaclab.sensors import CameraCfg, JointWrenchSensorCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils import PresetCfg, preset
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
@@ -175,11 +176,13 @@ class ShadowHandCameraEnvCfg(ShadowHandEnvCfg):
     scene: ShadowHandCameraSceneCfg = ShadowHandCameraSceneCfg()
 
     feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(
+        train=preset(default=True, play=False),
+        load_checkpoint=preset(default=False, play=True),
         pretrained_checkpoint=preset(  # type: ignore[arg-type]
             default=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             newton_mjwarp=_DIRECT_NEWTON_FEATURE_EXTRACTOR_CHECKPOINT,
             ovphysx=_DIRECT_PHYSX_FEATURE_EXTRACTOR_CHECKPOINT,
-        )
+        ),
     )
 
     # env
@@ -190,18 +193,5 @@ class ShadowHandCameraEnvCfg(ShadowHandEnvCfg):
         """Check renderer/data-type and feature-extractor compatibility."""
         validate_shadow_hand_camera_settings(self.scene.tiled_camera, self.feature_extractor)
 
-    def play_mode(self):
-        # play-mode overrides of parent
-        super().play_mode()
-
-        # scene
-        self.scene.num_envs = 64
-        viewers = self.sim.visualizer_cfgs
-        for viewer in viewers if isinstance(viewers, list) else [viewers]:
-            viewer.eye = CAMERA_VISUALIZER_CFG.eye
-            viewer.lookat = CAMERA_VISUALIZER_CFG.lookat
-            viewer.focal_length = CAMERA_VISUALIZER_CFG.focal_length
-            viewer.cameras = [camera.replace() for camera in CAMERA_VISUALIZER_CFG.cameras]
-        # inference for CNN
-        self.feature_extractor.train = False
-        self.feature_extractor.load_checkpoint = True
+    play_view: ClassVar[VisualizerCfg] = CAMERA_VISUALIZER_CFG
+    play_num_envs: ClassVar[int] = 64

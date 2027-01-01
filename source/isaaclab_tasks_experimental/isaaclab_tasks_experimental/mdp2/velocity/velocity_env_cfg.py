@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
@@ -20,9 +21,9 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.terrains import TerrainImporterCfg
-from isaaclab.utils import configclass, replace
+from isaaclab.utils import configclass
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 SIM_DT = 0.005
 DECIMATION = 4
@@ -78,16 +79,6 @@ class FlatVelocityPhysicsCfg(PresetCfg):
         default_shape_cfg=NewtonShapeCfg(ke=160000.0, kd=1100.0),
     )
     default: NewtonCfg = newton_mjwarp
-
-
-def _without_pushes(task: mdp2.TaskCfg) -> mdp2.TaskCfg:
-    subtasks = {name: _without_pushes(subtask) for name, subtask in task.subtasks.items()}
-    events = (
-        replace(task.events, push_robot=None)
-        if not isinstance(task.events, dict)
-        else {**task.events, "push_robot": None}
-    )
-    return replace(task, events=events, subtasks=subtasks)
 
 
 VELOCITY_ERROR_INPUTS = {
@@ -278,12 +269,15 @@ class EventsCfg:
         },
     )
     reset_robot_joints = mdp.reset_joints(joints, scale=((0.5, 1.5), (0.0, 0.0)))
-    push_robot = mdp2.Event(
-        mdp.push_by_setting_velocity,
-        outputs={"root_com_vel_w": robot.root_com_vel_w},
-        mode=mdp2.EventMode.INTERVAL,
-        interval_range_s=(10.0, 15.0),
-        params={"velocity_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))},
+    push_robot = preset(
+        default=mdp2.Event(
+            mdp.push_by_setting_velocity,
+            outputs={"root_com_vel_w": robot.root_com_vel_w},
+            mode=mdp2.EventMode.INTERVAL,
+            interval_range_s=(10.0, 15.0),
+            params={"velocity_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))},
+        ),
+        play=None,
     )
 
 
@@ -312,7 +306,4 @@ class FlatVelocityEnvCfg(MDP2RLEnvCfg):
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(num_envs=4096, env_spacing=2.5)
     decimation: int = DECIMATION
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
-        self.task = _without_pushes(self.task)
+    play_num_envs: ClassVar[int] = 16

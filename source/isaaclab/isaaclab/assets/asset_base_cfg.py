@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ..sim import SpawnerCfg
 from ..utils import configclass
@@ -113,16 +113,3 @@ class AssetBaseCfg:
                 FutureWarning,
                 stacklevel=2,
             )
-
-    def _post_spawn(self, stage: Any) -> None:
-        """Hook invoked by :class:`~isaaclab.assets.Asset` after its spawner returns a valid prim.
-
-        The default implementation is a no-op. Subclasses that need to author additional
-        USD schemas tied to this asset (for example, :class:`~isaaclab.assets.ArticulationCfg`
-        which authors ``NewtonActuator`` prims from its ``actuators`` mapping) should
-        override this method.
-
-        Args:
-            stage: The USD stage on which the asset was spawned.
-        """
-        pass

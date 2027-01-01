@@ -59,6 +59,38 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class EntityRows:
+    """Mapping between a partial physics view and global environments, in backend row order."""
+
+    def __init__(self, env_ids: Sequence[int], num_envs: int, device: str):
+        self._members = frozenset(env_ids)
+        if len(self._members) != len(env_ids) or any(i < 0 or i >= num_envs for i in env_ids):
+            raise ValueError("A partial view must have at most one row per environment.")
+        self.env_ids = torch.tensor(env_ids, device=device, dtype=torch.long)
+        self.instance_ids = torch.full((num_envs,), -1, device=device, dtype=torch.long)
+        self.instance_ids[self.env_ids] = torch.arange(len(env_ids), device=device)
+
+    def indices_for(self, other: EntityRows) -> slice | torch.Tensor:
+        """Index this asset in the row order of a required peer."""
+        if self is other:
+            return slice(None)
+        if not other._members <= self._members:
+            raise ValueError("The selected assets do not share all required environments.")
+        return self.instance_ids[other.env_ids]
+
+    def select(self, env_ids: Sequence[int] | slice | torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return matching view rows and environment IDs in request order."""
+        rows = self.instance_ids[env_ids]
+        rows = rows[rows >= 0]
+        return rows, self.env_ids[rows]
+
+    def scatter(self, values: torch.Tensor) -> torch.Tensor:
+        """Write per-instance results in global order, with zeros for absent instances."""
+        result = values.new_zeros((len(self.instance_ids), *values.shape[1:]))
+        result[self.env_ids] = values
+        return result
+
+
 class InteractiveScene:
     """A scene that contains entities added to the simulation.
 
@@ -154,6 +186,12 @@ class InteractiveScene:
             positions = cloner.grid_transforms(self.num_envs, self.cfg.env_spacing)[0]
             # Direct tasks may use regex spawners before declaring their clone plan.
             self.stage.DefinePrim(self.env_prim_paths[0], "Xform")
+        self.entity_rows: dict[str, EntityRows] = {}
+        if clone_cfg.clone_combinations:
+            # Assets bind views at order 10. Managers start consuming their rows at order 20.
+            sim.backend_manager.register_callback(
+                self._bind_entity_rows, PhysicsEvent.PHYSICS_READY, order=15, owner=self
+            )
         self._env_origins = positions
         self._env_origins_plan = self.sim.get_clone_plan()
 
@@ -167,6 +205,20 @@ class InteractiveScene:
             )
             # A stopped simulation loads the stage again when it is ready.
             self.sim.backend_manager.register_callback(self._clear_usd_export_base, PhysicsEvent.STOP, owner=self)
+
+    def _bind_entity_rows(self, event) -> None:
+        """Read actual view order once. Clone membership alone does not specify backend row order."""
+        self.entity_rows.clear()
+        views = {}
+        for name, asset in (*self._articulations.items(), *self._rigid_objects.items()):
+            if cloner.path.match(asset.cfg.prim_path, self._env_fmt) is None:
+                continue
+            paths = asset.root_view.prim_paths[: asset.num_instances]
+            ids = tuple(int(cloner.path.match(path, self._env_fmt).instance) for path in paths)
+            if len(ids) != self.num_envs or any(i != row for row, i in enumerate(ids)):
+                if ids not in views:
+                    views[ids] = EntityRows(ids, self.num_envs, self.device)
+                self.entity_rows[name] = views[ids]
 
     def _clear_usd_export_base(self, event) -> None:
         """Forget the USD export's base; the stage loads again when a stopped simulation is ready."""
@@ -498,8 +550,16 @@ class InteractiveScene:
             self._rigid_object_collections,
             self._sensors,
         ):
-            for entity in entities.values():
-                entity.reset(env_ids=env_ids, env_mask=env_mask)
+            for name, entity in entities.items():
+                rows = self.entity_rows.get(name)
+                if rows is None or (env_ids is None and env_mask is None):
+                    entity.reset(env_ids=env_ids, env_mask=env_mask)
+                elif env_mask is not None:
+                    entity.reset(env_mask=wp.from_torch(wp.to_torch(env_mask)[rows.env_ids]))
+                else:
+                    indices, _ = rows.select(env_ids)
+                    if indices.numel():
+                        entity.reset(env_ids=indices)
 
     def write_data_to_sim(self):
         """Writes the data of the scene entities to the simulation."""

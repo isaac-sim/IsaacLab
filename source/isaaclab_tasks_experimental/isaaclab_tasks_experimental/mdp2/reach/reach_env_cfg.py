@@ -8,6 +8,8 @@
 The arms share :data:`REACH_TASK`, :class:`ReachSceneCfg`, and :class:`ReachEnvCfg`.
 """
 
+from typing import ClassVar
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
@@ -176,6 +178,4 @@ class ReachEnvCfg(MDP2RLEnvCfg):
     )
     decimation: int = 4
 
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.scene.num_envs = 16
+    play_num_envs: ClassVar[int] = 16

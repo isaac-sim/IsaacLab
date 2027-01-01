@@ -36,7 +36,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
 from .adr_curriculum import CurriculumCfg
@@ -182,7 +182,8 @@ class CommandsCfg:
         asset_name="robot",
         object_name="object",
         resampling_time_range=(4.0, 6.0),
-        debug_vis=False,
+        debug_vis=preset(default=False, play=True),
+        success_vis_material_name=preset(default=None, play="table_material"),
         ranges=mdp.ObjectUniformPoseCommandCfg.Ranges(
             pos_x=(-0.7, -0.3),
             pos_y=(-0.25, 0.25),
@@ -408,7 +409,8 @@ class EventCfg:
                     },
                 ),
             },
-            "buffer_size_per_group": 1024,
+            "buffer_size_per_group": preset(default=1024, play=32),
+            "oversample_factor": preset(default=2.0, play=1.0),
             # harvest more candidates than the bank holds and keep the subset that is spread widest
             # over the diversity feature; ``1.0`` keeps the states first-come instead.
             "diversity_feature": mdp.GraspTravelDistanceCfg(
@@ -607,23 +609,6 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
             ],
         )
 
-    def play_mode(self):
-        super().play_mode()
-        self.commands.object_pose.debug_vis = True
-        self.commands.object_pose.success_vis_material_name = "table_material"
-        # the bank shapes what a policy trains on; at play it only has to supply starts for the
-        # handful of environments the parent left, so it is harvested small and taken as it comes
-        # rather than making the viewer wait through an oversampled prefill and its spread pass
-        reset_params = self.events.conditional_reset.params
-        reset_params["buffer_size_per_group"] = 32
-        reset_params["oversample_factor"] = 1.0
-        reset_params["diversity_feature"] = None
-        if self.curriculum is not None:
-            self.curriculum.adr.params["init_difficulty"] = self.curriculum.adr.params["max_difficulty"]
-            self.curriculum.adr.params["promotion_only"] = True
-            # the parent turned observation corruption off, which leaves the noise terms nothing to scale
-            self.curriculum.disable_observation_noise_terms()
-
 
 @configclass
 class LiftEnvCfg(ReorientEnvCfg):
@@ -636,7 +621,3 @@ class LiftEnvCfg(ReorientEnvCfg):
         self.rewards.orientation_tracking = None
         if self.curriculum is not None:
             self.rewards.success.params["rot_std"] = None
-
-    def play_mode(self):
-        super().play_mode()
-        self.commands.object_pose.position_only = True

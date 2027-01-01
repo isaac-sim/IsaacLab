@@ -12,7 +12,9 @@ import torch
 
 from .. import sim as sim_utils
 from ..cloner.cloner_cfg import expand_env_regex_ns
-from ..utils import clone, validate
+from ..sim import schemas
+from ..utils import replace, validate
+from .articulation.articulation_cfg import ArticulationCfg
 
 if TYPE_CHECKING:
     from pxr import Usd
@@ -38,8 +40,7 @@ class Asset:
             RuntimeError: If the configured spawner does not return a valid prim.
         """
         validate(cfg)
-        cfg.prim_path = expand_env_regex_ns(cfg.prim_path)
-        self.cfg = clone(cfg)
+        self.cfg = replace(cfg, prim_path=expand_env_regex_ns(cfg.prim_path))
         self._sim = sim
         self.stage: Usd.Stage = sim.stage
         self._prim: Usd.Prim | None = None
@@ -55,7 +56,9 @@ class Asset:
                 )
                 if not self._prim:
                     raise RuntimeError(f"Could not spawn prim at path {spawn_path}.")
-                self.cfg._post_spawn(self.stage)
+                if isinstance(self.cfg, ArticulationCfg):
+                    # Author on every matching source articulation before the scene clones it.
+                    schemas.define_actuator_properties(spawn_path, self.cfg.actuators, stage=self.stage)
 
     @property
     def prim(self) -> Usd.Prim | None:

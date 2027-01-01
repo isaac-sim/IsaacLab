@@ -6,6 +6,7 @@
 """Configuration for the Franka reach environment with operational space control."""
 
 import warnings
+from typing import ClassVar
 
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
@@ -108,10 +109,7 @@ class FrankaReachEnvCfg(franka_reach_env_cfg.FrankaReachEnvCfg):
         self.observations.policy.joint_pos = None
         self.observations.policy.joint_vel = None
 
-    def play_mode(self):
-        super().play_mode()
-        # make a smaller scene for play
-        self.scene.num_envs = 16
+    play_num_envs: ClassVar[int] = 16
 
 
 class _DeprecatedDiffIKAbsWeight(float):

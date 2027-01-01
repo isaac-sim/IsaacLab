@@ -15,12 +15,22 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_ov.renderers import OVRTXLidarCfg
+from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXLidarCfg, ovrtx_compat
 from isaaclab_ov.renderers.ovrtx_compat import requires_ovstage, uses_ovrtx_08
-from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
+from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, lidar_scan_shape
+from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar, spawn_lidar
 
-from isaaclab.utils import validate
+from pxr import Usd
+
+import isaaclab.sim as sim_utils
+from isaaclab.assets import RigidObjectCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import LidarData
+from isaaclab.utils import configclass, instantiate, replace, validate
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.visualizers import VisualizerCfg
 
 
 def _lidar_cfg(**overrides) -> OVRTXLidarCfg:
@@ -74,8 +84,9 @@ def test_lidar_cfg_rejects_a_non_positive_azimuth_step():
                 "fire_time_ns": [0, 0, 0],
                 "channel_id": [0, 1, 2],
                 "tiled_subsampling": 2,
+                "max_returns": 2,
             },
-            1,
+            2,
         ),
         ({"scan_type": "rotary", "rot_pattern_firing_res_deg": 90.0}, 4),
         (
@@ -90,8 +101,10 @@ def test_lidar_cfg_rejects_a_non_positive_azimuth_step():
     ],
 )
 def test_lidar_scan_slot_count(overrides, expected):
-    """A solid-state scan keeps one slot per pattern ray, and a rotary scan repeats that pattern."""
-    assert _lidar_cfg(**overrides).num_rays() == expected
+    """The renderer subsamples each scan before reserving the returns of retained rays."""
+    with sim_utils.use_stage(Usd.Stage.CreateInMemory()):
+        prim = spawn_lidar("/World/Lidar", _lidar_cfg(**overrides))
+        assert math.prod(lidar_scan_shape(prim)) == expected
 
 
 def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
@@ -134,7 +147,6 @@ def test_lidar_world_pose_composes_a_rotated_parent():
 @contextlib.contextmanager
 def _mock_ovrtx_version(monkeypatch, raw_version: str):
     """Override the reported ``ovrtx`` package version for ``ovrtx_compat``."""
-    from isaaclab_ov.renderers import ovrtx_compat
 
     real_version = ovrtx_compat.importlib.metadata.version
     with monkeypatch.context() as patch:
@@ -157,15 +169,10 @@ def _mock_ovrtx_version(monkeypatch, raw_version: str):
 )
 def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized):
     """Pre-release 0.8 builds select the harmonized OmniSensorLidar schema; 0.7 keeps OmniLidar."""
-    from isaaclab_ov.renderers import ovrtx_lidar_sensor
-
-    from pxr import Usd
-
-    import isaaclab.sim as sim_utils
 
     stage = Usd.Stage.CreateInMemory()
     with _mock_ovrtx_version(monkeypatch, raw_version), sim_utils.use_stage(stage):
-        prim = ovrtx_lidar_sensor.spawn_lidar(
+        prim = spawn_lidar(
             "/World/Lidar",
             _lidar_cfg(
                 prim_path="/World/Lidar",
@@ -211,9 +218,6 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
 )
 def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, layout):
     """Disambiguate three-ray interleaved 0.7 clouds from three-ray planar 0.8 clouds."""
-    from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud
-
-    from isaaclab.sensors import LidarData
 
     class MappedCloud(dict):
         params = {"coordsType": np.array([1]), "tileStridePoints": np.array([3])}
@@ -254,11 +258,6 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 def test_tiled_lidar_returns_are_local_to_each_environment():
     """Identical targets give sensor-local hits, and resetting one tile preserves the other."""
-    import isaaclab.sim as sim_utils
-    from isaaclab.assets import RigidObjectCfg
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate, replace
-    from isaaclab.visualizers import VisualizerCfg
 
     @configclass
     class SceneCfg(InteractiveSceneCfg):
@@ -289,16 +288,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         world_spherical = replace(world, prim_path="{ENV_REGEX_NS}/WorldSpherical", elements_coords_type="SPHERICAL")
         periodic = replace(lidar, prim_path="{ENV_REGEX_NS}/Periodic", update_period=10.0)
 
-    if requires_ovstage():
-        from isaaclab_newton.physics import NewtonCfg
-
-        physics = NewtonCfg()
-    else:
-        from isaaclab_ov.physics import OvPhysxCfg
-
-        physics = OvPhysxCfg()
-
-    sim_cfg = sim_utils.SimulationCfg(physics=physics)
+    sim_cfg = sim_utils.SimulationCfg(physics=NewtonCfg() if requires_ovstage() else OvPhysxCfg())
     sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
@@ -355,13 +345,6 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 @pytest.mark.skipif(not wp.is_cuda_available(), reason="Tiled lidar capture requires CUDA.")
 def test_referenced_lidar_follows_authored_mount():
     """A referenced lidar scans from its translated and tilted mount as the parent moves."""
-    from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_ov.renderers.ovrtx_lidar_sensor import spawn_lidar
-
-    import isaaclab.sim as sim_utils
-    from isaaclab.assets import RigidObjectCfg
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate
 
     def spawn_platform(path, cfg, **kwargs):
         platform = sim_utils.spawn_cuboid(path, cfg, **kwargs)
@@ -387,11 +370,10 @@ def test_referenced_lidar_follows_authored_mount():
                 mass_props=sim_utils.MassCfg(mass=1.0),
             ),
         )
-        # spawn=None binds the prim authored on the platform instead of creating another lidar.
+        # The authored solid-state pattern determines the buffer size despite the rotary config default.
         lidar = _lidar_cfg(
             prim_path="{ENV_REGEX_NS}/Platform/Lidar",
             spawn=None,
-            scan_type="solidState",
             output_frame_of_reference="WORLD",
         )
 
@@ -438,13 +420,6 @@ def test_referenced_lidar_follows_authored_mount():
     ],
 )
 def test_lidar_capture(update_period, instant_lidar, frame_rate):
-    from isaaclab_ov.physics import OvPhysxCfg
-
-    import isaaclab.sim as sim_utils
-    from isaaclab.assets import RigidObjectCfg
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.utils import configclass, instantiate
-
     @configclass
     class SceneCfg(InteractiveSceneCfg):
         target = RigidObjectCfg(

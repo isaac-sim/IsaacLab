@@ -207,12 +207,49 @@ The effective precedence, from lowest to highest, is:
    ``presets=rgb`` broadcasts a task-specific name to every matching config.
 3. **Path selections**: ``env.sim.physics=newton_kamino`` targets one specific
    ``PresetCfg`` and takes precedence at that path.
-4. **Play-mode changes**: When requested by a play command, the environment's
-   ``play_mode()`` changes are applied to the resolved config.
+4. **Playback**: The environment's ``play_mode()`` hook runs after preset selection,
+   including any playback values.
 5. **Scalar overrides**: ``env.sim.dt=0.001`` has the final say for an individual field.
 
 If multiple broadcast names select different alternatives at the same active path,
 resolution fails instead of silently choosing one.
+
+
+Playback defaults
+^^^^^^^^^^^^^^^^^
+
+Tasks can declare playback values on individual fields, override ``play_mode()``
+on the environment config, or use both.
+
+For example, Lift can enable target visualization and change its material by
+setting two fields on the command. The ``play`` values are selected automatically
+during playback and stay out of the list of training presets.
+
+.. code-block:: python
+
+    object_pose = mdp.ObjectUniformPoseCommandCfg(
+        debug_vis=preset(default=False, play=True),
+        success_vis_material_name=preset(default=None, play="table_material"),
+        # Other command settings omitted.
+    )
+
+To keep the same changes together on the environment config, override the hook.
+Call ``super().play_mode()`` to keep the inherited scene and noise settings.
+
+.. code-block:: python
+
+    def play_mode(self):
+        super().play_mode()
+        self.commands.object_pose.debug_vis = True
+        self.commands.object_pose.success_vis_material_name = "table_material"
+
+When you use both, the hook sees the selected playback values. Explicit scalar
+overrides such as ``env.scene.num_envs=7`` apply last. Set ``play_num_envs`` for
+a task's default playback size and ``play_view`` for camera framing.
+
+From Python, pass ``play_mode=True`` to ``parse_env_cfg`` or to ``resolve_presets``
+on an unresolved config. Calling ``cfg.play_mode()`` directly runs only the hook.
+The play command accepts ``--train_env_cfg`` to keep training defaults.
 
 
 Defining Presets with PresetCfg

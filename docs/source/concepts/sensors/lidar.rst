@@ -44,8 +44,9 @@ sensor three meters above each environment origin and fires two rays per scan.
 Each index in the four firing-pattern lists describes one ray. Supply equally long,
 nonempty lists of azimuths, elevations, firing times within the tick, and channel IDs.
 A solid-state scan fires the pattern once. The default rotary scan repeats it across the
-azimuth window in steps of ``rot_pattern_firing_res_deg``. Use ``cfg.num_rays()`` to get the
-number of output slots per environment, including multiple returns and any tiled subsampling.
+azimuth window in steps of ``rot_pattern_firing_res_deg``. The renderer applies ``tiled_subsampling``
+before reserving ``max_returns`` slots per retained ray. After initialization, ``scene["lidar"].num_rays``
+gives the resulting number of slots per environment, including misses.
 
 The default renderer configuration sets ``motion_bvh="auto"``. If you supply an explicit
 :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`, set ``motion_bvh`` to ``"auto"`` or ``"enable"``.

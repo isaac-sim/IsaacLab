@@ -31,6 +31,7 @@ from isaaclab.utils.modifiers import ModifierCfg
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
 
+from isaaclab_tasks.utils import preset
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
 from ... import mdp, velocity_env_cfg
@@ -271,14 +272,17 @@ class G1EventsCfg(velocity_env_cfg.EventsCfg):
         },
     )
     base_com = None
-    base_external_force_torque = EventTerm(
-        func=mdp.apply_external_force_torque,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
-            "force_range": (0.0, 0.0),
-            "torque_range": (-0.0, 0.0),
-        },
+    base_external_force_torque = preset(
+        default=EventTerm(
+            func=mdp.apply_external_force_torque,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
+                "force_range": (0.0, 0.0),
+                "torque_range": (-0.0, 0.0),
+            },
+        ),
+        play=None,
     )
     reset_robot_joints = EventTerm(
         func=mdp.reset_joints_by_scale,

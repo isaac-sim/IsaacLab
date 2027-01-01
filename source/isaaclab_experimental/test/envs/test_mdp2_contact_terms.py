@@ -22,7 +22,7 @@ import isaaclab.envs.mdp as mdp1
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import SceneEntityCfg, resolve_scene_entity
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, patterns
 from isaaclab.sim import SimulationCfg
@@ -251,9 +251,9 @@ def test_contact_terms_match_mdp1(robot_with_feet: Path):
 
         mdp1_env = MDP1Env(env, torch.ones(NUM_ENVS, 3, device=env.device))
         sensor_cfg = SceneEntityCfg("contact_forces", body_names=".*_SHANK")
-        sensor_cfg.resolve(env.scene)
+        resolve_scene_entity(sensor_cfg, env.scene)
         feet_cfg = SceneEntityCfg("robot", body_names=".*_SHANK")
-        feet_cfg.resolve(env.scene)
+        resolve_scene_entity(feet_cfg, env.scene)
 
         env.reset()
         # Tilted robots land on one foot first, so that their feet step unevenly and every reward is nonzero.

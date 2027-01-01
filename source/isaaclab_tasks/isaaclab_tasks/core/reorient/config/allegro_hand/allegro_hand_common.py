@@ -67,24 +67,18 @@ GOAL_OBJECT_CFG = VisualizationMarkersCfg(
 """Goal cube marker for the reorientation environments."""
 
 
+MJWARP_SETTINGS = dict(integrator="implicitfast", njmax=80, nconmax=70, impratio=10.0, cone="elliptic")
+
+
 @configclass
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for the Allegro Hand reorientation environments."""
 
-    newton_mjwarp = NewtonCfg(
-        solver_cfg=MJWarpSolverCfg(
-            integrator="implicitfast",
-            njmax=80,
-            nconmax=70,
-            impratio=10.0,
-            cone="elliptic",
-        ),
-        num_substeps=2,
-    )
+    newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg(**MJWARP_SETTINGS), num_substeps=2)
     newton_mjwarp_nerd = replace(
         newton_mjwarp,
-        solver_cfg=MJWarpNeRDSolverCfg.from_mjwarp(
-            newton_mjwarp.solver_cfg,
+        solver_cfg=MJWarpNeRDSolverCfg(
+            **MJWARP_SETTINGS,
             checkpoint="logs/neural/allegro_hand/flashnerd.pt",
             articulation=ALLEGRO_HAND_ROBOT_CFG.prim_path,
         ),

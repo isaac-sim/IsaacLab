@@ -930,10 +930,12 @@ def test_sensor_metadata(device: str):
             sensor_shape_prim_expr=["{ENV_REGEX_NS}/Box[^/]*/.*"],
             update_period=0.0,
             history_length=1,
+            track_contact_points=True,
         )
         with pytest.warns(UserWarning, match="'track_pose' is not supported by the Newton backend"):
             scene = InteractiveScene(scene_cfg, sim)
-        sim.reset()
+        with pytest.warns(UserWarning, match="'track_contact_points' requires filter objects"):
+            sim.reset()
         scene.reset()
 
         body_sensor: ContactSensor = scene["contact_sensor_a"]
@@ -956,6 +958,7 @@ def test_sensor_metadata(device: str):
         assert shape_sensor.num_sensors == 2
         assert shape_sensor.sensor_names == ["mesh", "mesh"]
         assert shape_sensor.filter_object_names == []
+        assert shape_sensor.data.contact_pos_w is None
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

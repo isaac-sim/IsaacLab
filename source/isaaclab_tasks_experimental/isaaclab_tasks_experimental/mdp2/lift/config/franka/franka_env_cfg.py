@@ -217,18 +217,21 @@ class EventsCfg(shared.EventsCfg):
     joint_stiffness_and_damping = replace(
         LIFT_TASK.events.joint_stiffness_and_damping, inputs={"asset": robot, "joint_ids": arm}
     )
-    finger_closing_speed = mdp2.Event(
-        mdp.randomize_actuator_gains,
-        mode=mdp2.EventMode.STARTUP,
-        inputs={"asset": robot, "joint_ids": robot.joints("panda_finger_joint1")},
-        params={
-            "damping_distribution_params": (
-                0.0,
-                FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
-                - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
-            ),
-            "operation": "add",
-        },
+    finger_closing_speed = preset(
+        default=mdp2.Event(
+            mdp.randomize_actuator_gains,
+            mode=mdp2.EventMode.STARTUP,
+            inputs={"asset": robot, "joint_ids": robot.joints("panda_finger_joint1")},
+            params={
+                "damping_distribution_params": (
+                    0.0,
+                    FRANKA_ROBOT_CFG.actuators["panda_hand"].stiffness * 0.1 / 0.01
+                    - FRANKA_ROBOT_CFG.actuators["panda_hand"].damping,
+                ),
+                "operation": "add",
+            },
+        ),
+        play=None,
     )
     reset = reset_bank(GENERATOR)
 
@@ -246,7 +249,3 @@ class FrankaLiftTaskCfg(shared.LiftTaskCfg):
 class FrankaLiftEnvCfg(LiftEnvCfg):
     scene: FrankaLiftSceneCfg = FrankaLiftSceneCfg(num_envs=4096, env_spacing=3)
     task: FrankaLiftTaskCfg = FrankaLiftTaskCfg()
-
-    def play_mode(self) -> None:
-        super().play_mode()
-        self.task.events.finger_closing_speed = None

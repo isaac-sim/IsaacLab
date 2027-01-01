@@ -40,11 +40,11 @@ from isaaclab.actuators import (
 )
 from isaaclab.actuators.newton import NewtonActuatorAdapter
 from isaaclab.actuators.newton.physx_runtime import PhysxActuatorRuntime
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.assets import ArticulationCfg, Asset
+from isaaclab.sim import SimulationCfg, SimulationContext, SpawnerCfg
 from isaaclab.sim.schemas import schemas_actuators
 from isaaclab.sim.schemas.schemas_actuators import (
     author_actuator_prims,
-    define_actuator_properties,
     resave_checkpoint_with_metadata,
 )
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -607,7 +607,7 @@ def test_schema_authoring_accepts_supported_public_actuator_alias():
     assert stage.GetPrimAtPath("/World/Robot/public_alias_pd_a_actuator").IsValid()
 
 
-def test_define_actuator_properties_authors_every_spawned_articulation(monkeypatch):
+def test_asset_authors_actuators_on_every_spawned_articulation(monkeypatch):
     """A multi-asset spawner creates one articulation per match, and each needs its own actuator prims."""
     stage = Usd.Stage.CreateInMemory()
     robot_paths = [f"/World/envs/env_{index}/Robot" for index in range(3)]
@@ -626,11 +626,15 @@ def test_define_actuator_properties_authors_every_spawned_articulation(monkeypat
         joint_names_expr=["pd_a"], stiffness=11.0, damping=1.5, actuator_effort_limit=21.0, max_delay=2
     )
 
-    define_actuator_properties(r"/World/envs/env_.*/Robot", {"pd": cfg}, stage=stage)
+    spawn = SpawnerCfg(
+        spawn_path="/World/envs/env_.*/Robot", func=lambda *args, **kwargs: stage.GetPrimAtPath(robot_paths[0])
+    )
+    robot = ArticulationCfg(prim_path="/World/Robot", spawn=spawn, actuators={"pd": cfg})
+    Asset(robot, SimpleNamespace(stage=stage))
 
-    for robot_path in robot_paths:
-        actuators = [prim for prim in stage.Traverse() if prim.GetTypeName() == "NewtonActuator"]
-        assert any(str(prim.GetPath()).startswith(robot_path + "/") for prim in actuators), robot_path
+    assert {
+        str(prim.GetParent().GetPath()) for prim in stage.Traverse() if prim.GetTypeName() == "NewtonActuator"
+    } == set(robot_paths)
 
 
 # ---------------------------------------------------------------------------

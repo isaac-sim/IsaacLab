@@ -18,6 +18,7 @@ from isaaclab_tasks.contrib.ur10_particle_push.ur10_particle_push_env_cfg import
     configure_sparse_mpm_capacities,
     get_mpm_solver_cfg,
 )
+from isaaclab_tasks.utils import resolve_presets
 
 
 def test_sparse_mpm_capacities_scale_to_large_batches():
@@ -57,8 +58,8 @@ def test_sparse_mpm_capacities_keep_small_batch_hierarchy(num_envs, expected_low
 
 def test_final_validation_checks_post_construction_overrides():
     """The standard config hook validates values after Hydra-style updates."""
-    cfg = UR10ParticlePushEnvCfg()
-    update_from_dict(cfg, {"reset_pose_count": 191})
+    cfg = resolve_presets(UR10ParticlePushEnvCfg())
+    update_from_dict(cfg, {"reset": {"pose_count": 191}})
 
     with pytest.raises(ValueError, match="reset_pose_count must be positive and divisible"):
         validate(cfg)
@@ -72,10 +73,7 @@ def test_curriculum_preserves_reset_mixture_and_tracks_level_success():
         common_step_counter=1,
         device="cpu",
         num_envs=env_count,
-        cfg=SimpleNamespace(
-            reset_level_probabilities=(0.2, 0.4, 0.4),
-            reset_randomization_scales=(0.35, 0.65, 1.0),
-        ),
+        cfg=resolve_presets(UR10ParticlePushEnvCfg()),
         success_this_step=torch.zeros(env_count, dtype=torch.bool),
     )
     curriculum = SinglePushCurriculum(SimpleNamespace(params={}), env)
@@ -86,7 +84,7 @@ def test_curriculum_preserves_reset_mixture_and_tracks_level_success():
 
     state = curriculum(env, torch.arange(env_count))
 
-    expected = torch.tensor(env.cfg.reset_level_probabilities)
+    expected = torch.tensor(env.cfg.reset.level_probabilities)
     actual = torch.bincount(curriculum.levels, minlength=3).float() / env_count
     assert torch.allclose(actual, expected, atol=0.02)
     assert state["level_0_success_rate"].item() == pytest.approx((level_0_ids.numel() // 2) / level_0_ids.numel())

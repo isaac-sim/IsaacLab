@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import warp as wp
 
-from isaaclab.utils import clone, validate
+from isaaclab.utils import replace, validate
 
 from .. import sim as sim_utils
 from ..cloner import path as cloner_path
@@ -62,8 +62,7 @@ class SensorBase(ABC):
             sim: The simulation the sensor belongs to.
         """
         validate(cfg)
-        cfg.prim_path = expand_env_regex_ns(cfg.prim_path)
-        self.cfg = clone(cfg)
+        self.cfg = replace(cfg, prim_path=expand_env_regex_ns(cfg.prim_path))
         self._sim = sim
         self._is_initialized = False
         self._is_visualizing = False
@@ -459,10 +458,8 @@ class SensorBase(ABC):
               mounted directly at the body origin.
         """
         prim, target_expr = sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path)[0]
-        from pxr import UsdPhysics  # noqa: PLC0415
-
         ancestor_prim = get_first_matching_ancestor_prim(
-            prim.GetPath(), predicate=lambda _prim: _prim.HasAPI(UsdPhysics.RigidBodyAPI)
+            prim.GetPath(), predicate=lambda prim: prim.HasAPI("PhysicsRigidBodyAPI")
         )
         if ancestor_prim is None:
             raise RuntimeError(f"Failed to find a rigid body ancestor prim at path expression: {self.cfg.prim_path}")

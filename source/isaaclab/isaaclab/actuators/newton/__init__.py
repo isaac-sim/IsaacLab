@@ -24,9 +24,8 @@ Public API surface:
   straight into the actuator-owned storage; the raw alternative is the Newton actuator object
   returned by the actuator collection mapping.
 
-USD authoring lives on the schema side as
-:func:`~isaaclab.sim.schemas.define_actuator_properties`; each backend calls
-it through :meth:`ArticulationCfg._post_spawn`.
+:class:`~isaaclab.assets.Asset` calls :func:`~isaaclab.sim.schemas.define_actuator_properties`
+on the spawned articulations before cloning.
 """
 
 from .adapter import NewtonActuatorAdapter, read_group_parameter, write_group_parameter

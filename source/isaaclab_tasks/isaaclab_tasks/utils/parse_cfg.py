@@ -173,6 +173,7 @@ def parse_env_cfg(
     device: str | None = None,
     num_envs: int | None = None,
     *,
+    play_mode: bool = False,
     overrides: Sequence[str] = (),
 ) -> ManagerBasedRLEnvCfg | DirectRLEnvCfg:
     """Parse configuration for an environment and override based on inputs.
@@ -181,6 +182,7 @@ def parse_env_cfg(
         task_name: The name of the environment.
         device: The device to run the simulation on. Defaults to None, in which case it is left unchanged.
         num_envs: Number of environments to create. Defaults to None, in which case it is left unchanged.
+        play_mode: Select playback defaults before applying explicit overrides.
         overrides: Hydra-style ``key=value`` overrides (e.g. ``["physics=ovphysx"]``) applied on top of the
             task's registered configuration, using the same syntax as the ``physics=``/``renderer=``/``presets=``
             selectors documented for Hydra-driven scripts. Defaults to an empty sequence, in which case the task's
@@ -203,7 +205,7 @@ def parse_env_cfg(
         )
 
     # Compose the registered task through the same boundary used by Hydra entry points.
-    cfg, _ = resolve_task_config(task_name, None, overrides=overrides)
+    cfg, _ = resolve_task_config(task_name, None, play_mode=play_mode, overrides=overrides)
 
     # check that it is not a dict
     # we assume users always use a class for the configuration

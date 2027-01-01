@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 import pytest
 
+from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import clone, configclass
 
 from isaaclab_tasks.utils import hydra as hydra_mod
@@ -1418,29 +1420,30 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 # =============================================================================
 
 
-def test_register_task_play_mode_applies_play_mode(monkeypatch):
-    """``register_task(play_mode=True)`` applies the env cfg's play-mode overrides after loading."""
-    import sys
+def test_playback_defaults_respect_scene_overrides():
+    """Playback selects the task's scene size before the user's explicit override."""
+    task = "IsaacContrib-Keyboard-SO101"
+    cfg, _ = hydra_mod.resolve_task_config(task, None, play_mode=True, overrides=[])
+    assert cfg.scene.num_envs == 36
+    cfg, _ = hydra_mod.resolve_task_config(task, None, play_mode=True, overrides=["env.scene.num_envs=7"])
+    assert cfg.scene.num_envs == 7
 
-    import gymnasium as gym
+
+def test_play_mode_extends_resolved_presets_before_overrides(monkeypatch):
+    """The task sees playback values once and can extend the inherited scene defaults."""
 
     @configclass
-    class PlayModeEnvCfg:
-        played: bool = False
+    class TaskCfg(ManagerBasedRLEnvCfg):
+        scene = InteractiveSceneCfg(num_envs=128, env_spacing=preset(default=1.0, play=2.0))
 
         def play_mode(self):
-            self.played = True
+            super().play_mode()
+            self.scene.env_spacing += 0.5
 
-    gym.register(
-        id="Isaac-Hydra-PlayMode-Test",
-        entry_point="dummy:Env",
-        kwargs={"env_cfg_entry_point": PlayModeEnvCfg},
-    )
-    monkeypatch.setattr(sys, "argv", ["test"])
-    try:
-        env_cfg, _, _ = hydra_mod.register_task("Isaac-Hydra-PlayMode-Test", None, play_mode=True)
-        assert env_cfg.played
-        env_cfg, _, _ = hydra_mod.register_task("Isaac-Hydra-PlayMode-Test", None)
-        assert not env_cfg.played
-    finally:
-        del gym.registry["Isaac-Hydra-PlayMode-Test"]
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: TaskCfg())
+    train, _ = hydra_mod.resolve_task_config("test", None, overrides=[])
+    assert (train.scene.num_envs, train.scene.env_spacing) == (128, 1.0)
+    play, _ = hydra_mod.resolve_task_config("test", None, play_mode=True, overrides=["env.scene.num_envs=77"])
+    assert (play.scene.num_envs, play.scene.env_spacing) == (77, 2.5)
+    scene = resolve_presets(TaskCfg(), play_mode=True).scene
+    assert (scene.num_envs, scene.env_spacing) == (50, 2.5)
