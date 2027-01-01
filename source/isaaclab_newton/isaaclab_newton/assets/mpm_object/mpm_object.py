@@ -72,6 +72,23 @@ class MPMObject(BaseDeformableObject):
         """Number of particles generated for each environment instance."""
         return self._particles_per_object
 
+    @property
+    def particle_mask(self) -> wp.array:
+        """Which particles of the Newton model belong to this object. Shape is (particle_count,), dtype bool."""
+        if self._particle_mask is None:
+            # Only allocate a model-wide mask when a consumer needs it.
+            self._particle_mask = wp.zeros(
+                self._backend_manager.backend.model.particle_count, dtype=wp.bool, device=self.device
+            )
+            wp.launch(
+                scatter_particles,
+                dim=(self.num_instances, self._particles_per_object),
+                inputs=[self._ALL_ENV_MASK.reshape((-1, 1)), self._ALL_INDICES, self._particle_offsets, True],
+                outputs=[self._particle_mask],
+                device=self.device,
+            )
+        return self._particle_mask
+
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Reset selected particle instances to their default particle state."""
         if env_mask is not None:
@@ -270,6 +287,7 @@ class MPMObject(BaseDeformableObject):
         )
 
         self._particle_offsets = wp.array(offsets, dtype=wp.int32, device=self.device)
+        self._particle_mask = None
         self._data = MPMObjectData(
             particle_offsets=self._particle_offsets,
             particles_per_object=self._particles_per_object,
