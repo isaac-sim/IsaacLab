@@ -172,7 +172,7 @@ def test_imu_and_pva_measure_at_fixed_child_frame(device):
         scene = InteractiveScene(ChildFrameSceneCfg(num_envs=2), sim)
         sim.reset()
 
-        def expect(reading, value, atol=1e-5):
+        def expect(reading: torch.Tensor, value: tuple[float, ...], atol: float = 1e-5) -> None:
             expected = torch.tensor([value] * 2, device=reading.device)
             torch.testing.assert_close(reading, expected, atol=atol, rtol=0.0)
 

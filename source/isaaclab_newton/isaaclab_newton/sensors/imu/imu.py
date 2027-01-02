@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import warp as wp
 from newton.solvers import SolverBase
 
+import isaaclab.sim as sim_utils
 from isaaclab.sensors.imu import BaseImu
 from isaaclab.utils.warp import memory as memory_kernels
 
@@ -60,7 +61,8 @@ class Imu(BaseImu):
         body_pattern = cfg.prim_path
         offset_xform = wp.transform(cfg.offset.pos, cfg.offset.rot)
         # Sites attach to bodies, so a fixed child frame is expressed as an offset from its rigid-body ancestor.
-        ancestor_expr, fixed_pos_b, fixed_quat_b = self._resolve_rigid_body_ancestor_expr()
+        with sim_utils.use_stage(self.stage):
+            ancestor_expr, fixed_pos_b, fixed_quat_b = self._resolve_rigid_body_ancestor_expr()
         if fixed_pos_b is not None and fixed_quat_b is not None:
             body_pattern = ancestor_expr
             offset_xform = wp.transform(fixed_pos_b, fixed_quat_b) * offset_xform
