@@ -275,9 +275,7 @@ class EMAJointPositionToLimitsAction(JointPositionToLimitsAction):
 
     def reset(self, env_ids: Sequence[int] | slice | None = None) -> None:
         if env_ids is None:
-            super().reset(None)
-            self._prev_applied_actions[:] = self._asset.data.joint_pos.torch[:, self._joint_ids]
-            return
+            env_ids = slice(None)
         super().reset(env_ids)
         if isinstance(env_ids, slice):
             self._prev_applied_actions[env_ids] = self._asset.data.joint_pos.torch[env_ids, self._joint_ids]
@@ -285,9 +283,8 @@ class EMAJointPositionToLimitsAction(JointPositionToLimitsAction):
         env_index = env_ids
         if not isinstance(env_ids, torch.Tensor):
             env_index = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
-        if not isinstance(self._joint_ids, slice):
-            env_index = env_index[:, None]
-        self._prev_applied_actions[env_ids] = self._asset.data.joint_pos.torch[env_index, self._joint_ids]
+        row_index = env_index[:, None] if not isinstance(self._joint_ids, slice) else env_index
+        self._prev_applied_actions[env_index] = self._asset.data.joint_pos.torch[row_index, self._joint_ids]
 
     def process_actions(self, actions: torch.Tensor):
         # apply affine transformations

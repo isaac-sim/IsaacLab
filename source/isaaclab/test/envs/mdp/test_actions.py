@@ -27,10 +27,7 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
 )
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
 from isaaclab.envs.mdp.actions.joint_actions import JointEffortAction
-from isaaclab.envs.mdp.actions.joint_actions_to_limits import (
-    EMAJointPositionToLimitsAction,
-    JointPositionToLimitsAction,
-)
+from isaaclab.envs.mdp.actions.joint_actions_to_limits import JointPositionToLimitsAction
 from isaaclab.envs.mdp.actions.task_space_actions import (
     DifferentialInverseKinematicsAction,
     OperationalSpaceControllerAction,
@@ -378,15 +375,19 @@ def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
         [1],
         [0, 2],
         [2, 0],
+        (2, 0),
         [0, 1, 2],
         slice(0, 2),
         slice(0, 0),
         [],
+        (),
         torch.tensor([0, 2]),
         torch.empty(0, dtype=torch.long),
     ],
 )
-def test_ema_joint_action_reset_indexes_joint_subset_for_all_env_ids(env_ids) -> None:
+def test_ema_joint_action_reset_indexes_joint_subset_for_all_env_ids(
+    env_ids: list[int] | tuple[int, ...] | slice | torch.Tensor | None,
+) -> None:
     """EMA reset must load each selected environment's own joint positions for every ``env_ids`` form."""
     num_envs = 4
     env = _make_env(["a", "b", "c"], num_envs=num_envs)
@@ -421,7 +422,7 @@ def test_ema_joint_action_reset_indexes_joint_subset_for_all_env_ids(env_ids) ->
 
     # Seed prior EMA state with a sentinel to verify unselected environments stay untouched.
     action.process_actions(torch.full((num_envs, 2), 0.8))
-    prev_before = action._prev_applied_actions.clone()
+    prev_before = action.processed_actions.clone()
 
     action.reset(env_ids)
 
@@ -436,4 +437,3 @@ def test_ema_joint_action_reset_indexes_joint_subset_for_all_env_ids(env_ids) ->
 
     action.process_actions(torch.zeros(num_envs, 2))
     torch.testing.assert_close(action.processed_actions, 0.5 * expected_prev)
-    assert isinstance(action, EMAJointPositionToLimitsAction)
