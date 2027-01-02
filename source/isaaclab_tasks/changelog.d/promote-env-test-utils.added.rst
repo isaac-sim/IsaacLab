@@ -1,0 +1,1 @@
+* Promoted the shared environment smoke-test helpers from ``source/isaaclab_tasks/test/env_test_utils.py`` into the installed :mod:`isaaclab_tasks.testing` package so external projects and in-tree suites import them without ``sys.path`` manipulation or vendoring.

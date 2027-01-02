@@ -121,9 +121,13 @@ uv run pytest
 uv run pre-commit run --all-files
 ```
 
-The test helpers under `source/isaaclab_tasks/test` in the Isaac Lab repository are not part of the installed
-`isaaclab_tasks` package. Keep test fixtures in this project and use public Isaac Lab APIs. If you copy
-`env_test_utils.py`, it becomes vendored code whose upstream changes you must track.
+For environment smoke tests, import the shared helpers from `isaaclab_tasks.testing` (such as `setup_environment`,
+`run_environments`, and `check_random_actions`). Test files, fixtures, and golden images under
+`source/isaaclab_tasks/test` remain unshipped; keep project-specific fixtures in this repository.
+
+By default `setup_environment()` returns only task IDs that contain `"Isaac"`. This project's tasks are registered
+under its own name, so select them with `setup_environment(task_id_substring="<project name>")`, for example
+`setup_environment(task_id_substring="MyRobotProject")` for IDs such as `MyRobotProject-Balance-Cartpole`.
 
 To configure VS Code or Cursor, run the `setup_python_env` task or invoke its command directly:
 

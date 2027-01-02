@@ -16,10 +16,10 @@ from isaaclab.utils.math import euler_xyz_from_quat
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.nist as nist
 from isaaclab_tasks.contrib.factory import factory_utils
+from isaaclab_tasks.testing import run_environments
 
 # Local imports should be imported last
 from contrib_env_test_utils import contrib_environment_params, num_envs  # isort: skip
-from env_test_utils import _run_environments  # isort: skip
 
 
 @pytest.mark.unit
@@ -55,4 +55,4 @@ def test_nist_registration():
 
 @pytest.mark.parametrize("task_name", contrib_environment_params())
 def test_contrib_environments_kitless(task_name):
-    _run_environments(task_name, device="cuda", num_envs=num_envs(task_name))
+    run_environments(task_name, device="cuda", num_envs=num_envs(task_name))

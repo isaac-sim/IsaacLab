@@ -12,9 +12,7 @@ import pytest
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
 import isaaclab_tasks  # noqa: E402, F401
-
-# Local imports should be imported last
-from env_test_utils import SINGLE_ENVIRONMENT_TASKS, _run_environments, setup_environment  # isort: skip
+from isaaclab_tasks.testing import SINGLE_ENVIRONMENT_TASKS, run_environments, setup_environment  # noqa: E402
 
 pytestmark = pytest.mark.ov
 
@@ -40,9 +38,9 @@ _ENVIRONMENT_TASKS = setup_environment(
 
 @pytest.mark.parametrize("task_name", _ENVIRONMENT_TASKS)
 def test_environments_ovphysx(task_name):
-    _run_environments(task_name, "cuda", 2, physics_preset_name="ovphysx")
+    run_environments(task_name, "cuda", 2, physics_preset_name="ovphysx")
 
 
 @pytest.mark.parametrize("task_name", [task for task in _ENVIRONMENT_TASKS if task in SINGLE_ENVIRONMENT_TASKS])
 def test_single_environment_ovphysx(task_name):
-    _run_environments(task_name, "cuda", 1, physics_preset_name="ovphysx")
+    run_environments(task_name, "cuda", 1, physics_preset_name="ovphysx")

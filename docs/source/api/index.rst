@@ -116,6 +116,7 @@ It includes the following modules:
 .. autosummary::
    :toctree: lab_tasks
 
+   testing
    utils
 
 isaaclab_teleop extension
