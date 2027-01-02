@@ -12,6 +12,8 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_newton.physics.coupling import CouplerProxyCfg
+from isaaclab_newton.physics.newton_solver import solver_kwargs
+from newton.solvers import SolverMuJoCo
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
@@ -24,6 +26,10 @@ from isaaclab.utils.warp import ProxyArray
 from isaaclab_tasks.core.lift import mdp
 from isaaclab_tasks.core.lift.config.franka.franka_env_cfg import FrankaLiftEnvCfg
 from isaaclab_tasks.core.lift.config.franka_soft.franka_soft_env_cfg import FrankaSoftCameraEnvCfg, FrankaSoftEnvCfg
+from isaaclab_tasks.core.lift.config.kuka_allegro.kuka_allegro_env_cfg import (
+    KukaAllegroLiftEnvCfg,
+    KukaAllegroReorientEnvCfg,
+)
 from isaaclab_tasks.core.lift.mdp.commands import pose_commands
 from isaaclab_tasks.core.lift.mdp.commands.pose_commands import (
     CableUniformPoseCommand,
@@ -50,6 +56,17 @@ class _FakeScene(dict):
         super().__init__(assets)
         self._ALL_INDICES = environment_ids
         self.env_origins = torch.zeros((len(environment_ids), 3))
+
+
+@pytest.mark.parametrize("env_cfg_cls", [KukaAllegroLiftEnvCfg, KukaAllegroReorientEnvCfg])
+@pytest.mark.parametrize("selected", [(), ("newton_mjwarp",)])
+def test_kuka_allegro_mjwarp_uses_sparse_jacobian_with_mocap(env_cfg_cls, selected) -> None:
+    """Both entry points select sparse Jacobians with or without an explicit physics preset."""
+    cfg = resolve_presets(env_cfg_cls(), selected=selected)
+    kwargs = solver_kwargs(SolverMuJoCo, cfg.sim.physics.solver_cfg, wp.DeterministicMode.NOT_GUARANTEED)
+
+    assert kwargs["jacobian"] == "sparse"
+    assert kwargs["kinematic_root_mode"] == "mocap"
 
 
 @pytest.mark.parametrize(

@@ -113,6 +113,9 @@ class KukaAllegroMixinCfg:
 
     def __post_init__(self):
         super().__post_init__()
+        # The mocap table reduces the model below MuJoCo Warp's automatic sparse Jacobian threshold.
+        self.sim.physics.newton_mjwarp.solver_cfg.jacobian = "sparse"
+        self.sim.physics.default = self.sim.physics.newton_mjwarp
         self.commands.object_pose.body_name = "palm_link"
         events = self.events.conditional_reset.params["terms"]
         events["reset_robot_wrist_joint"].params["asset_cfg"] = SceneEntityCfg("robot", joint_names="iiwa7_joint_7")
