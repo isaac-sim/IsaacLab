@@ -23,7 +23,7 @@ from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray, convert_to_warp_mesh
 from ...utils.warp import kernels as warp_kernels
 from .base_ray_caster import BaseRayCaster
-from .kernels import copy_mesh_transforms_to_table_kernel, fill_ray_hits_distance_inf_kernel
+from .kernels import copy_mesh_transforms_to_table_kernel, fill_multi_mesh_ray_hits_distance_inf_kernel
 from .multi_mesh_ray_caster_data import MultiMeshRayCasterData
 
 if TYPE_CHECKING:
@@ -434,16 +434,16 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
         self._update_ray_infos(env_mask)
         self._update_mesh_transforms()
 
-        # Fill output, distance, and optional mesh-id buffers with miss sentinels for masked environments
+        # Fill output, distance, and optional mesh-id buffers for active environments before raycasting
+        # because raycasting writes mesh IDs only on hits.
         wp.launch(
-            fill_ray_hits_distance_inf_kernel,
+            fill_multi_mesh_ray_hits_distance_inf_kernel,
             dim=(self._num_envs, self.num_rays),
-            inputs=[env_mask, False, False, bool(self.cfg.update_mesh_ids)],
+            inputs=[env_mask, False, bool(self.cfg.update_mesh_ids)],
             outputs=[
                 self._data._ray_hits_w,
                 self._ray_distance_wp,
                 self._dummy_normal_wp,
-                self._dummy_face_id_wp,
                 self._data.ray_mesh_ids.warp if self.cfg.update_mesh_ids else self._ray_mesh_id_wp,
             ],
             device=self._device,

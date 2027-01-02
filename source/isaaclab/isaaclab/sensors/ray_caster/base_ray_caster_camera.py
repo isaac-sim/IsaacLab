@@ -291,9 +291,6 @@ class BaseRayCasterCamera(BaseRayCaster):
         self._frame = wp.to_torch(self._frame_wp)
         # create buffers
         self._create_buffers()
-        # Persistent 1x1 dummy buffers for unused multi-mesh fill outputs; allocated once to avoid per-step allocations.
-        self._dummy_face_id_wp = wp.empty((1, 1), dtype=wp.int32, device=self._device)
-        self._dummy_mesh_id_wp = wp.empty((1, 1), dtype=wp.int16, device=self._device)
         # compute intrinsic matrices
         self._compute_intrinsic_matrices()
         # compute ray starts and directions
@@ -377,14 +374,8 @@ class BaseRayCasterCamera(BaseRayCaster):
         wp.launch(
             ray_caster_kernels.fill_ray_hits_distance_inf_kernel,
             dim=(self._num_envs, self.num_rays),
-            inputs=[env_mask, need_normal, False, False],
-            outputs=[
-                self.ray_hits_w.warp,
-                self._ray_distance_wp,
-                self._ray_normal_w,
-                self._dummy_face_id_wp,
-                self._dummy_mesh_id_wp,
-            ],
+            inputs=[env_mask, need_normal],
+            outputs=[self.ray_hits_w.warp, self._ray_distance_wp, self._ray_normal_w],
             device=self._device,
         )
 
