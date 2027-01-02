@@ -305,6 +305,51 @@ def test_pointcloud_from_rgbd_colors():
     torch.testing.assert_close(colors, points[:, 2:].expand(-1, 3))
 
 
+def test_pointcloud_from_rgbd_rgba_alpha_scale():
+    """RGBA alpha must match the RGB channel scale (255 for [0, 255] colors, 1.0 for normalized colors)."""
+    depth = torch.tensor([[1.0, 0.0, 3.0], [2.0, torch.nan, 4.0]])
+    intrinsics = torch.eye(3)
+
+    for rgb, expected, dtype in [
+        (None, (0, 0, 0, 255), torch.uint8),
+        ((255, 0, 128), (255, 0, 128, 255), torch.uint8),
+        ((1.0, 0.5, 0.0), (1.0, 0.5, 0.0, 1.0), torch.float32),
+    ]:
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb, num_channels=4)
+        assert colors.dtype == dtype
+        torch.testing.assert_close(colors, torch.tensor(expected, dtype=dtype).expand(4, 4))
+
+    for rgb, expected in [
+        (None, (0.0, 0.0, 0.0, 1.0)),
+        ((255, 0, 128), (1.0, 0.0, 128.0 / 255.0, 1.0)),
+    ]:
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb, normalize_rgb=True, num_channels=4)
+        assert colors.dtype == torch.float32
+        torch.testing.assert_close(colors, torch.tensor(expected, dtype=torch.float32).expand(4, 4))
+
+    uint8_image_np = np.broadcast_to(np.array([[[255, 0, 128]]], dtype=np.uint8), (2, 3, 3)).copy()
+    float_image = torch.tensor(
+        [[[1.0, 0.5, 0.25], [0.0, 0.0, 0.0], [0.25, 0.5, 1.0]], [[0.5, 0.5, 0.5], [0.0, 0.0, 0.0], [0.1, 0.2, 0.3]]]
+    )
+    # unproject_depth iterates in (u, v) order while images are indexed as (v, u).
+    u, v = torch.where((depth.T != 0) & torch.isfinite(depth.T))
+
+    for rgb_image in (torch.from_numpy(uint8_image_np), uint8_image_np, wp.array(uint8_image_np, dtype=wp.uint8)):
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb_image, num_channels=4)
+        expected_u8 = torch.cat((torch.from_numpy(uint8_image_np)[v, u].float(), torch.full((4, 1), 255.0)), dim=-1)
+        torch.testing.assert_close(colors, expected_u8)
+
+        _, colors_norm = create_pointcloud_from_rgbd(
+            intrinsics, depth, rgb=rgb_image, normalize_rgb=True, num_channels=4
+        )
+        expected_norm = expected_u8 / 255.0
+        torch.testing.assert_close(colors_norm, expected_norm)
+
+    _, colors_float = create_pointcloud_from_rgbd(intrinsics, depth, rgb=float_image, num_channels=4)
+    expected_float = torch.cat((float_image[v, u], torch.ones((4, 1))), dim=-1)
+    torch.testing.assert_close(colors_float, expected_float)
+
+
 @pytest.mark.parametrize("device", _CUDA_DEVICES)
 def test_set_intrinsic_matrices_skips_only_distortion_cameras_in_batch(device):
     """In a mixed batch only the distortion camera is skipped (with a warning); a plain camera is updated.

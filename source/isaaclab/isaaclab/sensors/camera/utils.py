@@ -13,6 +13,7 @@ from numbers import Integral
 
 import numpy as np
 import torch
+import warp as wp
 
 from ...utils import math as math_utils
 from ...utils.array import TensorData, convert_to_torch
@@ -165,6 +166,7 @@ def create_pointcloud_from_rgbd(
         raise ValueError(f"Invalid number of channels: {num_channels} != 3 or 4.")
 
     points, pixels = _unproject_pixels(intrinsic_matrix, depth, position, orientation, device)
+    is_integer_rgb_image = False
     if rgb is None:
         colors = torch.zeros_like(points, dtype=torch.uint8)
     elif isinstance(rgb, (tuple, list)):
@@ -177,13 +179,15 @@ def create_pointcloud_from_rgbd(
     else:
         if len(rgb.shape) != 3 or rgb.shape[:2] != depth.shape[:2] or rgb.shape[2] not in (3, 4):
             raise ValueError(f"Expected an RGB or RGBA image matching depth shape {depth.shape}, got {rgb.shape}.")
+        is_integer_rgb_image = num_channels == 4 and not normalize_rgb and _is_integer_array(rgb)
         image = convert_to_torch(rgb, device=points.device, dtype=torch.float32)
         colors = image[..., :3][pixels]
 
     if normalize_rgb:
         colors = colors.float() / 255
     if num_channels == 4:
-        colors = torch.nn.functional.pad(colors, (0, 1), value=1.0)
+        alpha = 255 if colors.dtype == torch.uint8 else (255.0 if is_integer_rgb_image else 1.0)
+        colors = torch.nn.functional.pad(colors, (0, 1), value=alpha)
     if colors.ndim == 1:
         colors = colors.repeat(len(points), 1)
 
@@ -204,6 +208,17 @@ def save_images_to_file(images: torch.Tensor, file_path: str):
     save_image(
         make_grid(torch.swapaxes(images.unsqueeze(1), 1, -1).squeeze(-1), nrow=round(images.shape[0] ** 0.5)), file_path
     )
+
+
+def _is_integer_array(array: TensorData) -> bool:
+    """Return whether an array/tensor has an integer dtype without synchronizing device memory."""
+    if isinstance(array, torch.Tensor):
+        return not array.is_floating_point() and not array.is_complex()
+    if isinstance(array, np.ndarray):
+        return np.issubdtype(array.dtype, np.integer)
+    if isinstance(array, wp.array):
+        return array.dtype not in (wp.float16, wp.float32, wp.float64)
+    return False
 
 
 def _unproject_pixels(
