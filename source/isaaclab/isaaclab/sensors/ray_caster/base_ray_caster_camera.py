@@ -163,7 +163,7 @@ class BaseRayCasterCamera(BaseRayCaster):
         self,
         positions: torch.Tensor | None = None,
         orientations: torch.Tensor | None = None,
-        env_ids: Sequence[int] | None = None,
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
         convention: Literal["opengl", "ros", "world"] = "ros",
     ):
         """Set the pose of the camera w.r.t. the world frame using specified convention.
@@ -186,17 +186,27 @@ class BaseRayCasterCamera(BaseRayCaster):
                 Defaults to None, in which case the camera position in not changed.
             orientations: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
                 Defaults to None, in which case the camera orientation in not changed.
-            env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
+            env_ids: Sensor indices to manipulate (sequence, slice, tensor, or warp array).
+                Defaults to None, which means all sensor indices.
             convention: The convention in which the poses are fed. Defaults to "ros".
         """
         # resolve env_ids for compact source arrays and env mask for output refresh
-        if env_ids is None or isinstance(env_ids, slice):
+        if env_ids is None or env_ids == slice(None):
             env_ids_wp = self._empty_env_ids_wp
             env_mask = self._ALL_ENV_MASK
             count = self._num_envs
             use_env_ids = False
         else:
-            self._target_env_ids_torch = torch.as_tensor(env_ids, dtype=torch.int32, device=self._device).reshape(-1)
+            if isinstance(env_ids, slice):
+                self._target_env_ids_torch = torch.arange(self._num_envs, dtype=torch.int32, device=self._device)[
+                    env_ids
+                ]
+            elif isinstance(env_ids, wp.array):
+                self._target_env_ids_torch = wp.to_torch(env_ids).to(device=self._device, dtype=torch.int32).reshape(-1)
+            else:
+                self._target_env_ids_torch = torch.as_tensor(env_ids, dtype=torch.int32, device=self._device).reshape(
+                    -1
+                )
             env_ids_wp = wp.from_torch(self._target_env_ids_torch, dtype=wp.int32)
             env_mask = self._resolve_indices_and_mask(env_ids_wp)
             count = self._target_env_ids_torch.numel()
@@ -228,6 +238,9 @@ class BaseRayCasterCamera(BaseRayCaster):
             self._target_quats_torch = quat_w_set.contiguous()
             target_quats_wp = wp.from_torch(self._target_quats_torch, dtype=wp.quatf)
 
+        if count == 0:
+            return
+
         wp.launch(
             ray_caster_kernels.update_camera_offsets_kernel,
             dim=count,
@@ -249,7 +262,10 @@ class BaseRayCasterCamera(BaseRayCaster):
         self._update_ray_infos(env_mask)
 
     def set_world_poses_from_view(
-        self, eyes: torch.Tensor, targets: torch.Tensor, env_ids: Sequence[int] | None = None
+        self,
+        eyes: torch.Tensor,
+        targets: torch.Tensor,
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
     ):
         """Set the poses of the camera from the eye position and look-at target position.
 
@@ -259,7 +275,8 @@ class BaseRayCasterCamera(BaseRayCaster):
         Args:
             eyes: The positions of the camera's eye. Shape is (N, 3).
             targets: The target locations to look at. Shape is (N, 3).
-            env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
+            env_ids: Sensor indices to manipulate (sequence, slice, tensor, or warp array).
+                Defaults to None, which means all sensor indices.
 
         Raises:
             ValueError: If the stage up-axis is not "Y" or "Z".
