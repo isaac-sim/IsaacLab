@@ -150,8 +150,8 @@ class PhysicsCfg(PresetCfg):
                     source="rigid",
                     destination="soft",
                     bodies=[
-                        r"{ENV_REGEX_NS}/Robot/Geometry/.*panda_hand",
-                        r"{ENV_REGEX_NS}/Robot/Geometry/.*panda_(left|right)finger",
+                        r"{ENV_REGEX_NS}/Robot/Gripper/panda_hand",
+                        r"{ENV_REGEX_NS}/Robot/Gripper/.*panda_(left|right)finger",
                     ],
                     collide_interval=1,
                     collision_pipeline=NewtonCollisionPipelineCfg(
@@ -184,7 +184,8 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
     """Scene for the Franka deformable environment, also the base of the cloth and cable scenes."""
 
     robot: ArticulationCfg = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.base.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.parts["Gripper"].asset.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
 
     # end-effector frame for reward shaping
     ee_frame: FrameTransformerCfg = FrameTransformerCfg(
@@ -192,10 +193,7 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
         debug_vis=False,
         target_frames=[
             FrameTransformerCfg.FrameCfg(
-                prim_path=(
-                    "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
-                    "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand"
-                ),
+                prim_path="{ENV_REGEX_NS}/Robot/Gripper/panda_hand",
                 name="end_effector",
                 offset=OffsetCfg(pos=[0.0, 0.0, 0.1034]),
             ),

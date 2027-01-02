@@ -23,7 +23,7 @@ from isaaclab.sensors import CameraCfg
 # from isaaclab.sim.schemas.schemas_cfg import RigidBodyPropertiesCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.utils import configclass, replace
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 
@@ -96,7 +96,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/BlackSortingBin",
         init_state=RigidObjectCfg.InitialStateCfg(pos=[-0.32688, 0.46793, 0.98634], rot=[0.0, 0.0, 0.0, 1.0]),
         spawn=UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Mimic/nut_pour_task/nut_pour_assets/sorting_bin_blue.usd",
+            usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Mimic/nut_pour_task/nut_pour_assets/sorting_bin.usda",
             scale=(0.75, 1.0, 1.0),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         ),

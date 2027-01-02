@@ -18,11 +18,15 @@ from pathlib import Path
 
 import pytest
 
-from pxr import Usd, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics
 
+import isaaclab.sim as sim_utils
 from isaaclab.utils.assets import retrieve_file_path
 
+from isaaclab_tasks.utils import resolve_presets
+
 _ENV_ROBOT = "{ENV_REGEX_NS}/Robot"
+_ROBOT_PATH = "/World/envs/env_0/Robot"
 
 
 def _retrieve_asset(usd_path: str) -> str:
@@ -33,16 +37,25 @@ def _retrieve_asset(usd_path: str) -> str:
         pytest.skip(f"Robot asset is unavailable: {exc}")
 
 
-def _open_asset(usd_path: str) -> Usd.Stage:
-    local_path = _retrieve_asset(usd_path)
-    stage = Usd.Stage.Open(local_path)
-    assert stage is not None, local_path
+def _spawn_robot(spawn: sim_utils.UsdFileCfg | sim_utils.AssemblyCfg) -> Usd.Stage:
+    """Build the task's robot, including its variants and attachments, on a bare stage."""
+    # Fixing the root needs an active simulation.
+    spawn = resolve_presets(spawn.replace(fix_root_link=None))
+    units = (
+        [spawn.base, *(part.asset for part in spawn.parts.values())]
+        if isinstance(spawn, sim_utils.AssemblyCfg)
+        else [spawn]
+    )
+    for unit in units:
+        unit.usd_path = _retrieve_asset(unit.usd_path)
+    stage = sim_utils.create_new_stage(set_current=False)
+    with sim_utils.use_stage(stage):
+        spawn.func(_ROBOT_PATH, spawn)
     return stage
 
 
-def _robot_paths(stage: Usd.Stage, pattern: str) -> list[Usd.Prim]:
-    """Return prims of the asset's default prim (the spawned ``Robot``) that fully match ``pattern``."""
-    root = stage.GetDefaultPrim()
+def _robot_paths(root: Usd.Prim, pattern: str) -> list[Usd.Prim]:
+    """Return prims under the spawned ``Robot`` that fully match ``pattern``."""
     assert pattern.startswith(_ENV_ROBOT), pattern
     expression = re.compile(re.escape(str(root.GetPath())) + pattern[len(_ENV_ROBOT) :])
     return [
@@ -52,17 +65,18 @@ def _robot_paths(stage: Usd.Stage, pattern: str) -> list[Usd.Prim]:
 
 @pytest.mark.parametrize("task", ["fixed_base", "locomanipulation"])
 def test_g1_hand_contact_sensors_resolve_to_rigid_hand_links(task):
-    """Newton matches whole paths, so the patterns must name the ``left_hand``/``right_hand`` parent prims."""
+    """The sensor patterns must match rigid links on the assembled robot."""
     from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
         FixedBaseUpperBodyIKG1EnvCfg,
     )
     from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg import LocomanipulationG1EnvCfg
 
     cfg = FixedBaseUpperBodyIKG1EnvCfg() if task == "fixed_base" else LocomanipulationG1EnvCfg()
-    stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+    stage = _spawn_robot(cfg.scene.robot.spawn)
+    robot = stage.GetPrimAtPath(_ROBOT_PATH)
     matched = {}
     for side in ("left", "right"):
-        prims = _robot_paths(stage, getattr(cfg.scene, f"{side}_hand_contact").prim_path)
+        prims = _robot_paths(robot, getattr(cfg.scene, f"{side}_hand_contact").prim_path)
         assert prims, side
         assert all(prim.HasAPI(UsdPhysics.RigidBodyAPI) for prim in prims)
         matched[side] = {str(prim.GetPath()) for prim in prims}
@@ -78,7 +92,7 @@ def pink_asset(request):
         )
 
         cfg = PickPlaceG1InspireFTPEnvCfg()
-        stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+        stage = _spawn_robot(cfg.scene.robot.spawn)
         action = cfg.actions.pink_ik_cfg
     else:
         from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import (
@@ -87,8 +101,9 @@ def pink_asset(request):
         )
 
         cfg = PickPlaceGR1T2EnvCfg()
+        # Preparing the task widens the hand limits at spawn, so build the robot first.
+        stage = _spawn_robot(cfg.scene.robot.spawn)
         prepare_gr1t2_for_ovphysx(cfg)
-        stage = _open_asset(cfg.scene.robot.spawn.usd_path)
         action = cfg.actions.upper_body_ik
     return stage, action
 
@@ -125,7 +140,7 @@ def test_gr1t2_mimic_conversion_matches_the_kinematics_urdf():
     from isaaclab_tasks.contrib.pick_place.gr1t2_bounded_pink_action import physx_mimic_to_linear_relation
     from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import PickPlaceGR1T2EnvCfg
 
-    stage = _open_asset(PickPlaceGR1T2EnvCfg().scene.robot.spawn.usd_path)
+    stage = _spawn_robot(PickPlaceGR1T2EnvCfg().scene.robot.spawn)
     usd_relations = {}
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
         gearing = prim.GetAttribute("physxMimicJoint:rotZ:gearing")
@@ -184,6 +199,8 @@ def test_kinematics_urdf_reproduces_the_asset_forward_kinematics(pink_asset):
 
     # Child link -> (joint name, parent link, joint frame on parent, joint frame on child, joint axis).
     joints, limits = {}, {}
+    # Welded link -> (parent link, pose on parent).
+    welds = {}
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
         if prim.IsA(UsdPhysics.RevoluteJoint):
             joint = UsdPhysics.RevoluteJoint(prim)
@@ -198,22 +215,36 @@ def test_kinematics_urdf_reproduces_the_asset_forward_kinematics(pink_asset):
                 math.radians(joint.GetLowerLimitAttr().Get()),
                 math.radians(joint.GetUpperLimitAttr().Get()),
             )
+        elif prim.IsA(UsdPhysics.FixedJoint) and (parents := UsdPhysics.Joint(prim).GetBody0Rel().GetTargets()):
+            joint = UsdPhysics.Joint(prim)
+            # A separate hand is welded to a mount frame below the wrist link.
+            mount = parent = stage.GetPrimAtPath(parents[0])
+            while not parent.HasAPI(UsdPhysics.RigidBodyAPI):
+                parent = parent.GetParent()
+            mount_pose = np.array(UsdGeom.XformCache().ComputeRelativeTransform(mount, parent)[0]).T
+            welds[joint.GetBody1Rel().GetTargets()[0].name] = (
+                parent.GetName(),
+                mount_pose
+                @ joint_frame(joint.GetLocalPos0Attr().Get(), joint.GetLocalRot0Attr().Get())
+                @ np.linalg.inv(joint_frame(joint.GetLocalPos1Attr().Get(), joint.GetLocalRot1Attr().Get())),
+            )
 
     def usd_link_poses(angles: dict[str, float]) -> dict[str, np.ndarray]:
-        """Compose ``parent @ frame0 @ R(axis, angle) @ inv(frame1)`` from the robot base."""
+        """Compose ``parent @ frame0 @ R(axis, angle) @ inv(frame1)`` from the robot base for every jointed link."""
         poses = {action.controller.base_link_name: np.eye(4)}
 
         def pose(link: str) -> np.ndarray:
-            if link not in poses:
+            if link not in poses and link in welds:
+                parent, offset = welds[link]
+                poses[link] = pose(parent) @ offset
+            elif link not in poses:
                 name, parent, frame0, frame1, axis = joints[link]
                 rotation = np.eye(4)
                 rotation[:3, :3] = pin.AngleAxis(angles[name], axis).toRotationMatrix()
                 poses[link] = pose(parent) @ frame0 @ rotation @ np.linalg.inv(frame1)
             return poses[link]
 
-        for link in joints:
-            pose(link)
-        return poses
+        return {link: pose(link) for link in joints}
 
     def pose_change(a: np.ndarray, b: np.ndarray) -> float:
         return float(np.linalg.norm(a[:3, 3] - b[:3, 3]) + np.linalg.norm(pin.log3(a[:3, :3].T @ b[:3, :3])))
@@ -240,7 +271,8 @@ def test_kinematics_urdf_reproduces_the_asset_forward_kinematics(pink_asset):
     for link, usd_pose in expected.items():
         assert model.existFrame(link), link
         urdf_pose = (base_inverse * data.oMf[model.getFrameId(link)]).homogeneous
-        assert urdf_pose[:3, 3] == pytest.approx(usd_pose[:3, 3], abs=1.0e-5), link
+        # Assembled hands sit within 0.05 mm of the pose recorded in the URDF.
+        assert urdf_pose[:3, 3] == pytest.approx(usd_pose[:3, 3], abs=5.0e-5), link
         assert np.linalg.norm(pin.log3(urdf_pose[:3, :3].T @ usd_pose[:3, :3])) < 5.0e-4, link
 
     # The pose must expose a reversed arm axis: negating any one arm joint moves its Pink wrist frame.
@@ -257,8 +289,6 @@ def test_kinematics_urdf_reproduces_the_asset_forward_kinematics(pink_asset):
 @pytest.mark.parametrize("task", ["fixed_base_g1", "gr1t2", "gr1t2_waist"])
 def test_xr_head_exclusions_hide_only_visual_head_meshes(task):
     """OVXR attach fails closed when an exclusion matches nothing; exclude from the real spawned asset."""
-    from pxr import UsdGeom
-
     from isaaclab_tasks.contrib.locomanip_pick_place.fixed_base_upper_body_ik_g1_env_cfg import (
         FixedBaseUpperBodyIKG1EnvCfg,
     )
@@ -277,11 +307,7 @@ def test_xr_head_exclusions_hide_only_visual_head_meshes(task):
         pytest.skip("The teleoperation configuration is unavailable")
     from isaaclab_teleop.xr_visual_exclusions import exclude_visual_meshes
 
-    # Reference the robot where the single-environment scene spawns it.
-    stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/envs/env_0/Robot").GetReferences().AddReference(
-        _retrieve_asset(cfg.scene.robot.spawn.usd_path)
-    )
+    stage = _spawn_robot(cfg.scene.robot.spawn)
     session_sublayers = list(stage.GetSessionLayer().subLayerPaths)
     with exclude_visual_meshes(stage, cfg.xr.excluded_visual_meshes) as paths:
         assert paths

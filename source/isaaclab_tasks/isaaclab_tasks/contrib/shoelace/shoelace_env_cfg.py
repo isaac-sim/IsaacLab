@@ -68,12 +68,11 @@ def _franka_cfg(
 ) -> ArticulationCfg:
     """Build one fixed-base Franka in the nominal open-pregrasp pose."""
     robot = FrankaSoftSceneCfg().default.robot.replace(prim_path=prim_path)
-    robot.spawn = ShoelaceUsdCfg(
-        usd_path=robot.spawn.usd_path,
-        rigid_props=robot.spawn.rigid_props,
-        articulation_props=robot.spawn.articulation_props,
-        variants=robot.spawn.variants,
-        friction_overrides=_FINGER_FRICTION.copy(),
+    hand = robot.spawn.parts["Gripper"]
+    hand.asset = ShoelaceUsdCfg(
+        usd_path=hand.asset.usd_path,
+        variants=hand.asset.variants,
+        friction_overrides=_FINGER_FRICTION,
     )
     robot.init_state.pos = position
     robot.init_state.rot = rotation

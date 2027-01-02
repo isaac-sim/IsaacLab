@@ -57,13 +57,16 @@ repos:
           - --license-filepath
           - .github/LICENSE_HEADER.txt
           - --use-current-year
-        exclude: 'source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py|source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py'
-  # Apache 2.0 license for mimic files, and the instruction display moved from isaaclab_mimic with its notices
+        # TODO: Remove the temporary robot_assembler.py entry once Isaac Sim ships its Robot Assembler without Kit.
+        exclude: 'source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py|source/isaaclab/isaaclab/sim/spawners/from_files/robot_assembler.py|source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py'
+  # Apache 2.0 license for mimic files, and the instruction display moved from isaaclab_mimic with its notices,
+  # and the Kit-free copy of Isaac Sim's Robot Assembler core
   - repo: https://github.com/Lucas-C/pre-commit-hooks
     rev: v1.5.5
     hooks:
       - id: insert-license
-        files: '^(source/isaaclab_mimic/.*|scripts/imitation_learning/isaaclab_mimic/.*|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display)\.py$|^(source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py)'
+        # TODO: Remove the temporary robot_assembler entry once Isaac Sim ships its Robot Assembler without Kit.
+        files: '^(source/isaaclab_mimic/.*|scripts/imitation_learning/isaaclab_mimic/.*|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display|source/isaaclab/isaaclab/sim/spawners/from_files/robot_assembler)\.py$|^(source/isaaclab_tasks/isaaclab_tasks/core/motion_tracking/mdp/model_based/(representations|rewards)\.py)'
         args:
           # - --remove-header    # Remove existing license headers. Useful when updating license.
           - --license-filepath

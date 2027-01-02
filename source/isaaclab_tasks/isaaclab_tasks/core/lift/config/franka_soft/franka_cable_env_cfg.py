@@ -64,8 +64,8 @@ class PhysicsCfg(PresetCfg):
                     source="rigid",
                     destination="cable",
                     bodies=[
-                        r"{ENV_REGEX_NS}/Robot/Geometry/.*panda_hand",
-                        r"{ENV_REGEX_NS}/Robot/Geometry/.*panda_(left|right)finger",
+                        r"{ENV_REGEX_NS}/Robot/Gripper/panda_hand",
+                        r"{ENV_REGEX_NS}/Robot/Gripper/.*panda_(left|right)finger",
                     ],
                     collide_interval=1,
                 )

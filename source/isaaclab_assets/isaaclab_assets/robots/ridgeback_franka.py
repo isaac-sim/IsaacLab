@@ -18,7 +18,7 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 ##
 # Configuration
@@ -26,7 +26,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 RIDGEBACK_FRANKA_PANDA_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Clearpath/RidgebackFranka/ridgeback_franka.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Clearpath/RidgebackFranka/ridgeback_franka.usda",
         articulation_props=[
             PhysxArticulationCfg(enabled_self_collisions=False),
             NewtonArticulationCfg(self_collision_enabled=False),

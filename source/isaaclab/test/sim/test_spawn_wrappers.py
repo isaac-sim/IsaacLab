@@ -14,7 +14,7 @@ from pxr import Usd, UsdPhysics
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import replace, validate
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 
 pytest.importorskip("ovphysx")
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
@@ -184,7 +184,7 @@ def test_spawn_multiple_files_with_global_settings(sim):
     cfg = sim_utils.MultiUsdFileCfg(
         usd_path=[
             f"{ISAACLAB_NUCLEUS_DIR}/Robots/ANYbotics/ANYmal-C/anymal_c.usd",
-            f"{ISAACLAB_NUCLEUS_DIR}/Robots/ANYbotics/ANYmal-D/anymal_d.usd",
+            f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/ANYbotics/ANYmal-D/anymal_d.usda",
         ],
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,

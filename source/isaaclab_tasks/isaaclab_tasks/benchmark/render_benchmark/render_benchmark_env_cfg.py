@@ -142,7 +142,8 @@ class RenderBenchmarkSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot",
         init_state=replace(FRANKA_PANDA_HIGH_PD_CFG.init_state, pos=(1.0, 0.0, 0.0), rot=(0.0, 0.0, 1.0, 0.0)),
     )
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.base.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.parts["Gripper"].asset.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
     cabinet: ArticulationCfg = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Cabinet",
         spawn=sim_utils.UsdFileCfg(

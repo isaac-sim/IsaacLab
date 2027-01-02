@@ -26,12 +26,7 @@ def spawn_usd_with_newton_compatible_colliders(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ) -> Usd.Prim:
-    """Spawn a USD asset and adapt its authored PhysX colliders only when running on Newton.
-
-    The healthcare G1 and surgical tray assets use two USD patterns that PhysX supports but Newton's USD importer
-    does not: mesh-merge collisions authored on Xforms and mirrored collider meshes with negative scales. Applying
-    the equivalent geometry edits here confines the compatibility conversion to this task and leaves PhysX unchanged.
-    """
+    """Spawn the surgical tray and adapt merged and mirrored colliders for Newton."""
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 
     prim = spawn_from_usd_file(prim_path, cfg.usd_path, cfg, translation, orientation, **kwargs)

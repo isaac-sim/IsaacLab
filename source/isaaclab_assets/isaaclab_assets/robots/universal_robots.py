@@ -22,7 +22,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import clone
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 ##
 # Configuration
@@ -30,7 +30,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 
 UR10_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/UniversalRobots/UR10/ur10_instanceable.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/UniversalRobots/UR10/ur10.usda",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         activate_contact_sensors=False,
     ),
@@ -56,7 +56,7 @@ UR10_CFG = ArticulationCfg(
 
 UR10e_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/UniversalRobots/ur10e/ur10e.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/UniversalRobots/UR10e/ur10e.usda",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=True, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(
@@ -107,8 +107,7 @@ UR10e_CFG = ArticulationCfg(
 """Configuration of UR-10 arm using implicit actuator models."""
 
 UR10_LONG_SUCTION_CFG = clone(UR10_CFG)
-UR10_LONG_SUCTION_CFG.spawn.usd_path = f"{ISAAC_NUCLEUS_DIR}/Robots/UniversalRobots/ur10/ur10.usd"
-UR10_LONG_SUCTION_CFG.spawn.variants = {"Gripper": "Long_Suction"}
+UR10_LONG_SUCTION_CFG.spawn.variants = {"Gripper": "long_suction"}
 # PhysX switches gravity off per body, while Newton reads gravity switches only on the physics scene, so MuJoCo Warp
 # compensates gravity on the bodies instead.
 UR10_LONG_SUCTION_CFG.spawn.rigid_props = [
@@ -127,7 +126,7 @@ UR10_LONG_SUCTION_CFG.init_state.joint_pos = {
 """Configuration of UR10 arm with long suction gripper."""
 
 UR10_SHORT_SUCTION_CFG = clone(UR10_LONG_SUCTION_CFG)
-UR10_SHORT_SUCTION_CFG.spawn.variants = {"Gripper": "Short_Suction"}
+UR10_SHORT_SUCTION_CFG.spawn.variants = {"Gripper": "short_suction"}
 
 """Configuration of UR10 arm with short suction gripper."""
 

@@ -11,8 +11,6 @@ import math
 from typing import TYPE_CHECKING
 
 import torch
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
@@ -24,14 +22,16 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import CameraCfg, RayCasterCfg, patterns
-from isaaclab.sim import PinholeCameraCfg, SimulationCfg, UsdFileCfg
+from isaaclab.sim import AssemblyCfg, PinholeCameraCfg, SimulationCfg, select_usd_variants
 from isaaclab.utils import configclass, replace
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
+from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.modifiers import ModifierCfg
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
 
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
+
+from isaaclab_assets.robots.unitree import G1_HIGH_PD_MINIMAL_CFG
 
 from ... import mdp, velocity_env_cfg
 from ...velocity_env_cfg import (
@@ -202,15 +202,25 @@ def get_action_parameters(robot_cfg: ArticulationCfg) -> tuple[dict[str, float],
     """Read authored G1 drives and sole geometry before simulation actuator overrides."""
     from pxr import Usd, UsdGeom, UsdPhysics
 
-    stage = Usd.Stage.Open(retrieve_file_path(robot_cfg.spawn.usd_path))
-    if stage.GetCompositionErrors():
-        raise ValueError(f"Could not compose G1 asset: {stage.GetCompositionErrors()}")
-    root = stage.GetDefaultPrim()
-    joints = {
-        prim.GetName(): UsdPhysics.DriveAPI.Get(prim, "angular").GetMaxForceAttr().Get()
-        for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
-        if prim.IsA(UsdPhysics.RevoluteJoint)
-    }
+    spawn = robot_cfg.spawn
+    units = [spawn.base, *(part.asset for part in spawn.parts.values())] if isinstance(spawn, AssemblyCfg) else [spawn]
+    stages, joints = [], {}
+    for unit in units:
+        stage = Usd.Stage.Open(retrieve_file_path(unit.usd_path))
+        if stage.GetCompositionErrors():
+            raise ValueError(f"Could not compose G1 asset: {stage.GetCompositionErrors()}")
+        prim = stage.GetDefaultPrim()
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            select_usd_variants(prim.GetPath().pathString, unit.variants or {}, stage=stage)
+        joints.update(
+            {
+                joint.GetName(): UsdPhysics.DriveAPI.Get(joint, "angular").GetMaxForceAttr().Get()
+                for joint in Usd.PrimRange(prim, Usd.TraverseInstanceProxies())
+                if joint.IsA(UsdPhysics.RevoluteJoint)
+            }
+        )
+        stages.append(stage)
+    root = stages[0].GetDefaultPrim()
     action_scale = {}
     for actuator in robot_cfg.actuators.values():
         _, names = resolve_matching_names(actuator.joint_names_expr, list(joints))
@@ -325,25 +335,9 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
 
     robot = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
-            variants={"Colliders": "minimal"},
+        spawn=G1_HIGH_PD_MINIMAL_CFG.spawn.replace(
+            base=G1_HIGH_PD_MINIMAL_CFG.spawn.base.replace(variants={"Collision": "minimal", "Foot": "sole_plate"}),
             activate_contact_sensors=True,
-            rigid_props=PhysxRigidBodyCfg(
-                disable_gravity=False,
-                retain_accelerations=False,
-                linear_damping=0.0,
-                angular_damping=0.0,
-                max_linear_velocity=1000.0,
-                max_angular_velocity=1000.0,
-                max_depenetration_velocity=1.0,
-            ),
-            articulation_props=[
-                PhysxArticulationCfg(
-                    enabled_self_collisions=False, solver_position_iteration_count=8, solver_velocity_iteration_count=4
-                ),
-                NewtonArticulationCfg(self_collision_enabled=False),
-            ],
         ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(0.0, 0.0, 0.793),

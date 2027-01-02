@@ -199,7 +199,9 @@ class H2RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # scene
         self.scene.robot = replace(H2_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-        self.scene.robot.spawn.variants["Colliders"] = "minimal"
+        self.scene.robot.spawn.base.variants["Colliders"] = "minimal"
+        for part in self.scene.robot.spawn.parts.values():
+            part.asset.variants = {"Colliders": "minimal"}
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/pelvis"
         # sense only the bodies with colliders: the others never report a contact
         self.scene.contact_forces.prim_path = (

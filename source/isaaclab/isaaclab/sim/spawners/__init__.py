@@ -16,24 +16,21 @@ There are two main ways of using the spawners:
    .. code-block:: python
 
     import isaaclab.sim as sim_utils
-    from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+    from isaaclab_assets import FRANKA_PANDA_CFG
 
-    # spawn from USD file
-    cfg = sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Legacy/panda_instanceable.usd")
+    cfg = FRANKA_PANDA_CFG.spawn
     prim_path = "/World/myAsset"
 
     # spawn using the function from the module
-    sim_utils.spawn_from_usd(prim_path, cfg)
+    sim_utils.spawn_assembly(prim_path, cfg)
 
 2. Using the `func` reference in the config class
 
    .. code-block:: python
 
-    import isaaclab.sim as sim_utils
-    from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+    from isaaclab_assets import FRANKA_PANDA_CFG
 
-    # spawn from USD file
-    cfg = sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/Legacy/panda_instanceable.usd")
+    cfg = FRANKA_PANDA_CFG.spawn
     prim_path = "/World/myAsset"
 
     # use the `func` reference in the config class

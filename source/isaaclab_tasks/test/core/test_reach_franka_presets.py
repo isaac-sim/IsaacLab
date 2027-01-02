@@ -60,9 +60,15 @@ def test_minimal_preset_changes_only_collision_scope(task, presets):
     full = to_dict(_load_reach_env_cfg(task, *presets))
     minimal = to_dict(_load_reach_env_cfg(task, *presets, "minimal"))
 
-    assert full["scene"]["robot"]["spawn"]["variants"]["Colliders"] == "primitives"
-    assert minimal["scene"]["robot"]["spawn"]["variants"]["Colliders"] == "gripper_only"
-    minimal["scene"]["robot"]["spawn"]["variants"]["Colliders"] = "primitives"
+    full_spawn = full["scene"]["robot"]["spawn"]
+    minimal_spawn = minimal["scene"]["robot"]["spawn"]
+    for full_unit, minimal_unit in (
+        (full_spawn["base"], minimal_spawn["base"]),
+        (full_spawn["parts"]["Gripper"]["asset"], minimal_spawn["parts"]["Gripper"]["asset"]),
+    ):
+        assert full_unit["variants"]["Colliders"] == "primitives"
+        assert minimal_unit["variants"]["Colliders"] == "gripper_only"
+        minimal_unit["variants"]["Colliders"] = "primitives"
     assert minimal == full
 
 
@@ -199,8 +205,8 @@ def test_reach_diffik_physx_configures_teleop_physics():
     assert physx_props.max_depenetration_velocity == pytest.approx(5.0)
     assert not cfg.scene.robot.spawn.make_uninstanceable
     assert cfg.scene.robot.spawn.collision_props is None
-    assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "physx", "Colliders": "primitives"}
+    assert cfg.scene.robot.spawn.base.usd_path.endswith("/FrankaEmika/franka_panda_arm.usda")
+    assert cfg.scene.robot.spawn.base.variants == {"Physics": "physx", "Colliders": "primitives"}
 
 
 def test_reach_diffik_abs_normalizes_position_actions_to_command_workspace():
@@ -225,8 +231,8 @@ def test_reach_newton_ik_configures_gravity_compensation():
 
     mujoco_props = next(props for props in rigid_props if isinstance(props, MujocoRigidBodyCfg))
     assert mujoco_props.gravcomp == pytest.approx(1.0)
-    assert cfg.scene.robot.spawn.usd_path.endswith("/FrankaEmika/franka_panda.usda")
-    assert cfg.scene.robot.spawn.variants == {"Physics": "mujoco", "Colliders": "primitives"}
+    assert cfg.scene.robot.spawn.base.usd_path.endswith("/FrankaEmika/franka_panda_arm.usda")
+    assert cfg.scene.robot.spawn.base.variants == {"Physics": "mujoco", "Colliders": "primitives"}
 
     # Native SE(3) command convention: one relative 6-DoF pose objective.
     pose_objectives = [

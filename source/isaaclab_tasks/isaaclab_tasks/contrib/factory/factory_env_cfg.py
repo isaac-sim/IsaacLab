@@ -14,9 +14,11 @@ from isaaclab.envs import DirectRLEnvCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import RigidBodyMaterialBaseCfg, SimulationCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR
 
-from .factory_tasks_cfg import ASSET_DIR, FactoryTask, GearMesh, NutThread, PegInsert
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+
+from .factory_tasks_cfg import FactoryTask, GearMesh, NutThread, PegInsert
 
 FRANKA_MIMIC_ISAACSIM_BODY_ORDER = (
     "panda_link0",
@@ -33,6 +35,106 @@ FRANKA_MIMIC_ISAACSIM_BODY_ORDER = (
     "panda_rightfinger",
     "panda_fingertip_centered",
 )
+
+_PANDA_GRIPPER_ATTACHMENT = FRANKA_PANDA_CFG.spawn.parts["Gripper"]
+_FACTORY_FRANKA_VARIANTS = {"Physics": "physx", "Colliders": "convex_hulls"}
+
+# The fixed-joint offsets come from the original Factory Franka asset. The hand mounts on the force sensor.
+FACTORY_FRANKA_CFG = ArticulationCfg(
+    body_ordering=FRANKA_MIMIC_ISAACSIM_BODY_ORDER,
+    prim_path="{ENV_REGEX_NS}/Robot",
+    spawn=FRANKA_PANDA_CFG.spawn.replace(
+        base=FRANKA_PANDA_CFG.spawn.base.replace(variants=_FACTORY_FRANKA_VARIANTS),
+        make_uninstanceable=True,
+        parts={
+            "ForceSensor": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Factory/force_sensor.usda"),
+                parent_mount="/.*/flange",
+            ),
+            "Gripper": _PANDA_GRIPPER_ATTACHMENT.replace(
+                asset=_PANDA_GRIPPER_ATTACHMENT.asset.replace(variants=_FACTORY_FRANKA_VARIANTS),
+                parent="ForceSensor",
+                parent_mount="/.*/flange",
+            ),
+            "Fingertip": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Factory/panda_fingertip_centered.usda"
+                ),
+                parent="Gripper",
+                parent_mount="/panda_hand",
+                mount="/panda_fingertip_centered",
+                pos=(0.0, 0.0, 0.112071),
+            ),
+        },
+        activate_contact_sensors=True,
+        rigid_props=PhysxRigidBodyCfg(
+            disable_gravity=True,
+            max_depenetration_velocity=5.0,
+            linear_damping=0.0,
+            angular_damping=0.0,
+            max_linear_velocity=1000.0,
+            max_angular_velocity=3666.0,
+            enable_gyroscopic_forces=True,
+            solver_position_iteration_count=192,
+            solver_velocity_iteration_count=1,
+            max_contact_impulse=1e32,
+        ),
+        articulation_props=[
+            PhysxArticulationCfg(
+                enabled_self_collisions=False,
+                solver_position_iteration_count=192,
+                solver_velocity_iteration_count=1,
+            ),
+            NewtonArticulationCfg(self_collision_enabled=False),
+        ],
+        collision_props=PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0),
+    ),
+    init_state=ArticulationCfg.InitialStateCfg(
+        joint_pos={
+            "panda_joint1": 0.00871,
+            "panda_joint2": -0.10368,
+            "panda_joint3": -0.00794,
+            "panda_joint4": -1.49139,
+            "panda_joint5": -0.00083,
+            "panda_joint6": 1.38774,
+            "panda_joint7": 0.0,
+            "panda_finger_joint2": 0.04,
+        },
+        pos=(0.0, 0.0, 0.0),
+        rot=(0.0, 0.0, 0.0, 1.0),
+    ),
+    actuators={
+        "panda_arm1": ImplicitActuatorCfg(
+            joint_names_expr=["panda_joint[1-4]"],
+            stiffness=0.0,
+            damping=0.0,
+            friction=0.0,
+            armature=0.0,
+            joint_effort_limit=87,
+            joint_velocity_limit=124.6,
+        ),
+        "panda_arm2": ImplicitActuatorCfg(
+            joint_names_expr=["panda_joint[5-7]"],
+            stiffness=0.0,
+            damping=0.0,
+            friction=0.0,
+            armature=0.0,
+            joint_effort_limit=12,
+            joint_velocity_limit=149.5,
+        ),
+        "panda_hand": ImplicitActuatorCfg(
+            joint_names_expr=["panda_finger_joint[1-2]"],
+            joint_effort_limit=40.0,
+            joint_velocity_limit=0.04,
+            stiffness=7500.0,
+            damping=173.0,
+            friction=0.1,
+            armature=0.0,
+        ),
+    },
+)
+"""Shared Franka robot and task tuning for Factory, Forge, and AutoMate."""
+
 
 OBS_DIM_CFG = {
     "fingertip_pos": 3,
@@ -115,78 +217,7 @@ class FactorySceneCfg(InteractiveSceneCfg):
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
     )
 
-    robot = ArticulationCfg(
-        body_ordering=FRANKA_MIMIC_ISAACSIM_BODY_ORDER,
-        prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{ASSET_DIR}/franka_mimic.usd",
-            activate_contact_sensors=True,
-            rigid_props=PhysxRigidBodyCfg(
-                disable_gravity=True,
-                max_depenetration_velocity=5.0,
-                linear_damping=0.0,
-                angular_damping=0.0,
-                max_linear_velocity=1000.0,
-                max_angular_velocity=3666.0,
-                enable_gyroscopic_forces=True,
-                solver_position_iteration_count=192,
-                solver_velocity_iteration_count=1,
-                max_contact_impulse=1e32,
-            ),
-            articulation_props=[
-                PhysxArticulationCfg(
-                    enabled_self_collisions=False,
-                    solver_position_iteration_count=192,
-                    solver_velocity_iteration_count=1,
-                ),
-                NewtonArticulationCfg(self_collision_enabled=False),
-            ],
-            collision_props=PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0),
-        ),
-        init_state=ArticulationCfg.InitialStateCfg(
-            joint_pos={
-                "panda_joint1": 0.00871,
-                "panda_joint2": -0.10368,
-                "panda_joint3": -0.00794,
-                "panda_joint4": -1.49139,
-                "panda_joint5": -0.00083,
-                "panda_joint6": 1.38774,
-                "panda_joint7": 0.0,
-                "panda_finger_joint2": 0.04,
-            },
-            pos=(0.0, 0.0, 0.0),
-            rot=(0.0, 0.0, 0.0, 1.0),
-        ),
-        actuators={
-            "panda_arm1": ImplicitActuatorCfg(
-                joint_names_expr=["panda_joint[1-4]"],
-                stiffness=0.0,
-                damping=0.0,
-                friction=0.0,
-                armature=0.0,
-                joint_effort_limit=87,
-                joint_velocity_limit=124.6,
-            ),
-            "panda_arm2": ImplicitActuatorCfg(
-                joint_names_expr=["panda_joint[5-7]"],
-                stiffness=0.0,
-                damping=0.0,
-                friction=0.0,
-                armature=0.0,
-                joint_effort_limit=12,
-                joint_velocity_limit=149.5,
-            ),
-            "panda_hand": ImplicitActuatorCfg(
-                joint_names_expr=["panda_finger_joint[1-2]"],
-                joint_effort_limit=40.0,
-                joint_velocity_limit=0.04,
-                stiffness=7500.0,
-                damping=173.0,
-                friction=0.1,
-                armature=0.0,
-            ),
-        },
-    )
+    robot = FACTORY_FRANKA_CFG
     fixed_asset: ArticulationCfg | None = None
     held_asset: ArticulationCfg | None = None
     small_gear: ArticulationCfg | None = None

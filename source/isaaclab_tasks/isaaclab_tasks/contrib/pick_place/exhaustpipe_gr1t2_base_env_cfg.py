@@ -22,7 +22,7 @@ from isaaclab.sensors import CameraCfg
 # from isaaclab.sim.schemas.schemas_cfg import RigidBodyPropertiesCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.utils import configclass, replace
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 
@@ -43,7 +43,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Table",
         init_state=AssetBaseCfg.InitialStateCfg(pos=[0.0, 0.55, 0.0], rot=[0.0, 0.0, 0.0, 1.0]),
         spawn=UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Mimic/exhaust_pipe_task/exhaust_pipe_assets/table.usd",
+            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Mimic/nut_pour_task/nut_pour_assets/table.usd",
             scale=(1.0, 1.0, 1.3),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         ),
@@ -63,7 +63,7 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/BlueSortingBin",
         init_state=RigidObjectCfg.InitialStateCfg(pos=[0.16605, 0.39, 0.98634], rot=[0.0, 0.0, 0.0, 1.0]),
         spawn=UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Mimic/exhaust_pipe_task/exhaust_pipe_assets/blue_sorting_bin.usd",
+            usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Mimic/nut_pour_task/nut_pour_assets/sorting_bin.usda",
             scale=(1.0, 1.7, 1.0),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         ),
@@ -73,7 +73,12 @@ class ObjectTableSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/BlackSortingBin",
         init_state=RigidObjectCfg.InitialStateCfg(pos=[0.40132, 0.39, 0.98634], rot=[0.0, 0.0, 0.0, 1.0]),
         spawn=UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Mimic/exhaust_pipe_task/exhaust_pipe_assets/black_sorting_bin.usd",
+            usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Mimic/nut_pour_task/nut_pour_assets/sorting_bin.usda",
+            visual_material_bindings={
+                "Geometry/sm_bin_20x25x05cm_a01_01/sm_bin_a05_20x25x05cm_pr_v_nvd_a01_01": (
+                    "Materials/opaque__plastic__black_a"
+                )
+            },
             scale=(1.0, 1.7, 1.0),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
         ),

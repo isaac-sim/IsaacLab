@@ -22,15 +22,24 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 ##
 # Configuration
 ##
 
 KUKA_ALLEGRO_CFG = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/KukaAllegro/kuka.usd",
+    spawn=sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/KukaAllegro/kuka_iiwa7.usda"),
+        parts={
+            "ee_link": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/KukaAllegro/allegro_biotac.usd"
+                ),
+                parent_mount="/.*/flange",
+                mount="/allegro_mount",
+            ),
+        },
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             retain_accelerations=True,

@@ -98,9 +98,7 @@ class AssembleTrocarSceneCfg(InteractiveSceneCfg):
     robot.body_ordering = preset(
         default=(
             "pelvis",
-            "imu_in_pelvis",
             "left_hip_pitch_link",
-            "pelvis_contour_link",
             "right_hip_pitch_link",
             "waist_yaw_link",
             "left_hip_roll_link",
@@ -111,12 +109,7 @@ class AssembleTrocarSceneCfg(InteractiveSceneCfg):
             "torso_link",
             "left_knee_link",
             "right_knee_link",
-            "d435_link",
-            "head_link",
-            "imu_in_torso",
             "left_shoulder_pitch_link",
-            "logo_link",
-            "mid360_link",
             "right_shoulder_pitch_link",
             "left_ankle_pitch_link",
             "right_ankle_pitch_link",
@@ -134,9 +127,7 @@ class AssembleTrocarSceneCfg(InteractiveSceneCfg):
             "right_wrist_pitch_link",
             "left_wrist_yaw_link",
             "right_wrist_yaw_link",
-            "left_hand_camera_base_link",
             "left_hand_palm_link",
-            "right_hand_camera_base_link",
             "right_hand_palm_link",
             "left_hand_index_0_link",
             "left_hand_middle_0_link",
@@ -155,7 +146,6 @@ class AssembleTrocarSceneCfg(InteractiveSceneCfg):
         ),
         newton_mjwarp=None,
     )
-    robot.spawn.func = spawn_usd_with_newton_compatible_colliders
     # add camera configuration
     front_camera = CameraPresets.g1_front_camera()
     left_wrist_camera = CameraPresets.left_dex3_wrist_camera()

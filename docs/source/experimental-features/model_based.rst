@@ -88,9 +88,9 @@ Inputs
 * A motion file or directory of clips in CSV, NPY, or NPZ format.
 * The source frame rate and, for CSV files, the column mapping described below.
 
-The official `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_
-is configured by ``Isaac-Motion-Tracking-G1`` and downloaded automatically.
-The task selects ``Physics=SimplifiedPhysX`` and ``left_hand=right_hand=None``.
+``Isaac-Motion-Tracking-G1`` automatically downloads the consolidated G1 base
+(``Robots/Unitree/G1/g1_29dof.usda``) and selects ``Collision=simplified`` and
+``Foot=sole_plate``.
 
 Download your training dataset from its provider and follow its access and license terms:
 
@@ -327,7 +327,8 @@ The pretrained dance sample uses the BONES-SEED
 ``dance_hiphop_box_step_R_fast_001__A318_M`` motion. Download the
 `checkpoint <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Motion-Tracking-GenCoord-G1_newtonmjwarp_none_model_based.pt>`_,
 `hiphop.npz reference <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/PretrainedCheckpoints/model_based/assets/hiphop.npz>`_
-and the G1 USD linked above, or pass their URLs directly as shown below. This sample
+and the `G1 USD <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Robots/Unitree/G1/g1_29dof.usd>`_,
+or pass their URLs directly as shown below. This sample
 requires the ``model_based.pt`` checkpoint; the PPO motion-tracking checkpoint is
 not interchangeable with it.
 

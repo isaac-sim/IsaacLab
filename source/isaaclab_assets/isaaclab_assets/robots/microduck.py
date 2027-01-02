@@ -12,6 +12,9 @@ The following configurations are available:
 * :data:`MICRODUCK_BACKLASH_CFG` and :data:`MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG`: the corresponding variants
   with gearbox play.
 
+All four load one asset and select its ``Collision`` (``minimal`` / ``full``) and ``Drivetrain``
+(``direct`` / ``backlash``) variants.
+
 Reference: https://github.com/pollen-robotics/microduck_rl
 """
 
@@ -21,7 +24,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import BamActuatorCfg, BamMotorCfg
 from isaaclab.assets import ArticulationCfg
 from isaaclab.utils import clone, replace
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 _XL330_MOTOR_CFG = BamMotorCfg(
     model="m6",
@@ -73,7 +76,8 @@ MICRODUCK_LEG_JOINT_NAMES: list[str] = [n for n in MICRODUCK_JOINT_NAMES if n no
 
 MICRODUCK_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/PollenRobotics/MicroDuck/microduck_walk.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/PollenRobotics/MicroDuck/microduck.usda",
+        variants={"Collision": "minimal", "Drivetrain": "direct"},
         activate_contact_sensors=True,
         articulation_props=NewtonArticulationCfg(self_collision_enabled=True),
     ),
@@ -117,25 +121,21 @@ Requires Newton's MJWarp solver and ``SimulationCfg.use_newton_actuators=True``.
 """
 
 MICRODUCK_ALLCOLLISIONS_CFG = clone(MICRODUCK_CFG)
-MICRODUCK_ALLCOLLISIONS_CFG.spawn.usd_path = (
-    f"{ISAACLAB_NUCLEUS_DIR}/Robots/PollenRobotics/MicroDuck/microduck_allcollisions.usd"
-)
+MICRODUCK_ALLCOLLISIONS_CFG.spawn.variants = {**MICRODUCK_CFG.spawn.variants, "Collision": "full"}
 """MicroDuck with additional trunk, hip, and head collision geometry for whole-body contact."""
 
 
-def _with_backlash(cfg: ArticulationCfg, usd_name: str) -> ArticulationCfg:
-    """Use the USD with a passive gearbox-play hinge in series with each servo."""
+def _with_backlash(cfg: ArticulationCfg) -> ArticulationCfg:
+    """Select the drivetrain with a passive gearbox-play hinge in series with each servo."""
     cfg = clone(cfg)
-    cfg.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/PollenRobotics/MicroDuck/{usd_name}"
+    cfg.spawn.variants = {**cfg.spawn.variants, "Drivetrain": "backlash"}
     cfg.actuators["servos"] = replace(cfg.actuators["servos"], backlash_joint_template="passive_{}_backlash")
     cfg.init_state.joint_pos["passive_.*"] = 0.0
     return cfg
 
 
-MICRODUCK_BACKLASH_CFG = _with_backlash(MICRODUCK_CFG, "microduck_walk_backlash.usd")
+MICRODUCK_BACKLASH_CFG = _with_backlash(MICRODUCK_CFG)
 """Walking MicroDuck with 14 servos and 14 passive gearbox-play hinges spanning ±1°."""
 
-MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG = _with_backlash(
-    MICRODUCK_ALLCOLLISIONS_CFG, "microduck_allcollisions_backlash.usd"
-)
+MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG = _with_backlash(MICRODUCK_ALLCOLLISIONS_CFG)
 """MicroDuck with additional body collisions and passive gearbox-play hinges."""

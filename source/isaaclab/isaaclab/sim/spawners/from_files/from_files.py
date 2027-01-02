@@ -22,6 +22,8 @@ from ...utils import (
     change_prim_property,
     clone,
     create_prim,
+    find_matching_prims,
+    get_all_matching_child_prims,
     get_current_stage,
     get_first_matching_child_prim,
     has_deformable_body_api,
@@ -45,7 +47,7 @@ from ..utils import (
 from . import from_files_cfg
 
 if TYPE_CHECKING:
-    from pxr import Gf, Sdf, Usd, UsdGeom  # noqa: F401
+    from pxr import Gf, Sdf, Usd  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -634,6 +636,13 @@ def _spawn_mesh_data(
     return root_prim
 
 
+def _usd_spawn_lock():
+    # Serialize asset download and USD composition across training ranks to avoid cache I/O races.
+    if int(os.environ.get("LOCAL_WORLD_SIZE", "1")) > 1:
+        return FileLock(os.path.join(tempfile.gettempdir(), "isaaclab_usd_spawn.lock"))
+    return nullcontext()
+
+
 def spawn_from_usd_file(
     prim_path: str,
     usd_path: str,
@@ -671,16 +680,7 @@ def spawn_from_usd_file(
         raise ValueError("Deformable bodies collide through their simulation mesh and take no 'mesh_collision_props'.")
     is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
     variants = cfg.variants if is_usd_file else None
-    # In distributed training, serialize asset download and USD stage composition
-    # across ranks to prevent file I/O races. Concurrent mmap reads/writes on
-    # the same cached USD files cause segfaults in Sdf_CrateFile::_MmapStream::Read.
-    _world_size = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
-
-    if _world_size > 1:
-        lock = FileLock(os.path.join(tempfile.gettempdir(), "isaaclab_usd_spawn.lock"))
-    else:
-        lock = nullcontext()
-    with lock:
+    with _usd_spawn_lock():
         stage = get_current_stage()
         if not stage.GetPrimAtPath(prim_path).IsValid():
             create_prim(
@@ -696,6 +696,13 @@ def spawn_from_usd_file(
             logger.warning(f"A prim already exists at prim path: '{prim_path}'.")
             if variants:
                 select_usd_variants(prim_path, variants, stage=stage)
+    _apply_file_properties(prim_path, cfg, stage)
+    return stage.GetPrimAtPath(prim_path)
+
+
+def _apply_file_properties(prim_path: str, cfg: from_files_cfg.FileCfg, stage: Usd.Stage) -> None:
+    """Author file spawner overrides on a composed subtree."""
+    is_usd_file = isinstance(cfg, from_files_cfg.UsdFileCfg)
     # make instance proxies editable before any override tries to author properties on them
     if cfg.make_uninstanceable:
         make_uninstanceable(prim_path, stage=stage)
@@ -770,7 +777,20 @@ def spawn_from_usd_file(
         UsdShade.MaterialBindingAPI.SetMaterialBindingStrength(relationship, UsdShade.Tokens.strongerThanDescendants)
 
     # apply physics material
-    if cfg.physics_material is not None:
+    if isinstance(cfg.physics_material, dict):
+        if cfg.physics_material_path.startswith("/"):
+            raise ValueError("A physics material mapping requires a relative physics_material_path.")
+        for pattern, material in cfg.physics_material.items():
+            expression = props_expr(prim_path, pattern)
+            targets = find_matching_prims(expression, stage)
+            if not targets:
+                raise ValueError(f"Physics material expression '{expression}' matched no prims.")
+            for matched_prim in targets:
+                target = matched_prim.GetPath().pathString
+                material_path = f"{target}/{cfg.physics_material_path}"
+                spawn_physics_material(material_path, material, stage=stage)
+                bind_physics_material(target, material_path, stage=stage)
+    elif cfg.physics_material is not None:
         material_path = (
             cfg.physics_material_path
             if cfg.physics_material_path.startswith("/")
@@ -778,7 +798,6 @@ def spawn_from_usd_file(
         )
         spawn_physics_material(material_path, cfg.physics_material, stage=stage)
         bind_physics_material(prim_path, material_path, stage=stage)
-    return stage.GetPrimAtPath(prim_path)
 
 
 @clone
@@ -850,4 +869,87 @@ def spawn_from_usd_with_compliant_contact_material(
                 f" compliance damping: {damp}."
             )
 
+    return prim
+
+
+def _find_assembly_mount(root: str, mount: str, stage: Usd.Stage, excluded: tuple[Sdf.Path, ...] = ()) -> str:
+    """Resolve a mount expression to one prim outside the excluded subtrees."""
+    expression = props_expr(root, mount)
+    matches = [
+        prim.GetPath()
+        for prim in find_matching_prims(expression, stage)
+        if not any(prim.GetPath().HasPrefix(part) for part in excluded)
+    ]
+    if len(matches) != 1:
+        paths = ", ".join(path.pathString for path in matches) or "none"
+        raise RuntimeError(f"Expected one assembly mount for '{expression}', found {len(matches)}: {paths}.")
+    return matches[0].pathString
+
+
+@clone
+def spawn_assembly(
+    prim_path: str,
+    cfg: from_files_cfg.AssemblyCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+) -> Usd.Prim:
+    """Spawn the configured base and its parts, weld them, and apply assembly overrides."""
+    from pxr import Gf, Sdf, Usd, UsdPhysics  # noqa: PLC0415
+
+    # TODO: Remove this temporary copy once Isaac Sim ships its Robot Assembler without Kit, and import that instead.
+    from .robot_assembler import RobotAssembler  # noqa: PLC0415
+
+    if cfg.base.physics_material is not None:
+        raise ValueError("Set AssemblyCfg.physics_material instead of base.physics_material.")
+    if cfg.scale is not None:
+        raise ValueError("AssemblyCfg.scale is not supported.")
+    for index, (name, part) in enumerate(cfg.parts.items()):
+        if not Sdf.Path.IsValidIdentifier(name):
+            raise ValueError(f"Invalid assembly part name '{name}'.")
+        if part.parent is not None and part.parent not in list(cfg.parts)[:index]:
+            raise ValueError(f"Parent '{part.parent}' of assembly part '{name}' must be a part listed before it.")
+
+    prim = cfg.base.func(prim_path, cfg.base, translation, orientation, **kwargs)
+    stage = prim.GetStage()
+    assembler = RobotAssembler(stage)
+    part_paths = {name: Sdf.Path(prim_path).AppendChild(name) for name in cfg.parts}
+    excluded = tuple(part_paths.values())
+    weld_paths = set()
+    for name, part in cfg.parts.items():
+        parent_path = prim_path if part.parent is None else part_paths[part.parent].pathString
+        part_path = part_paths[name].pathString
+        parent_only = excluded if part.parent is None else ()
+        parent_mount = _find_assembly_mount(parent_path, part.parent_mount, stage, parent_only)
+        part.asset.func(part_path, part.asset)
+        mount = _find_assembly_mount(part_path, part.mount, stage)
+        x, y, z, w = part.rot
+        offset = Gf.Matrix4d().SetTransform(Gf.Rotation(Gf.Quatd(w, x, y, z)), Gf.Vec3d(*part.pos))
+        welded = assembler.assemble(prim_path, parent_mount, part_path, mount, offset=offset)
+        weld_paths.add(welded.fixed_joint.GetPath())
+        if part.mask_collisions:
+            # pair bodies, not the part root: Newton drops a filtered pair whose end is not a body or collider
+            part_bodies = get_all_matching_child_prims(
+                part_path, lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI), stage=stage
+            )
+            for body in get_all_matching_child_prims(
+                parent_path,
+                lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI)
+                and not any(p.GetPath().HasPrefix(child) for child in parent_only),
+                stage=stage,
+            ):
+                for part_body in part_bodies:
+                    assembler.mask_collisions(body.GetPath().pathString, part_body.GetPath().pathString)
+
+    names = {}
+    for child in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()):
+        path = child.GetPath()
+        if path in weld_paths:
+            continue
+        if child.HasAPI(UsdPhysics.RigidBodyAPI) or child.IsA(UsdPhysics.Joint):
+            name = child.GetName()
+            if name in names:
+                raise ValueError(f"Duplicate body or joint '{name}' in assembly: {names[name]} and {path}.")
+            names[name] = path
+    _apply_file_properties(prim_path, cfg, stage)
     return prim

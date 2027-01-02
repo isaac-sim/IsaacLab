@@ -282,7 +282,7 @@ def test_depth_output_equal_to_usd_camera_heterogeneous_scene(setup_simulation):
             track_mesh_transforms=False,
         ),
         MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-            prim_expr="{ENV_REGEX_NS}/Robot/[^/]+",
+            prim_expr="{ENV_REGEX_NS}/Robot/[^/]+/visuals",
             track_mesh_transforms=True,
         ),
     ]

@@ -115,7 +115,8 @@ def test_franka_cabinet_ik_preserves_newton_asset_variant(task_id):
     """The IK robot override retains the cabinet task's backend-aware asset selection."""
     cfg = resolve_presets(load_cfg_from_registry(task_id, "env_cfg_entry_point"), selected=("newton_mjwarp",))
 
-    assert cfg.scene.robot.spawn.variants["Physics"] == "mujoco"
+    assert cfg.scene.robot.spawn.base.variants["Physics"] == "mujoco"
+    assert cfg.scene.robot.spawn.parts["Gripper"].asset.variants["Physics"] == "mujoco"
 
 
 def test_registered_manager_based_configs_name_their_env_class():

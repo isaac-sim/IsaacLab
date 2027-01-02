@@ -24,10 +24,11 @@ class CameraBaseCfg:
     provide the default configuration for different types of cameras, support scene-specific parameter customization
     """
 
+    # Camera offsets include the fixed mounts from the original Healthcare robot.
     @classmethod
     def get_camera_config(
         cls,
-        prim_path: str = "{ENV_REGEX_NS}/Robot/d435_link/front_cam",
+        prim_path: str = "{ENV_REGEX_NS}/Robot/torso_link/front_cam",
         update_period: float = 0.02,
         height: int = 480,
         width: int = 640,
@@ -35,8 +36,8 @@ class CameraBaseCfg:
         focus_distance: float = 400.0,
         horizontal_aperture: float = 20.0,
         clipping_range: tuple[float, float] = (0.1, 1.0e5),
-        pos_offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
-        rot_offset: tuple[float, float, float, float] = (0.5, -0.5, 0.5, -0.5),
+        pos_offset: tuple[float, float, float] = (0.0576235, 0.01753, 0.42987),
+        rot_offset: tuple[float, float, float, float] = (-0.65925249, 0.65925249, -0.25570717, 0.25570717),
         data_types: Sequence[str] | None = None,
     ) -> CameraCfg:
         """Get a pinhole camera configuration.
@@ -99,7 +100,7 @@ class CameraPresets:
     def left_dex3_wrist_camera(cls, **overrides) -> CameraCfg:
         """left wrist camera configuration"""
         params = {
-            "prim_path": "{ENV_REGEX_NS}/Robot/left_hand_camera_base_link/left_wrist_camera",
+            "prim_path": "{ENV_REGEX_NS}/Robot/left_wrist_yaw_link/left_wrist_camera",
             "height": 224,
             "width": 224,
             "update_period": 0.02,
@@ -108,7 +109,7 @@ class CameraPresets:
             "focus_distance": 400.0,
             "horizontal_aperture": 14.25,  # Match original vertical FOV after crop
             "clipping_range": (0.1, 1.0e5),
-            "pos_offset": (-0.04012, -0.07441, 0.15711),
+            "pos_offset": (0.00138, -0.07141, 0.15711),
             "rot_offset": (0.00539, 0.86024, 0.0424, 0.50809),
         }
         params.update(overrides)
@@ -118,7 +119,7 @@ class CameraPresets:
     def right_dex3_wrist_camera(cls, **overrides) -> CameraCfg:
         """right wrist camera configuration"""
         params = {
-            "prim_path": "{ENV_REGEX_NS}/Robot/right_hand_camera_base_link/right_wrist_camera",
+            "prim_path": "{ENV_REGEX_NS}/Robot/right_wrist_yaw_link/right_wrist_camera",
             "height": 224,
             "width": 224,
             "update_period": 0.02,
@@ -127,7 +128,7 @@ class CameraPresets:
             "focus_distance": 400.0,
             "horizontal_aperture": 14.25,  # Match original vertical FOV after crop
             "clipping_range": (0.1, 1.0e5),
-            "pos_offset": (-0.04012, 0.07441, 0.15711),
+            "pos_offset": (0.00138, 0.07141, 0.15711),
             "rot_offset": (0.00539, 0.86024, 0.0424, 0.50809),
         }
         params.update(overrides)

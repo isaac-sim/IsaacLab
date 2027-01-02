@@ -23,6 +23,8 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.utils import PresetCfg, preset
 
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+
 from .assembly_keypoints import NIST_BOARD_CFG
 
 ASSET_DIR = f"{ISAACLAB_NUCLEUS_DIR}/Factory"
@@ -162,10 +164,22 @@ FRANKA_DEFAULT_STATE_CFG = ArticulationCfg.InitialStateCfg(
     rot=(0.0, 0.0, 0.0, 1.0),
 )
 
+_PANDA_GRIPPER = FRANKA_PANDA_CFG.spawn.parts["Gripper"]
+_NIST_FRANKA_VARIANTS = {
+    "Physics": preset(default="mujoco", physx="physx", ovphysx="physx"),
+    "Colliders": "gripper_only",
+}
+_NIST_GRIPPER = _PANDA_GRIPPER.replace(asset=_PANDA_GRIPPER.asset.replace(variants=_NIST_FRANKA_VARIANTS))
+_NIST_FRANKA_SPAWN = FRANKA_PANDA_CFG.spawn.replace(
+    base=FRANKA_PANDA_CFG.spawn.base.replace(variants=_NIST_FRANKA_VARIANTS),
+    parts={"Gripper": _NIST_GRIPPER},
+    collision_props=PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0),
+)
+
+
 FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
+    spawn=_NIST_FRANKA_SPAWN.replace(
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=True, solver_position_iteration_count=192, solver_velocity_iteration_count=1
@@ -176,7 +190,6 @@ FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
             ),
             NewtonArticulationCfg(self_collision_enabled=False),
         ],
-        collision_props=PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0),
     ),
     init_state=FRANKA_DEFAULT_STATE_CFG,
     actuators=FRANKA_ACTUATORS_CFG,
@@ -185,15 +198,13 @@ FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
 
 FRANKA_PANDA_NEWTON_CFG = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
+    spawn=_NIST_FRANKA_SPAWN.replace(
         activate_contact_sensors=True,
         rigid_props=MujocoRigidBodyCfg(gravcomp=1.0),
         articulation_props=[
             PhysxArticulationCfg(enabled_self_collisions=False),
             NewtonArticulationCfg(self_collision_enabled=False),
         ],
-        collision_props=PhysxCollisionCfg(contact_offset=0.005, rest_offset=0.0),
         mesh_collision_props=sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="convexHull"),
         physics_material=ROBOT_CONTACT_MATERIAL_CFG,
         joint_drive_props=sim_utils.UsdPhysicsDriveCfg(),

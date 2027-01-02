@@ -347,8 +347,8 @@ _CLOTH_NEWTON = DeformableObjectCfg(
     init_state=DeformableObjectCfg.InitialStateCfg(pos=(0.4, 0.0, 0.102), rot=(0.70710678, 0.0, 0.0, 0.70710678)),
 )
 _FRANKA_HAND_PROXY_BODIES = [
-    r"/World/envs/env_.*/Robot/Geometry/.*panda_hand",
-    r"/World/envs/env_.*/Robot/Geometry/.*panda_(left|right)finger",
+    r"/World/envs/env_.*/Robot/Gripper/panda_hand",
+    r"/World/envs/env_.*/Robot/Gripper/.*panda_(left|right)finger",
 ]
 
 
@@ -839,7 +839,8 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         cfg = FrankaCableRenderingSceneCfg(num_envs=4, env_spacing=3.0)
         cfg.table.spawn.physics_material = sim_utils.RigidBodyMaterialCfg(static_friction=0.01, dynamic_friction=0.01)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
-        cfg.robot.spawn.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.base.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.parts["Gripper"].asset.variants["Physics"] = "mujoco"
         return RenderingSceneSpec(
             cfg,
             physics_cfg=physics_cfg,
@@ -911,7 +912,8 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         # Match the former golden harness override so neighboring task markers stay outside every camera view.
         cfg = scene_cfg_type(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
         cfg.deformable = deformable.copy()
-        cfg.robot.spawn.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.base.variants["Physics"] = "mujoco"
+        cfg.robot.spawn.parts["Gripper"].asset.variants["Physics"] = "mujoco"
         if scene == "franka_cloth":
             cfg.robot.actuators["panda_hand"].stiffness = 2000.0
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)

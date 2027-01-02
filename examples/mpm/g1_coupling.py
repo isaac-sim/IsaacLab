@@ -234,7 +234,6 @@ def _configure_common_environment(env_cfg: Any) -> None:
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg
-    from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
     env_cfg.scene.num_envs = 1
     env_cfg.scene.env_spacing = 0.0
@@ -244,11 +243,9 @@ def _configure_common_environment(env_cfg: Any) -> None:
     env_cfg.observations.height_scan = None
     env_cfg.scene.robot.init_state.pos = (ROBOT_START_X, 0.0, 0.74)
     if args_cli.proxy_bodies == "robot":
-        # The velocity task normally uses g1_minimal.usd, whose only collision
-        # bodies are the feet and torso. The full asset keeps the same body and
-        # joint topology while adding authored, link-local collision geometry
-        # for the pelvis, head, limbs, palms, and fingers.
-        env_cfg.scene.robot.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd"
+        # The velocity task selects the minimal collision variant for the feet and torso.
+        # The full variant adds link-local colliders for the pelvis, head, limbs, palms, and fingers.
+        env_cfg.scene.robot.spawn.variants = {"Collision": "full"}
         # Those collision meshes are USD instances. Make them editable so the
         # recursive Newton contact-margin override below reaches every full-body
         # collider instead of only the two non-instanced foot boxes.

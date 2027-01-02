@@ -19,7 +19,7 @@ from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.configclass import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
@@ -34,7 +34,7 @@ from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
 
 from .mdp import task_success
 
-TABLE_USD = f"{ISAACLAB_NUCLEUS_DIR}/Objects/Lightwheel/Table256/Table256_cloth.usd"
+TABLE_USD = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Objects/Lightwheel/Table256/Table256.usda"
 APPLE_USD = f"{ISAACLAB_NUCLEUS_DIR}/Objects/Apple/Apple033.usd"
 PLATE_USD = f"{ISAACLAB_NUCLEUS_DIR}/Objects/Plate001/plate001.usd"
 
@@ -54,6 +54,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
             usd_path=TABLE_USD,
+            variants={"Accessory": "cloth"},
             func=spawn_kinematic_table,
             scale=(1.0, 1.0, 1.20),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),

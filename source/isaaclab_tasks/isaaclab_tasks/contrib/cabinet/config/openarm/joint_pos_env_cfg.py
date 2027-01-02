@@ -12,11 +12,7 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.core.cabinet import mdp
 
-from isaaclab_assets.robots.openarm import (
-    OPENARM_UNI_CFG,
-    OPENARM_UNI_ISAACSIM_BODY_ORDER,
-    OPENARM_UNI_ISAACSIM_JOINT_ORDER,
-)
+from isaaclab_assets.robots.openarm import OPENARM_UNI_TCP_CFG
 
 from isaaclab_tasks.contrib.cabinet.config.openarm.cabinet_openarm_env_cfg import (  # isort: skip
     FRAME_MARKER_SMALL_CFG,
@@ -54,12 +50,7 @@ class OpenArmCabinetEnvCfg(CabinetEnvCfg):
         self.scene.cabinet.body_ordering = CABINET_ISAACSIM_BODY_ORDER
 
         # Set OpenArm as robot
-        self.scene.robot = replace(
-            OPENARM_UNI_CFG,
-            prim_path="{ENV_REGEX_NS}/Robot",
-            joint_ordering=OPENARM_UNI_ISAACSIM_JOINT_ORDER,
-            body_ordering=OPENARM_UNI_ISAACSIM_BODY_ORDER,
-        )
+        self.scene.robot = OPENARM_UNI_TCP_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
         # Set Actions for the specific robot type (OpenArm)
         self.actions.arm_action = mdp.JointPositionActionCfg(

@@ -20,7 +20,7 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 
 ##
 # Configuration
@@ -85,8 +85,14 @@ FLEXIV_RIZON4S_CFG = ArticulationCfg(
 
 
 FLEXIV_RIZON4S_GRAV_GRIPPER_CFG = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Flexiv/Rizon4s/rizon4s_with_grav.usd",
+    spawn=sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Flexiv/Rizon4s/rizon4s.usd"),
+        parts={
+            "Grav_gripper": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Flexiv/Grav/grav.usda"),
+                parent_mount="/flange",
+            ),
+        },
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(

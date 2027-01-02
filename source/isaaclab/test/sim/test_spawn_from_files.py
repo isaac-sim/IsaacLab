@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import trimesh
-from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 from PIL import Image
 
-from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
@@ -281,6 +281,411 @@ def test_spawn_usd_with_compliant_contact_material(sim):
             assert material_prim.IsValid(), (prim_path, link_name)
             assert material_prim.GetAttribute("physxMaterial:compliantContactStiffness").Get() == 1000.0
             assert material_prim.GetAttribute("physxMaterial:compliantContactDamping").Get() == 100.0
+
+
+def _author_frame(stage, path, translation=(0.0, 0.0, 0.0), rotation=None, rigid=False):
+    """Define an xform at a local pose, ``rotation`` being an (axis, degrees) pair."""
+    xform = UsdGeom.Xform.Define(stage, path)
+    xform.AddTranslateOp().Set(Gf.Vec3d(*translation))
+    if rotation is not None:
+        xform.AddOrientOp().Set(Gf.Quatf(Gf.Rotation(Gf.Vec3d(*rotation[0]), rotation[1]).GetQuat()))
+    if rigid:
+        UsdPhysics.RigidBodyAPI.Apply(xform.GetPrim())
+    return xform.GetPrim()
+
+
+def _save_asset(path, root_path, author, articulated):
+    """Save an asset whose default prim is ``root_path``, its frames authored by ``author``."""
+    stage = Usd.Stage.CreateNew(str(path))
+    root = _author_frame(stage, root_path, rigid=not articulated)
+    if articulated:
+        UsdPhysics.ArticulationRootAPI.Apply(root)
+    stage.SetDefaultPrim(root)
+    author(stage)
+    stage.Save()
+    return str(path)
+
+
+def _author_arm(stage):
+    """Two links and a flange offset and turned on the second link; a marker frame outside the links."""
+    _author_frame(stage, "/Arm/base", rigid=True)
+    _author_frame(stage, "/Arm/link1", (0.0, 0.0, 0.5), ((1.0, 0.0, 0.0), 90.0), rigid=True)
+    _author_frame(stage, "/Arm/link1/flange", (0.1, 0.0, 0.2), ((0.0, 0.0, 1.0), 90.0))
+    _author_frame(stage, "/Arm/marker", (0.0, 0.0, 1.0))
+    joint = UsdPhysics.RevoluteJoint.Define(stage, "/Arm/joint1")
+    joint.CreateBody0Rel().SetTargets(["/Arm/base"])
+    joint.CreateBody1Rel().SetTargets(["/Arm/link1"])
+
+
+def _author_adapter(stage):
+    """A single rigid body with a mount frame and a turned tool flange."""
+    _author_frame(stage, "/Adapter/frames/mount")
+    _author_frame(stage, "/Adapter/frames/flange")
+    _author_frame(stage, "/Adapter/tool_flange", (0.0, 0.0, 0.05), ((0.0, 1.0, 0.0), 30.0))
+
+
+def _author_hand(stage):
+    """An articulated hand saved fixed to the world, its base link away from the hand's origin."""
+    _author_frame(stage, "/Hand/base_link", (0.3, 0.0, 0.0), ((0.0, 0.0, 1.0), 45.0), rigid=True)
+    _author_frame(stage, "/Hand/finger", (0.3, 0.0, 0.1), rigid=True)
+    finger_joint = UsdPhysics.RevoluteJoint.Define(stage, "/Hand/finger_joint")
+    finger_joint.CreateBody0Rel().SetTargets(["/Hand/base_link"])
+    finger_joint.CreateBody1Rel().SetTargets(["/Hand/finger"])
+    UsdPhysics.FixedJoint.Define(stage, "/Hand/root_joint").CreateBody1Rel().SetTargets(["/Hand/base_link"])
+
+
+def _author_hand_rooted_at_joint(stage):
+    """The hand with its articulation root on its world root joint, as some makers save it."""
+    _author_hand(stage)
+    stage.GetPrimAtPath("/Hand").RemoveAPI(UsdPhysics.ArticulationRootAPI)
+    UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath("/Hand/root_joint"))
+
+
+def test_spawn_assembly_welds_at_mount_frames(sim, tmp_path):
+    """Attachments land on their mount frames and are welded there, leaving one articulation.
+
+    The adapter is a single rigid body on the arm's flange; the hand, an articulation saved fixed to the world,
+    mounts on the adapter, so it is placed only after the adapter has moved.
+    """
+    hand_usd = _save_asset(tmp_path / "hand.usda", "/Hand", _author_hand, articulated=True)
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", _author_arm, articulated=True)),
+        parts={
+            "adapter": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=_save_asset(tmp_path / "adapter.usda", "/Adapter", _author_adapter, articulated=False)
+                ),
+                parent_mount="/.*/flange",
+                rot=(1.0, 0.0, 0.0, 0.0),
+            ),
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=hand_usd),
+                parent="adapter",
+                parent_mount="/tool_flange",
+                mount="/base_link",
+            ),
+        },
+    )
+    cfg.func("/World/Robot", cfg, translation=(1.0, 2.0, 0.0))
+
+    cache = UsdGeom.XformCache()
+
+    def world(path):
+        return np.array(cache.GetLocalToWorldTransform(sim.stage.GetPrimAtPath(path)))
+
+    # the adapter is turned half a turn about x at its mount; the hand sits flush on the adapter
+    half_turn_x = np.array(Gf.Matrix4d().SetTransform(Gf.Rotation(Gf.Vec3d(1.0, 0.0, 0.0), 180.0), Gf.Vec3d(0.0)))
+    for base_mount, attachment_mount, offset in (
+        (
+            "/World/Robot/link1/flange",
+            "/World/Robot/adapter/frames/mount",
+            half_turn_x,
+        ),
+        (
+            "/World/Robot/adapter/tool_flange",
+            "/World/Robot/hand/base_link",
+            np.eye(4),
+        ),
+    ):
+        np.testing.assert_allclose(world(attachment_mount), offset @ world(base_mount), atol=1e-5)
+        joint = UsdPhysics.FixedJoint(sim.stage.GetPrimAtPath(f"{attachment_mount}/AssemblerFixedJoint"))
+        assert joint.GetBody0Rel().GetTargets() == [Sdf.Path(base_mount)]
+        assert joint.GetBody1Rel().GetTargets() == [Sdf.Path(attachment_mount)]
+        # both joint frames sit at the same world pose
+        frames = [
+            np.array(Gf.Matrix4d().SetTransform(Gf.Rotation(Gf.Quatd(rot.Get())), Gf.Vec3d(pos.Get()))) @ world(mount)
+            for mount, pos, rot in (
+                (base_mount, joint.GetLocalPos0Attr(), joint.GetLocalRot0Attr()),
+                (attachment_mount, joint.GetLocalPos1Attr(), joint.GetLocalRot1Attr()),
+            )
+        ]
+        np.testing.assert_allclose(frames[0], frames[1], atol=1e-5)
+    roots = [
+        prim.GetPath().pathString
+        for prim in Usd.PrimRange(sim.stage.GetPrimAtPath("/World/Robot"))
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI)
+    ]
+    assert roots == ["/World/Robot"]
+    assert not sim.stage.GetPrimAtPath("/World/Robot/hand/root_joint").IsActive()
+    for invalid, message in (
+        (cfg.replace(parts=dict(reversed(cfg.parts.items()))), "part 'hand' must be a part listed before"),
+        (cfg.replace(scale=(2.0, 2.0, 2.0)), r"AssemblyCfg\.scale"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            invalid.func("/World/Invalid", invalid)
+        assert not sim.stage.GetPrimAtPath("/World/Invalid")
+
+
+def test_spawn_assembly_preserves_small_weld_rotation(sim, tmp_path):
+    """The weld holds a small rotation offset on a mount with its own local rotation."""
+    offset = Gf.Rotation(Gf.Vec3d(0.0, 0.0, 1.0), 0.012).GetQuat()
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", _author_arm, articulated=True)),
+        parts={
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=_save_asset(tmp_path / "hand.usda", "/Hand", _author_hand, articulated=True)
+                ),
+                parent_mount="/link1/flange",
+                mount="/base_link",
+                rot=(*offset.GetImaginary(), offset.GetReal()),
+            ),
+        },
+    )
+    robot = cfg.func("/World/Robot", cfg)
+    flange = robot.GetChild("link1").GetChild("flange")
+    palm = robot.GetChild("hand").GetChild("base_link")
+    weld = UsdPhysics.FixedJoint(palm.GetChild("AssemblerFixedJoint"))
+    assert weld.GetBody0Rel().GetTargets() == [flange.GetPath()]
+    assert weld.GetBody1Rel().GetTargets() == [palm.GetPath()]
+    cache = UsdGeom.XformCache()
+    expected_palm = Gf.Matrix4d().SetRotate(offset) * cache.GetLocalToWorldTransform(flange)
+    np.testing.assert_allclose(cache.GetLocalToWorldTransform(palm), expected_palm, atol=1e-6, rtol=0)
+
+    parent_frame = (
+        Gf.Matrix4d()
+        .SetRotate(Gf.Quatd(weld.GetLocalRot0Attr().Get()).GetNormalized())
+        .SetTranslateOnly(Gf.Vec3d(weld.GetLocalPos0Attr().Get()))
+    )
+    child_frame = (
+        Gf.Matrix4d()
+        .SetRotate(Gf.Quatd(weld.GetLocalRot1Attr().Get()).GetNormalized())
+        .SetTranslateOnly(Gf.Vec3d(weld.GetLocalPos1Attr().Get()))
+    )
+    np.testing.assert_allclose(
+        child_frame.GetInverse() * parent_frame, Gf.Matrix4d().SetRotate(offset), atol=1e-6, rtol=0
+    )
+
+
+def test_spawn_usd_binds_physics_material_under_selected_prims(sim, tmp_path):
+    """A mapping binds under every match and rejects an expression with no matches."""
+    path = tmp_path / "asset.usda"
+    asset = Usd.Stage.CreateNew(str(path))
+    asset.SetDefaultPrim(UsdGeom.Xform.Define(asset, "/Asset").GetPrim())
+    for name in ("left_finger", "right_finger", "base"):
+        UsdGeom.Xform.Define(asset, f"/Asset/{name}")
+        collider = UsdGeom.Cube.Define(asset, f"/Asset/{name}/collision")
+        UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
+    asset.Save()
+
+    material = UsdPhysicsRigidBodyMaterialCfg(static_friction=2.0, dynamic_friction=2.0)
+    cfg = sim_utils.UsdFileCfg(usd_path=str(path), physics_material={"/(left|right)_finger": material})
+    cfg.func("/World/Gripper", cfg)
+
+    for name in ("left_finger", "right_finger"):
+        target = f"/World/Gripper/{name}"
+        finger = sim.stage.GetPrimAtPath(f"{target}/collision")
+        bound, _ = UsdShade.MaterialBindingAPI(finger).ComputeBoundMaterial("physics")
+        assert bound.GetPath() == Sdf.Path(f"{target}/material")
+        assert UsdPhysics.MaterialAPI(bound.GetPrim()).GetStaticFrictionAttr().Get() == 2.0
+        assert UsdPhysics.MaterialAPI(bound.GetPrim()).GetDynamicFrictionAttr().Get() == 2.0
+    base = sim.stage.GetPrimAtPath("/World/Gripper/base/collision")
+    assert not UsdShade.MaterialBindingAPI(base).ComputeBoundMaterial("physics")[0]
+
+    invalid = cfg.replace(physics_material={"/missing": material})
+    with pytest.raises(ValueError, match="Physics material expression.*?/World/Invalid/missing.*?matched no prims"):
+        invalid.func("/World/Invalid", invalid)
+
+
+def test_spawn_assembly_unroots_joint_rooted_attachment(sim, tmp_path):
+    """An attachment rooted at its world joint keeps no articulation root, even on the deactivated joint.
+
+    The property writers match inactive prims too, so a root left there would be fixed or tuned as a second one.
+    """
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", _author_arm, articulated=True)),
+        parts={
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=_save_asset(tmp_path / "hand.usda", "/Hand", _author_hand_rooted_at_joint, True)
+                ),
+                parent_mount="/link1/flange",
+                mount="/base_link",
+            ),
+        },
+    )
+    cfg.func("/World/Robot", cfg)
+
+    roots = [
+        prim.GetPath().pathString
+        for prim in sim_utils.find_matching_prims("/World/Robot(/.*)?", sim.stage)
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI)
+    ]
+    assert roots == ["/World/Robot"]
+    assert not sim.stage.GetPrimAtPath("/World/Robot/hand/root_joint").IsActive()
+
+
+def test_spawn_assembly_selects_asset_variants(sim, tmp_path):
+    """Each unit selects variants independently before applying its overrides."""
+
+    def with_variants(author, root_path, sets):
+        def author_with_variants(stage):
+            author(stage)
+            variant_sets = stage.GetPrimAtPath(root_path).GetVariantSets()
+            for name, options in sets.items():
+                variant_set = variant_sets.AddVariantSet(name)
+                for option in options:
+                    variant_set.AddVariant(option)
+                variant_set.SetVariantSelection(options[0])
+
+        return author_with_variants
+
+    arm_usd = _save_asset(
+        tmp_path / "arm.usda",
+        "/Arm",
+        with_variants(_author_arm, "/Arm", {"Physics": ["physx", "mujoco"], "Color": ["red", "blue"]}),
+        articulated=True,
+    )
+
+    def author_hand_with_instanced_collider(stage):
+        with_variants(_author_hand, "/Hand", {"Physics": ["physx", "mujoco"], "Color": ["red", "green"]})(stage)
+        prototype = UsdGeom.Xform.Define(stage, "/Collider").GetPrim()
+        geom = UsdGeom.Cube.Define(stage, "/Collider/geometry")
+        UsdPhysics.CollisionAPI.Apply(geom.GetPrim())
+        physics = stage.GetPrimAtPath("/Hand").GetVariantSets().GetVariantSet("Physics")
+        physics.SetVariantSelection("mujoco")
+        with physics.GetVariantEditContext():
+            collider = UsdGeom.Xform.Define(stage, "/Hand/base_link/collider").GetPrim()
+            collider.GetReferences().AddInternalReference(prototype.GetPath())
+            collider.SetInstanceable(True)
+        physics.SetVariantSelection("physx")
+
+    hand_usd = _save_asset(tmp_path / "hand.usda", "/Hand", author_hand_with_instanced_collider, articulated=True)
+    for robot, hand_variants in (("RobotA", None), ("RobotB", {"Physics": "mujoco"})):
+        cfg = sim_utils.AssemblyCfg(
+            base=sim_utils.UsdFileCfg(usd_path=arm_usd, variants={"Physics": "mujoco", "Color": "blue"}),
+            parts={
+                "hand": sim_utils.PartCfg(
+                    asset=sim_utils.UsdFileCfg(
+                        usd_path=hand_usd,
+                        variants=hand_variants,
+                        make_uninstanceable=True,
+                        collision_props=PhysxCollisionCfg(contact_offset=0.005),
+                    ),
+                    parent_mount="/link1/flange",
+                    mount="/base_link",
+                ),
+            },
+        )
+        cfg.func(f"/World/{robot}", cfg)
+
+    def selection(path, name):
+        return sim.stage.GetPrimAtPath(path).GetVariantSets().GetVariantSet(name).GetVariantSelection()
+
+    assert selection("/World/RobotA", "Physics") == "mujoco"
+    assert selection("/World/RobotA/hand", "Physics") == "physx"
+    assert selection("/World/RobotA/hand", "Color") == "red"
+    assert selection("/World/RobotB/hand", "Physics") == "mujoco"
+
+    collider = sim.stage.GetPrimAtPath("/World/RobotB/hand/base_link/collider/geometry")
+    assert collider.HasAPI(UsdPhysics.CollisionAPI)
+    assert not collider.IsInstanceProxy()
+    assert collider.GetAttribute("physxCollision:contactOffset").Get() == pytest.approx(0.005)
+
+
+def test_spawn_assembly_applies_asset_properties(sim, tmp_path):
+    """Assembly body properties override a part's own settings after welding."""
+    hand_usd = _save_asset(tmp_path / "hand.usda", "/Hand", _author_hand, articulated=True)
+    adapter_usd = _save_asset(tmp_path / "adapter.usda", "/Adapter", _author_adapter, articulated=False)
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", _author_arm, articulated=True)),
+        rigid_props=PhysxRigidBodyCfg(disable_gravity=True),
+        parts={
+            "adapter": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=adapter_usd, rigid_props=PhysxRigidBodyCfg(disable_gravity=False)),
+                parent_mount="/link1/flange",
+                mount="/frames/mount",
+            ),
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=hand_usd),
+                # The attached adapter also has a flange, outside the base's mount search.
+                parent_mount="/.*/flange",
+                mount="/base_link",
+            ),
+        },
+    )
+    cfg.func("/World/Robot", cfg)
+
+    def gravity_disabled(body):
+        return sim.stage.GetPrimAtPath(f"/World/Robot/{body}").GetAttribute("physxRigidBody:disableGravity").Get()
+
+    assert gravity_disabled("link1") and gravity_disabled("hand/base_link") and gravity_disabled("hand/finger")
+    assert gravity_disabled("adapter")
+    invalid = cfg.replace(base=cfg.base.replace(physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=0.5)))
+    with pytest.raises(ValueError, match=r"AssemblyCfg\.physics_material"):
+        invalid.func("/World/Invalid", invalid)
+    assert not sim.stage.GetPrimAtPath("/World/Invalid")
+
+
+def test_spawn_assembly_masks_part_collisions(sim, tmp_path):
+    """A masked part filters collisions between each of its bodies and its parent's bodies, never other parts."""
+    adapter_usd = _save_asset(tmp_path / "adapter.usda", "/Adapter", _author_adapter, articulated=False)
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", _author_arm, articulated=True)),
+        parts={
+            "sibling": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=adapter_usd), parent_mount="/link1/flange", mount="/frames/mount"
+            ),
+            "adapter": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(usd_path=adapter_usd),
+                parent_mount="/link1/flange",
+                mount="/frames/mount",
+                mask_collisions=True,
+            ),
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=_save_asset(tmp_path / "hand.usda", "/Hand", _author_hand, articulated=True)
+                ),
+                parent="adapter",
+                parent_mount="/tool_flange",
+                mount="/base_link",
+                mask_collisions=True,
+            ),
+        },
+    )
+    cfg.func("/World/Robot", cfg)
+
+    filtered = {
+        prim.GetPath().pathString: UsdPhysics.FilteredPairsAPI(prim).GetFilteredPairsRel().GetTargets()
+        for prim in Usd.PrimRange(sim.stage.GetPrimAtPath("/World/Robot"))
+        if prim.HasAPI(UsdPhysics.FilteredPairsAPI)
+    }
+    assert filtered == {
+        "/World/Robot/base": [Sdf.Path("/World/Robot/adapter")],
+        "/World/Robot/link1": [Sdf.Path("/World/Robot/adapter")],
+        "/World/Robot/adapter": [Sdf.Path("/World/Robot/hand/base_link"), Sdf.Path("/World/Robot/hand/finger")],
+    }
+
+
+@pytest.mark.parametrize(
+    ("mount", "exception", "message"),
+    [
+        ("/marker", ValueError, "no rigid body at or above it"),
+        ("/absent", RuntimeError, r"/World/Robot/absent.*found 0: none"),
+        ("/.*/flange", RuntimeError, r"found 2: (?=.*/World/Robot/link1/flange)(?=.*/World/Robot/base/flange)"),
+    ],
+)
+def test_spawn_assembly_rejects_unusable_mount(sim, tmp_path, mount, exception, message):
+    """A mount must exist, match uniquely, and belong to a rigid body."""
+
+    def author(stage):
+        _author_arm(stage)
+        _author_frame(stage, "/Arm/base/flange")
+
+    cfg = sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=_save_asset(tmp_path / "arm.usda", "/Arm", author, articulated=True)),
+        parts={
+            "hand": sim_utils.PartCfg(
+                asset=sim_utils.UsdFileCfg(
+                    usd_path=_save_asset(tmp_path / "hand.usda", "/Hand", _author_hand, articulated=True)
+                ),
+                parent_mount=mount,
+                mount="/base_link",
+            ),
+        },
+    )
+    with pytest.raises(exception, match=message):
+        cfg.func("/World/Robot", cfg)
 
 
 @pytest.mark.parametrize("cfg_type", [sim_utils.UsdFileCfg, sim_utils.MjcfFileCfg])

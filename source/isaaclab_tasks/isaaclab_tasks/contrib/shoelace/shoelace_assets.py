@@ -77,7 +77,7 @@ def spawn_shoelace_usd(
 
 @configclass
 class ShoelaceUsdCfg(sim_utils.UsdFileCfg):
-    """Load the baked example or Franka USD with optional task material overrides."""
+    """Load an asset with task material overrides."""
 
     func: Callable = spawn_shoelace_usd
     friction_overrides: dict[str, float] = {}

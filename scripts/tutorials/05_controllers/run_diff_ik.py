@@ -89,7 +89,6 @@ class TableTopSceneCfg(InteractiveSceneCfg):
     # articulation
     if args_cli.robot == "franka_panda":
         robot = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-        robot.spawn.variants["Physics"] = "physx"
     elif args_cli.robot == "ur10":
         robot = replace(UR10_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     else:

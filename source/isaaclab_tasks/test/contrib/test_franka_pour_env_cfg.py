@@ -12,7 +12,7 @@ import torch
 import warp as wp
 
 from isaaclab.utils import update_from_dict, validate
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 from isaaclab_tasks.contrib.franka_pour import pour_env
 from isaaclab_tasks.contrib.franka_pour.geometry import SOURCE_CUP_GEOMETRY
@@ -21,7 +21,6 @@ from isaaclab_tasks.contrib.franka_pour.mdp.actions_cfg import CurriculumGripper
 from isaaclab_tasks.contrib.franka_pour.media import media_particle_count
 from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import (
     _MEDIA_FILL_RESOLUTION,
-    FRANKA_POUR_ROBOT_ASSET_ID,
     FrankaPourResetDatasetEnvCfg,
     _reset_dataset_task_contract,
     _resolve_pour_solver_tree,
@@ -129,14 +128,17 @@ def test_nested_overrides_are_authoritative_without_rebuilding_assets():
     assert _reset_dataset_task_contract(cfg) == reset_contract
 
 
-def test_reset_dataset_contract_stores_root_relative_robot_asset_path():
-    """Reset artifacts identify the robot independently of the configured asset root."""
+def test_reset_dataset_contract_stores_root_relative_robot_asset_paths():
+    """Reset artifacts identify both robot files independently of the configured asset root."""
     cfg = FrankaPourResetDatasetEnvCfg()
 
     robot_asset = _reset_dataset_task_contract(cfg)["robot_asset"]
-    assert robot_asset == "Robots/FrankaEmika/franka_panda.usda"
-    assert f"{ISAACLAB_NUCLEUS_DIR}/{robot_asset}" == FRANKA_POUR_ROBOT_ASSET_ID
-    assert cfg.scene.robot.spawn.variants == {"Physics": "mujoco", "Colliders": "convex_hulls"}
+    assert robot_asset == ("Robots/FrankaEmika/franka_panda_arm.usda", "Robots/FrankaEmika/panda_hand.usda")
+    assert cfg.scene.robot.spawn.base.usd_path == f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/{robot_asset[0]}"
+    assert cfg.scene.robot.spawn.parts["Gripper"].asset.usd_path == (
+        f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/{robot_asset[1]}"
+    )
+    assert cfg.scene.robot.spawn.base.variants == {"Physics": "mujoco", "Colliders": "convex_hulls"}
 
 
 def test_capacity_resolution_only_updates_world_dependent_solver_limits():

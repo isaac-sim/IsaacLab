@@ -12,6 +12,7 @@ __all__ = [
     "spawn_from_urdf",
     "spawn_from_usd",
     "spawn_from_usd_with_compliant_contact_material",
+    "spawn_assembly",
     "spawn_ground_plane",
     "GroundPlaneCfg",
     "MeshFileCfg",
@@ -19,6 +20,8 @@ __all__ = [
     "UrdfFileCfg",
     "UsdFileCfg",
     "UsdFileWithCompliantContactCfg",
+    "AssemblyCfg",
+    "PartCfg",
     "spawn_light",
     "CylinderLightCfg",
     "DiskLightCfg",
@@ -89,6 +92,7 @@ from .from_files import (
     spawn_from_urdf,
     spawn_from_usd,
     spawn_from_usd_with_compliant_contact_material,
+    spawn_assembly,
     spawn_ground_plane,
     GroundPlaneCfg,
     MeshFileCfg,
@@ -96,6 +100,8 @@ from .from_files import (
     UrdfFileCfg,
     UsdFileCfg,
     UsdFileWithCompliantContactCfg,
+    AssemblyCfg,
+    PartCfg,
 )
 from .lights import (
     spawn_light,

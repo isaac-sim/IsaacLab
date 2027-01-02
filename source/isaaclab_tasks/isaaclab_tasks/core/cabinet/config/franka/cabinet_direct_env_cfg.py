@@ -22,7 +22,10 @@ class FrankaCabinetDirectSceneCfg(CabinetDirectSceneCfg):
     """Direct-workflow cabinet scene configured for the Franka robot."""
 
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.base.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.parts["Gripper"].asset.variants["Physics"] = preset(
+        default="mujoco", ovphysx="physx", newton_steel="physx"
+    )
 
 
 @configclass

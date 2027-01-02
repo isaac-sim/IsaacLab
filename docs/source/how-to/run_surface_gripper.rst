@@ -30,7 +30,7 @@ toward the payload, and ``tool_offset`` locates the pads relative to the tool bo
    @configclass
    class SortingSceneCfg(InteractiveSceneCfg):
        suction = SurfaceGripperCfg(
-           prim_path="{ENV_REGEX_NS}/Robot/.*/panda_hand",
+           prim_path="{ENV_REGEX_NS}/Robot/(Gripper/)?panda_hand",
            target_prim_path="{ENV_REGEX_NS}/Parcel.*",
            tool_offset=(0.0, 0.0, 0.105),
            pad_radius=0.012,
