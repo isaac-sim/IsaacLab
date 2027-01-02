@@ -1,0 +1,1 @@
+* Fixed :meth:`~isaaclab.sensors.BaseRayCasterCamera.set_world_poses` and :meth:`~isaaclab.sensors.BaseRayCasterCamera.set_world_poses_from_view` to resolve partial ``slice`` selections instead of overwriting all environments.
