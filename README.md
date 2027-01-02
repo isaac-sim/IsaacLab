@@ -93,6 +93,7 @@ This list includes only community projects based on Isaac Lab 3.0 or later.
 * [basic-locomotion-isaaclab](https://github.com/iit-DLSLab/basic-locomotion-isaaclab): Quadruped locomotion with sim-to-sim and sim-to-real transfer.
 * [IsaacSwim](https://github.com/danyichen/IsaacSwim): Underwater robotics: hydrodynamics, buoyancy, currents, thrusters and marine sensors for any articulation.
 * [robot_lab](https://github.com/fan-ziqi/robot_lab): Locomotion tasks for quadrupeds, wheeled-legged robots, and humanoids.
+* [SO-101 Data Factory](https://github.com/rynem89/so101-data-factory): Physics-verified synthetic demonstrations for four bimanual manipulation tasks, with LeRobot v3 export, policy training recipes and closed-loop evaluation using Isaac Lab 3.1.
 
 See [Community Projects](docs/source/isaaclab/community_projects.rst)
 for how to add your project. Follow each project's documentation for its supported versions and setup.
