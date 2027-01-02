@@ -48,6 +48,14 @@ def test_export_recorded_demos(export_args, tmp_path, monkeypatch):
         video.release()
 
 
+def test_unopenable_output_reports_path(export_args, tmp_path, monkeypatch):
+    # A directory at the target path prevents even an MP4-capable backend from opening the file.
+    (tmp_path / "demo_2_table_cam.mp4").mkdir()
+    monkeypatch.setattr(sys, "argv", [*export_args, "--demo_id", "2", "--input_keys", "table_cam"])
+    with pytest.raises(RuntimeError, match=r"demo_2_table_cam\.mp4"):
+        main()
+
+
 def test_export_selected_demo(export_args, tmp_path, monkeypatch):
     keys = ["table_cam_float", "table_cam_depth"]
     monkeypatch.setattr(sys, "argv", [*export_args, "--demo_id", "10", "--input_keys", *keys])
