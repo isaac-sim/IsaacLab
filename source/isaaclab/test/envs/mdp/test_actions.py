@@ -17,6 +17,7 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
     DifferentialInverseKinematicsActionCfg,
+    EMAJointPositionToLimitsActionCfg,
     FixedTendonPositionActionCfg,
     JointEffortActionCfg,
     JointPositionActionCfg,
@@ -26,7 +27,10 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
 )
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
 from isaaclab.envs.mdp.actions.joint_actions import JointEffortAction
-from isaaclab.envs.mdp.actions.joint_actions_to_limits import JointPositionToLimitsAction
+from isaaclab.envs.mdp.actions.joint_actions_to_limits import (
+    EMAJointPositionToLimitsAction,
+    JointPositionToLimitsAction,
+)
 from isaaclab.envs.mdp.actions.task_space_actions import (
     DifferentialInverseKinematicsAction,
     OperationalSpaceControllerAction,
@@ -365,3 +369,71 @@ def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
                 expected[selected] = defaults[selected, :2]
             action.process_actions(torch.zeros(2, 2))
             torch.testing.assert_close(action.processed_actions, expected)
+
+
+@pytest.mark.parametrize(
+    "env_ids",
+    [
+        None,
+        [1],
+        [0, 2],
+        [2, 0],
+        [0, 1, 2],
+        slice(0, 2),
+        slice(0, 0),
+        [],
+        torch.tensor([0, 2]),
+        torch.empty(0, dtype=torch.long),
+    ],
+)
+def test_ema_joint_action_reset_indexes_joint_subset_for_all_env_ids(env_ids) -> None:
+    """EMA reset must load each selected environment's own joint positions for every ``env_ids`` form."""
+    num_envs = 4
+    env = _make_env(["a", "b", "c"], num_envs=num_envs)
+    robot = env.scene["robot"]
+    subset_ids = [0, 2]
+
+    def find_joints(names, *, as_proxy: bool = False, **_kwargs):
+        if names == [".*"]:
+            ids = [0, 1, 2]
+            resolved = ["a", "b", "c"]
+        else:
+            ids = subset_ids
+            resolved = ["a", "c"]
+        if as_proxy:
+            proxy = _JointIds(len(ids))
+            proxy.warp = proxy.torch = torch.tensor(ids, dtype=torch.int32)
+            return proxy, resolved
+        return ids, resolved
+
+    robot.find_joints = find_joints
+    # Distinct per-env, per-joint values so diagonal broadcasting cannot match the true joint positions.
+    joint_pos = torch.arange(num_envs * 3, dtype=torch.float32).reshape(num_envs, 3) * 0.1
+    soft_limits = torch.tensor([[[-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0]]] * num_envs, dtype=torch.float32)
+    robot.data = SimpleNamespace(
+        joint_pos=SimpleNamespace(torch=joint_pos),
+        soft_joint_pos_limits=SimpleNamespace(torch=soft_limits),
+    )
+    cfg = EMAJointPositionToLimitsActionCfg(
+        asset_name="robot", joint_names=["a", "c"], alpha=0.5, rescale_to_limits=False
+    )
+    action = cfg.class_type(cfg, env)
+
+    # Seed prior EMA state with a sentinel to verify unselected environments stay untouched.
+    action.process_actions(torch.full((num_envs, 2), 0.8))
+    prev_before = action._prev_applied_actions.clone()
+
+    action.reset(env_ids)
+
+    expected_prev = prev_before.clone()
+    if env_ids is None:
+        expected_prev[:] = joint_pos[:, subset_ids]
+    elif isinstance(env_ids, (slice, torch.Tensor)):
+        expected_prev[env_ids] = joint_pos[env_ids][:, subset_ids]
+    else:
+        for idx in env_ids:
+            expected_prev[idx] = joint_pos[idx, subset_ids]
+
+    action.process_actions(torch.zeros(num_envs, 2))
+    torch.testing.assert_close(action.processed_actions, 0.5 * expected_prev)
+    assert isinstance(action, EMAJointPositionToLimitsAction)
