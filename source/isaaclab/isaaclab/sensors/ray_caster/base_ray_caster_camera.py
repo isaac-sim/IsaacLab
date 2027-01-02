@@ -186,30 +186,44 @@ class BaseRayCasterCamera(BaseRayCaster):
                 Defaults to None, in which case the camera position in not changed.
             orientations: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
                 Defaults to None, in which case the camera orientation in not changed.
-            env_ids: Sensor indices to manipulate (sequence, slice, tensor, or warp array).
-                Defaults to None, which means all sensor indices.
+            env_ids: Sensor indices to update, in selection order. Row ``i`` of ``positions`` and
+                ``orientations`` is applied to the ``i``-th selected sensor index. Defaults to None,
+                which updates all sensors.
             convention: The convention in which the poses are fed. Defaults to "ros".
         """
         # resolve env_ids for compact source arrays and env mask for output refresh
-        if env_ids is None or env_ids == slice(None):
+        if env_ids is None or (isinstance(env_ids, slice) and env_ids == slice(None)):
             env_ids_wp = self._empty_env_ids_wp
             env_mask = self._ALL_ENV_MASK
             count = self._num_envs
             use_env_ids = False
         else:
             if isinstance(env_ids, slice):
-                self._target_env_ids_torch = torch.arange(self._num_envs, dtype=torch.int32, device=self._device)[
-                    env_ids
-                ]
-            elif isinstance(env_ids, wp.array):
-                self._target_env_ids_torch = wp.to_torch(env_ids).to(device=self._device, dtype=torch.int32).reshape(-1)
-            else:
-                self._target_env_ids_torch = torch.as_tensor(env_ids, dtype=torch.int32, device=self._device).reshape(
-                    -1
+                self._target_env_ids_torch = torch.arange(
+                    *env_ids.indices(self._num_envs), dtype=torch.int32, device=self._device
                 )
-            env_ids_wp = wp.from_torch(self._target_env_ids_torch, dtype=wp.int32)
+                env_ids_wp = wp.from_torch(self._target_env_ids_torch, dtype=wp.int32)
+                count = self._target_env_ids_torch.numel()
+            elif (
+                isinstance(env_ids, wp.array)
+                and env_ids.dtype == wp.int32
+                and env_ids.ndim == 1
+                and env_ids.device == wp.get_device(self._device)
+            ):
+                env_ids_wp = env_ids
+                count = env_ids_wp.shape[0]
+            else:
+                if isinstance(env_ids, wp.array):
+                    self._target_env_ids_torch = (
+                        wp.to_torch(env_ids).to(device=self._device, dtype=torch.int32).reshape(-1)
+                    )
+                else:
+                    self._target_env_ids_torch = torch.as_tensor(
+                        env_ids, dtype=torch.int32, device=self._device
+                    ).reshape(-1)
+                env_ids_wp = wp.from_torch(self._target_env_ids_torch, dtype=wp.int32)
+                count = self._target_env_ids_torch.numel()
             env_mask = self._resolve_indices_and_mask(env_ids_wp)
-            count = self._target_env_ids_torch.numel()
             use_env_ids = True
 
         target_positions_wp = self._offset_pos_wp
@@ -275,8 +289,9 @@ class BaseRayCasterCamera(BaseRayCaster):
         Args:
             eyes: The positions of the camera's eye. Shape is (N, 3).
             targets: The target locations to look at. Shape is (N, 3).
-            env_ids: Sensor indices to manipulate (sequence, slice, tensor, or warp array).
-                Defaults to None, which means all sensor indices.
+            env_ids: Sensor indices to update, in selection order. Row ``i`` of ``eyes`` and
+                ``targets`` is applied to the ``i``-th selected sensor index. Defaults to None,
+                which updates all sensors.
 
         Raises:
             ValueError: If the stage up-axis is not "Y" or "Z".
