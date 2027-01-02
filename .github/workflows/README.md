@@ -42,9 +42,22 @@ status-check rules that reference them.
 - Newton and OvPhysX/OVRTX suites run directly. The external Isaac Sim pipeline can select the
   `pytest.mark.isaacsim_ci` subset with `ISAACSIM_CI_SHORT`.
 - Linux package, multi-GPU and ARM tests use `Dockerfile.base`. On DGX Spark, `arm_ci` and the Cartpole smoke tests share one locally built ARM64 image.
-- `Build cuRobo Docker Image` uses the same Ubuntu parent and compiles cuRobo against the locked Torch wheels. `test-curobo` runs the Newton-backed Franka planner suite (`test_curobo_planner_franka.py`) in that image.
-- Two `isaaclab_tasks` runners split the package files. The third runs the memory-intensive contributed pick-and-place scenes. `test-contrib-environments` covers the remaining contributed tasks, video recording and G1 LeRobot conversion. All four use `continue-on-error: true`. MP4 conversion stays in a blocking job.
-- `isaaclab_assets` runs the small packages, including RL and MP4 conversion. `isaaclab_newton` also runs the visualizer, rendering architecture and golden-image helper tests. Each file runs in its own process. Required package checks report the result of their combined job.
+- `Build cuRobo Docker Image` uses the same Ubuntu parent and compiles cuRobo against the locked Torch wheels. On pull requests the same runner then runs the Newton-backed Franka planner suite (`test_curobo_planner_franka.py`).
+- Each GPU job spends about 90 seconds pulling the image and restoring caches, so suites share a runner unless the combined job would take much longer than the others:
+
+  | Job | Tests | Also reports |
+  | --- | --- | --- |
+  | `isaaclab (core) [1/3]` | `isaaclab` and `scripts` | `isaaclab (core) [2/3]`, `isaaclab (core) [3/3]` |
+  | `isaaclab_tasks [1/3]` | Core and experimental tasks | `isaaclab_tasks [2/3]` |
+  | `test-contrib-environments` | Contributed tasks, video recording and G1 LeRobot conversion | `isaaclab_tasks [3/3]` |
+  | `isaaclab_assets` | Small packages, MP4 conversion and headless demos | `standalone demos (headless, non-Kit)` and the small package checks |
+  | `isaaclab_newton` | Newton, neural, visualizer and golden-image helper tests | `isaaclab_visualizers` |
+  | `isaaclab_ov` | OvPhysX, OVRTX and rendering correctness | `rendering-correctness-kitless (legacy)` |
+  | `Multi-GPU tests` | Device shards, training smoke and split rendering | `Multi-GPU unit tests`, `Multi-GPU training smoke (kit-less)` |
+
+- The names in the last column, and `test-curobo`, are required by repository ruleset `16056339`. Their jobs start a runner only to fail when the combined job fails. Otherwise they are skipped, which counts as passing. Remove a job here once its name leaves the ruleset.
+- The two task jobs use `continue-on-error: true`, so only their own checks turn red when they fail. They limit concurrent simulations, to six in `isaaclab_tasks [1/3]` and three in `test-contrib-environments`, because more exhaust the memory of a 32 GB GPU.
+- Each test file runs in its own process.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` test job, test-subset, and OVRTX cache names remain until follow-up cleanup changes.
 - `base-docker.yml` reuses a clean FFmpeg/libav report only for the same image, scanner, decoder and rules. Trivy caches layer analysis separately. Relevant pushes to `main` populate both caches for subsequent PRs.

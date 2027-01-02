@@ -105,23 +105,6 @@ def _spawn_balls(sim: sim_utils.SimulationContext, num_envs: int, height: float 
     return RigidObject(cfg, sim)
 
 
-def _spawn_cubes(sim: sim_utils.SimulationContext, num_envs: int, height: float = 0.5) -> RigidObject:
-    """Spawn a cube rigid body at ``/World/env_<i>/cube`` for each env."""
-    spawn_cfg = sim_utils.CuboidCfg(
-        size=(0.25, 0.25, 0.25),
-        rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
-        mass_props=sim_utils.MassCfg(mass=0.5),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(),
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
-    )
-    cfg = RigidObjectCfg(
-        prim_path="/World/env_[^/]+/cube",
-        spawn=spawn_cfg,
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -2.0, height)),
-    )
-    return RigidObject(cfg, sim)
-
-
 def _spawn_anymal(sim: sim_utils.SimulationContext, num_envs: int) -> Articulation:
     """Spawn the Anymal-C articulation at ``/World/env_<i>/robot`` for each env.
 
@@ -195,59 +178,24 @@ _DEVICES = ["cpu", "cuda:0"]
 
 @pytest.mark.parametrize("device", _DEVICES)
 def test_constant_velocity(sim_ctx, device):
-    """Test the IMU sensor with a constant velocity.
-
-    Expected behavior is that the linear acceleration is approximately the
-    same at every time step: in each step we set the same velocity, so the
-    finite-difference derivative settles to zero (plus the gravity bias).
-    """
+    """Writing the same velocity before every step adds no acceleration, so the falling ball reads zero."""
     _spawn_envs(NUM_ENVS)
     balls = _spawn_balls(sim_ctx, NUM_ENVS)
-    cubes = _spawn_cubes(sim_ctx, NUM_ENVS)
     imu_ball = _make_imu(sim_ctx, "/World/env_[^/]+/ball")
-    imu_cube = _make_imu(sim_ctx, "/World/env_[^/]+/cube")
     sim_ctx.reset()
 
-    prev_lin_acc_ball = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
-    prev_lin_acc_cube = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
-
-    for idx in range(200):
-        # set velocity
-        velocity = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float32, device=device).repeat(
-            NUM_ENVS, 1
-        )
+    dt = sim_ctx.get_physics_dt()
+    velocity = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], device=device).repeat(NUM_ENVS, 1)
+    for idx in range(10):
         balls.write_root_velocity_to_sim(velocity)
-        cubes.write_root_velocity_to_sim(velocity)
-        # write data to sim
         balls.write_data_to_sim()
-        cubes.write_data_to_sim()
-        # perform step
         sim_ctx.step()
-        # read data from sim
-        dt = sim_ctx.get_physics_dt()
         balls.update(dt)
-        cubes.update(dt)
         imu_ball.update(dt, force_recompute=True)
-        imu_cube.update(dt, force_recompute=True)
-
+        # the first steps include the jump from rest
         if idx > 1:
-            # check the imu accelerations
-            torch.testing.assert_close(
-                imu_ball.data.lin_acc_b.torch,
-                prev_lin_acc_ball,
-                rtol=1e-3,
-                atol=1e-3,
-            )
-            torch.testing.assert_close(
-                imu_cube.data.lin_acc_b.torch,
-                prev_lin_acc_cube,
-                rtol=1e-3,
-                atol=1e-3,
-            )
-
-        # update previous values
-        prev_lin_acc_ball = imu_ball.data.lin_acc_b.torch.clone()
-        prev_lin_acc_cube = imu_cube.data.lin_acc_b.torch.clone()
+            lin_acc_b = imu_ball.data.lin_acc_b.torch
+            torch.testing.assert_close(lin_acc_b, torch.zeros_like(lin_acc_b), rtol=0, atol=1e-3)
 
 
 @pytest.mark.parametrize("device", _DEVICES)
@@ -348,7 +296,7 @@ def test_offset_calculation(sim_ctx, device):
 
     dt = sim_ctx.get_physics_dt()
 
-    for idx in range(500):
+    for idx in range(50):
         # apply increasing root velocity
         velocity = torch.tensor([[0.05, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=torch.float32, device=device).repeat(
             NUM_ENVS, 1

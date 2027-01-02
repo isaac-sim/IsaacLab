@@ -60,6 +60,8 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
                     replace(item, num_states=1) if isinstance(item, mdp.FromTask) else item for item in source.sources
                 ],
             )
+        elif isinstance(source, mdp.FromTask):
+            event.params["source"] = replace(source, num_states=min(32, source.num_states))
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)

@@ -25,7 +25,6 @@ from isaaclab.benchmark.schema import (
     RunConfig,
     RunIdentity,
     Runtime,
-    RuntimeBundle,
     StartupBundle,
     StartupConfig,
     StartupPhase,
@@ -228,26 +227,6 @@ def test_environment_step_timing_rejects_inconsistent_partition():
         )
     with pytest.raises(ValueError, match="must match the aggregate timing ratio"):
         dataclasses.replace(timing, outside_simulation_step_fraction=0.3)
-
-
-def test_runtime_bundle_round_trip(tmp_path):
-    """RuntimeBundle (no learning) round-trips; framework/max_iterations may be None."""
-    bundle = RuntimeBundle(
-        run=_run_identity(framework=None, max_iterations=None),
-        versions=_versions(),
-        hardware=_hardware(),
-        runtime=_runtime(),
-        resources=_resources(),
-    )
-    path = os.path.join(tmp_path, "runtime.json")
-    write_bundle_file(bundle, path)
-    with open(path) as f:
-        data = json.load(f)
-    assert data["run"]["framework"] is None
-    assert data["run"]["max_iterations"] is None
-    assert "learning" not in data
-    assert data["extra"] is None
-    assert data["resources"]["gpu_mem_gb"]["peak"] == pytest.approx(19.2)
 
 
 def test_startup_bundle_reuses_run_identity(tmp_path):

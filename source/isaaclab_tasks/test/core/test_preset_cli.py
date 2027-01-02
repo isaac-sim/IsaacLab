@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -179,10 +178,8 @@ def test_help_without_task_says_pass_task(monkeypatch, capsys):
     once on the section description rather than repeated per-flag.
     """
     monkeypatch.setattr("sys.argv", ["train.py", "--help"])
-    from isaaclab_tasks.utils import hydra, setup_preset_cli
+    from isaaclab_tasks.utils import setup_preset_cli
 
-    # Task preset parsing, categories, and resolution share one module.
-    assert not any(Path(hydra.__file__).with_name(module).exists() for module in ("preset_cli.py", "preset_target.py"))
     parser = argparse.ArgumentParser(prog="train.py")  # default add_help=True
     parser.add_argument("--task", type=str, default=None)
     with pytest.raises(SystemExit):

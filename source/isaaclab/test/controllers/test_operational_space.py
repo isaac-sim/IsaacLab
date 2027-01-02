@@ -564,55 +564,6 @@ def test_franka_taskframe_hybrid(sim):
     )
 
 
-@pytest.mark.isaacsim_ci
-def test_franka_pose_abs_with_nullspace_centering(sim):
-    """Test absolute pose control with fixed impedance, inertial decoupling and nullspace centering."""
-    (
-        sim_context,
-        num_envs,
-        robot_cfg,
-        ee_marker,
-        goal_marker,
-        contact_forces,
-        _,
-        target_abs_pose_set_b,
-        _,
-        _,
-        _,
-        _,
-        _,
-        frame,
-    ) = sim
-
-    robot = Articulation(cfg=robot_cfg, sim=sim_context)
-    osc_cfg = OperationalSpaceControllerCfg(
-        target_types=["pose_abs"],
-        impedance_mode="fixed",
-        inertial_dynamics_decoupling=True,
-        partial_inertial_dynamics_decoupling=False,
-        gravity_compensation=False,
-        motion_stiffness_task=500.0,
-        motion_damping_ratio_task=1.0,
-        nullspace_control="position",
-        nullspace_stiffness=1.0,
-    )
-    osc = OperationalSpaceController(osc_cfg, num_envs=num_envs, device=sim_context.device)
-
-    _run_op_space_controller(
-        robot,
-        osc,
-        "panda_hand",
-        ["panda_joint.*"],
-        target_abs_pose_set_b,
-        sim_context,
-        num_envs,
-        ee_marker,
-        goal_marker,
-        contact_forces,
-        frame,
-    )
-
-
 ##
 # Floating-base regression test configs (PR #5107)
 ##

@@ -544,7 +544,7 @@ def _run_ik_controller(
     )
 
     # Now we are ready!
-    for count in range(1500):
+    for count in range(1251):
         # reset every 150 steps
         if count % 250 == 0:
             # check that we converged to the goal

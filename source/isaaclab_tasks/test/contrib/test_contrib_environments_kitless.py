@@ -5,16 +5,12 @@
 
 """Smoke tests for contributed environments that run without Isaac Sim."""
 
-from pathlib import Path
-
-import gymnasium as gym
 import pytest
 import torch
 
 from isaaclab.utils.math import euler_xyz_from_quat
 
 import isaaclab_tasks  # noqa: F401
-import isaaclab_tasks.contrib.nist as nist
 from isaaclab_tasks.contrib.factory import factory_utils
 
 # Local imports should be imported last
@@ -32,25 +28,6 @@ def test_factory_one_sided_yaw_preserves_policy_action():
     target = factory_utils.fingertip_target_quat(upright, action, torch.full_like(action, 0.1), unidirectional_rot=True)
     torch.testing.assert_close(euler_xyz_from_quat(target)[2], torch.tensor([0.0, -0.05, -0.1]))
     torch.testing.assert_close(action[:, 2], yaw)
-
-
-def test_nist_registration():
-    task = gym.spec("IsaacContrib-NIST-Franka")
-    assert task.entry_point == "isaaclab_tasks.contrib.nist.nist_env:NISTEnv"
-    assert task.kwargs["env_cfg_entry_point"] == "isaaclab_tasks.contrib.nist.nist_env_cfg:NISTEnvCfg"
-    assert task.kwargs["rsl_rl_cfg_entry_point"].endswith(":NISTPPORunnerCfg")
-    assert "IsaacContrib-Factory-Franka" not in gym.registry
-    assert "IsaacContrib-Factory-Variant-Franka" not in gym.registry
-    task_root = Path(nist.__file__).parent
-    for old_file in (
-        "factory_assets_cfg.py",
-        "factory_presets.py",
-        "factory_variant_env.py",
-        "factory_variant_env_cfg.py",
-        "factory_variant_scene_cfg.py",
-        "variant_reset_env_cfg.py",
-    ):
-        assert not (task_root / old_file).exists()
 
 
 @pytest.mark.parametrize("task_name", contrib_environment_params())

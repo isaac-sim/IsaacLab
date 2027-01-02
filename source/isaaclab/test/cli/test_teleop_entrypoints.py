@@ -42,7 +42,7 @@ TELEOP_ENTRYPOINTS = {
 
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())
 def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root: Path, command, script_parts):
-    """Every teleop workflow accepts the task preset selectors documented for teleoperation."""
+    """Every teleop workflow lists the task preset selectors, and the live and recording ones also list OVXR."""
     script = source_checkout_root.joinpath(*script_parts)
 
     result = subprocess.run(
@@ -58,6 +58,9 @@ def test_teleop_workflow_help_exposes_task_preset_selectors(source_checkout_root
     assert "physics=NAME" in result.stdout
     assert "renderer=NAME" in result.stdout
     assert "presets=NAME[,NAME,...]" in result.stdout
+    if command in ("run", "record"):
+        assert re.search(r"^\s+--ovxr(?:\s|$)", result.stdout, re.MULTILINE)
+        assert "--ovxr_camera_feed" in result.stdout
 
 
 @pytest.mark.parametrize(("command", "script_parts"), TELEOP_WORKFLOWS.items())

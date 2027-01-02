@@ -34,6 +34,13 @@ _COVERED_TASK_PREFIXES = (
     "IsaacContrib-VLA-",
 )
 
+_SLOWEST_TASKS = (
+    "IsaacContrib-TableTop-",
+    "IsaacContrib-Pick-And-Place-Apple-",
+    "IsaacContrib-Assemble-Trocar-",
+)
+"""Task ID prefixes that start first, so that no long task is left running alone at the end."""
+
 
 def _skip_reason(task_name: str) -> str | None:
     """Return the documented reason for skipping a contributed environment."""
@@ -82,7 +89,7 @@ def contrib_environment_params() -> list:
         if (skip_reason := _skip_reason(task_name)) is not None:
             marks = (*marks, pytest.mark.skip(reason=skip_reason))
         params.append(pytest.param(task_name, id=task_name, marks=marks))
-    return params
+    return sorted(params, key=lambda param: not param.id.startswith(_SLOWEST_TASKS))
 
 
 def num_envs(task_name: str) -> int:

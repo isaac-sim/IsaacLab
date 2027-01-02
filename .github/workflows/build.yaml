@@ -230,16 +230,19 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
 
+  # Builds the cuRobo image and tests it on the same runner. Pushes only build, so PRs find the image ready.
   build-curobo:
     permissions:
       contents: read
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
     needs: [changes, config]
-    # Also runs on push so PRs find the cuRobo deps image already built.
     if: >-
       needs.changes.outputs.activated == 'true' &&
       needs.changes.outputs.should_run == 'true'
+    outputs:
+      tests: ${{ steps.tests.outcome }}
     steps:
     - *checkout-with-lfs
 
@@ -249,12 +252,162 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
         dockerfile-path: docker/Dockerfile.curobo
 
+    - name: Run cuRobo tests
+      id: tests
+      if: github.event_name != 'push'
+      # Reported by test-curobo, so a planner failure is not shown as a build failure.
+      continue-on-error: true
+      uses: ./.github/actions/run-package-tests
+      with:
+        image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
+        dockerfile-path: docker/Dockerfile.curobo
+        include-files: "test_curobo_planner_franka.py"
+        warp-cache: restore
+        test-jobs: "1"
+        result-file: test-curobo-report.xml
+        container-name: isaac-lab-curobo-test
+
+    - name: Verify cuRobo runtime user is non-root
+      if: github.event_name != 'push'
+      shell: bash
+      run: |
+        set -euo pipefail
+        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}-curobo" \
+          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
+        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
+        echo "cuRobo runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
+        if [ "${runtime_uid}" = "0" ]; then
+          echo "::error::cuRobo Docker image must not run as root by default."
+          exit 1
+        fi
+
+  # Required check names whose tests run in a combined job. Each starts a runner only to fail when that
+  # job fails or is cancelled. Otherwise it is skipped, which GitHub counts as passing.
+  test-curobo:
+    name: test-curobo
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    needs: [build-curobo]
+    if: always() && needs.build-curobo.outputs.tests == 'failure'
+    steps: &combined-check-failed
+    - run: |
+        echo '::error::The combined job that runs these tests did not pass.'
+        exit 1
+
+  test-isaaclab-core-2:
+    name: isaaclab (core) [2/3]
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-core]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-core.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-core-3:
+    name: isaaclab (core) [3/3]
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-core]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-core.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-tasks-2:
+    name: isaaclab_tasks [2/3]
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-tasks]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-tasks.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-tasks-3:
+    name: isaaclab_tasks [3/3]
+    runs-on: ubuntu-latest
+    needs: [test-contrib-environments]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-contrib-environments.result)
+    steps: *combined-check-failed
+
+  test-standalone-demos-non-kit:
+    name: standalone demos (headless, non-Kit)
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-mimic:
+    name: isaaclab_mimic
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-experimental:
+    name: isaaclab_experimental
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-contrib:
+    name: isaaclab_contrib
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-teleop:
+    name: isaaclab_teleop
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-rl:
+    name: isaaclab_rl
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-assets]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-assets.result)
+    steps: *combined-check-failed
+
+  test-isaaclab-visualizers:
+    name: isaaclab_visualizers
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-newton]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-newton.result)
+    steps: *combined-check-failed
+
+  test-rendering-correctness-kitless-legacy:
+    name: "rendering-correctness-kitless (legacy)"
+    runs-on: ubuntu-latest
+    needs: [test-isaaclab-ov]
+    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-isaaclab-ov.result)
+    steps: *combined-check-failed
+
+  # Temporary skipped stubs until removed from repository ruleset 16056339.
+  test-standalone-demos-kit:
+    permissions:
+      contents: read
+    name: standalone demos (headless, Kit)
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+    - run: "true"
+
+  test-isaaclab-isaacsim:
+    name: isaaclab_physx
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+    - run: "true"
+
+  test-rendering-correctness:
+    permissions:
+      contents: read
+    name: "rendering-correctness"
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+    - run: "true"
+
   test-contrib-environments:
     permissions:
       contents: read
     name: test-contrib-environments
-    env: &contrib-split
-      PICK_PLACE: test_contrib_environments_kitless and PickPlace
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     continue-on-error: true
@@ -271,14 +424,13 @@ jobs:
           test_contrib_environments_kitless.py,
           test_video_recording.py,
           test_convert_dataset.py
-        test-k-expr: not (${{ env.PICK_PLACE }})
         extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
+        # More concurrent pick-and-place scenes exhaust the memory of a 32 GB GPU.
+        test-jobs: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
         container-name: isaac-lab-contrib-environments-test
 
-  # Two runners share the package files. The third runs the large pick-and-place scenes,
-  # which would otherwise hold up the rest of the contributed tasks or exhaust GPU memory.
   test-isaaclab-tasks:
     permissions:
       contents: read
@@ -290,58 +442,18 @@ jobs:
     if: >-
       github.event_name != 'push' &&
       needs.build.result == 'success'
-    env: {SHARD_INDEX: "0", SHARD_CONTAINER: isaac-lab-tasks-1-test}
-    steps: &tasks-shard
+    steps:
     - *checkout-with-lfs
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
-        shard-index: ${{ env.SHARD_INDEX }}
-        shard-count: "2"
-        test-jobs: "8"
+        # More concurrent simulations exhaust the memory of a 32 GB GPU.
+        test-jobs: "6"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        container-name: ${{ env.SHARD_CONTAINER }}
-
-  test-isaaclab-tasks-2:
-    permissions:
-      contents: read
-    name: isaaclab_tasks [2/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    env: {SHARD_INDEX: "1", SHARD_CONTAINER: isaac-lab-tasks-2-test}
-    steps: *tasks-shard
-
-  test-isaaclab-tasks-3:
-    permissions:
-      contents: read
-    name: isaaclab_tasks [3/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    env: *contrib-split
-    steps:
-    - *checkout-with-lfs
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        include-files: test_contrib_environments_kitless.py
-        test-k-expr: ${{ env.PICK_PLACE }}
-        test-jobs: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        container-name: isaac-lab-tasks-3-test
+        container-name: isaac-lab-tasks-test
 
   test-isaaclab-core:
     permissions:
@@ -353,84 +465,18 @@ jobs:
     if: >-
       github.event_name != 'push' &&
       needs.build.result == 'success'
-    env: {SHARD_INDEX: "0", SHARD_CONTAINER: isaac-lab-core-1-test}
-    steps: &core-shard
+    steps:
     - *checkout-with-lfs
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         exclude-pattern: "isaaclab_,test_convert_dataset.py,test_mp4_to_hdf5.py,test_hdf5_to_mp4.py"
-        shard-index: ${{ env.SHARD_INDEX }}
-        shard-count: "3"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        container-name: ${{ env.SHARD_CONTAINER }}
-
-  test-isaaclab-core-2:
-    permissions:
-      contents: read
-    name: isaaclab (core) [2/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    env: {SHARD_INDEX: "1", SHARD_CONTAINER: isaac-lab-core-2-test}
-    steps: *core-shard
-
-  test-isaaclab-core-3:
-    permissions:
-      contents: read
-    name: isaaclab (core) [3/3]
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    env: {SHARD_INDEX: "2", SHARD_CONTAINER: isaac-lab-core-3-test}
-    steps: *core-shard
-
-  # Temporary skipped stub until removed from repository ruleset 16056339.
-  test-standalone-demos-kit:
-    permissions:
-      contents: read
-    name: standalone demos (headless, Kit)
-    runs-on: ubuntu-latest
-    if: false
-    steps:
-    - run: "true"
-
-  test-standalone-demos-non-kit:
-    permissions:
-      contents: read
-    name: standalone demos (headless, non-Kit)
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 180
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - *checkout-with-lfs
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        include-files: "test_standalone_scripts.py"
         test-jobs: "8"
-        standalone-script-scope: "demos"
-        standalone-script-visualizer: "default"
-        test-k-expr: >-
-          (test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor))
-          or test_ppisp_camera_saves_processed_images or multi_mesh_raycaster_camera
         warp-cache: restore
         ovrtx-shader-cache: restore
-        result-file: "test-standalone-demos-non-kit-report.xml"
-        container-name: isaac-lab-standalone-demos-non-kit-test
-        omni-github-test-type: standalone-demo
+        container-name: isaac-lab-core-test
 
-  # Share one image pull and worker budget across small suites. Each file still runs in its own process.
+  # Small packages and the headless demo launches. Each file still runs in its own process.
   test-isaaclab-assets:
     permissions:
       contents: read
@@ -448,54 +494,21 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: >-
           isaaclab_assets,isaaclab_contrib,isaaclab_teleop,isaaclab_mimic,isaaclab_experimental,isaaclab_fovi,
-          isaaclab_rl,test_mp4_to_hdf5.py,test_hdf5_to_mp4.py
+          isaaclab_rl,test_mp4_to_hdf5.py,test_hdf5_to_mp4.py,test_standalone_scripts.py
+        standalone-script-scope: "demos"
+        standalone-script-visualizer: "default"
+        # The core job runs the remaining test_standalone_scripts.py cases.
+        test-k-expr: >-
+          not test_standalone_scripts
+          or (test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor))
+          or test_ppisp_camera_saves_processed_images or multi_mesh_raycaster_camera
         extra-pip-packages: "torchrl>=0.13"
         # Only the MP4 conversion checks need OpenCV with video codecs.
         overlay-packages: "opencv-python-headless==4.13.0.90"
+        test-jobs: "8"
         warp-cache: restore
         ovrtx-shader-cache: restore
         container-name: isaac-lab-assets-test
-
-  # Preserve the required package check names without provisioning GPU runners.
-  # A failed or cancelled combined suite must fail each dependent check too.
-  test-isaaclab-mimic:
-    name: isaaclab_mimic
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps: &combined-package-check
-    - name: Check combined package tests
-      env:
-        RESULT: ${{ join(needs.*.result) }}
-      run: test "$RESULT" = success
-
-  test-isaaclab-experimental:
-    name: isaaclab_experimental
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps: *combined-package-check
-
-  test-isaaclab-contrib:
-    name: isaaclab_contrib
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps: *combined-package-check
-
-  test-isaaclab-teleop:
-    name: isaaclab_teleop
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps: *combined-package-check
-
-  test-isaaclab-rl:
-    name: isaaclab_rl
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-assets]
-    if: always() && needs.test-isaaclab-assets.result != 'skipped'
-    steps: *combined-package-check
 
   test-isaaclab-newton:
     permissions:
@@ -520,21 +533,7 @@ jobs:
         ovrtx-shader-cache: restore
         container-name: isaac-lab-newton-test
 
-  test-isaaclab-visualizers:
-    name: isaaclab_visualizers
-    runs-on: ubuntu-latest
-    needs: [test-isaaclab-newton]
-    if: always() && needs.test-isaaclab-newton.result != 'skipped'
-    steps: *combined-package-check
-
-  # Temporary skipped stub until removed from repository ruleset 16056339.
-  test-isaaclab-isaacsim:
-    name: isaaclab_physx
-    runs-on: ubuntu-latest
-    if: false
-    steps:
-    - run: "true"
-
+  # Pushes run only the post-merge rendering subset.
   test-isaaclab-ov:
     permissions:
       contents: read
@@ -542,19 +541,24 @@ jobs:
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
     needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
+    if: needs.build.result == 'success'
     env:
+      # Fail rather than skip the Newton OptiX golden test when OptiX is not importable.
+      ISAACLAB_TEST_REQUIRE_OPTIX: "1"
       USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
     steps:
     - *checkout-with-lfs
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        filter-pattern: "isaaclab_ov"
+        filter-pattern: "isaaclab_ov,test_rendering_kitless"
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
+        # The ovstage rendering cases have their own job.
+        test-k-expr: not (test_rendering_kitless and ovstage)
+        test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
+        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
+        test-jobs: "8"
         warp-cache: restore
         ovrtx-shader-cache: restore
         container-name: isaac-lab-ov-test
@@ -572,86 +576,6 @@ jobs:
           echo "::error::Base Docker image must not run as root by default."
           exit 1
         fi
-
-  test-curobo:
-    permissions:
-      contents: read
-    name: test-curobo
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 120
-    continue-on-error: true
-    needs: [build-curobo, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build-curobo.result == 'success'
-    steps:
-    - *checkout-with-lfs
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        dockerfile-path: docker/Dockerfile.curobo
-        include-files: "test_curobo_planner_franka.py"
-        warp-cache: restore
-        test-jobs: "1"
-        container-name: isaac-lab-curobo-test
-
-    - name: Verify cuRobo runtime user is non-root
-      shell: bash
-      run: |
-        set -euo pipefail
-        runtime_identity="$(docker run --rm --entrypoint bash "${{ needs.config.outputs.ci_image_tag }}-curobo" \
-          -lc 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
-        read -r runtime_uid runtime_gid runtime_user <<< "${runtime_identity}"
-        echo "cuRobo runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
-        if [ "${runtime_uid}" = "0" ]; then
-          echo "::error::cuRobo Docker image must not run as root by default."
-          exit 1
-        fi
-
-  # Temporary skipped stub until removed from repository ruleset 16056339.
-  test-rendering-correctness:
-    permissions:
-      contents: read
-    name: "rendering-correctness"
-    runs-on: ubuntu-latest
-    if: false
-    steps:
-    - run: "true"
-
-  # Separate jobs preserve the required legacy check name when skipped and let ovstage use its own trigger.
-  test-rendering-correctness-kitless-legacy:
-    permissions:
-      contents: read
-    name: "rendering-correctness-kitless (legacy)"
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 120
-    continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
-    needs: [build, config]
-    if: needs.build.result == 'success'
-    env:
-      # Fail rather than skip the Newton OptiX golden test when OptiX is not importable.
-      ISAACLAB_TEST_REQUIRE_OPTIX: "1"
-      USE_OVPHYSX_WHEELHOUSE: ${{ needs.config.outputs.ovphysx_wheelhouse_image != '' && ((github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)) }}
-    steps:
-    - *checkout-with-lfs
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        filter-pattern: "isaaclab"
-        wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
-        wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
-        include-files: >-
-          test_rendering_kitless_newton_newton_warp.py,
-          test_rendering_kitless_newton_ovrtx.py,
-          test_rendering_kitless_ovphysx_newton_warp.py,
-          test_rendering_kitless_ovphysx_ovrtx.py
-        test-k-expr: legacy
-        test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
-        test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
-        ovrtx-shader-cache: restore
-        warp-cache: restore
-        container-name: "isaac-lab-rendering-correctness-kitless-legacy-test"
-        omni-github-test-type: "rendering-correctness-kitless-legacy"
 
   # Post-merge by default; pull requests opt in per run with ``run-ci ovstage``.
   test-rendering-correctness-kitless-ovstage:

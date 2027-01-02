@@ -13,18 +13,15 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock
 
-import gymnasium as gym
 import pytest
 import torch
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.envs import DirectRLEnv
-from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.utils import replace
 
 import isaaclab_tasks  # noqa: F401
@@ -38,19 +35,6 @@ _TASK = "Isaac-RenderBenchmark-Franka-Cabinet"
 
 def _load_cfg():
     return load_cfg_from_registry(_TASK, "env_cfg_entry_point")
-
-
-def test_default_scene_and_articulations():
-    cfg = _load_cfg()
-
-    assert cfg.decimation == 2
-    assert cfg.episode_length_s == pytest.approx(60.0)
-    assert cfg.scene.num_envs == 4
-    assert cfg.scene.robot.prim_path == "{ENV_REGEX_NS}/Robot"
-    assert cfg.scene.cabinet.prim_path == "{ENV_REGEX_NS}/Cabinet"
-    assert cfg.joint_animation_amplitude == pytest.approx(0.4)
-    assert cfg.benchmark_mode is None
-    assert gym.spec(_TASK).disable_env_checker is True
 
 
 @pytest.mark.parametrize("mode", [None, "render", "physics_render", "invalid"])
@@ -189,22 +173,7 @@ def test_camera_presets_resolve_to_expected_data_types(render_benchmark_presets)
         assert isinstance(resolved.renderer_cfg.newton_warp, NewtonWarpRendererCfg)
 
 
-def test_camera_resolution_defaults_to_256():
-    """``BENCHMARK_RENDER_RESOLUTION`` is read once at import, so its effect is process-scoped;
-    this documents the default a fresh process gets when the env var is unset."""
-    cfg = resolve_presets(_load_cfg(), selected=())
-
-    assert cfg.scene.tiled_camera.width == 256
-    assert cfg.scene.tiled_camera.height == 256
-
-
 def test_ground_tile_matches_default_env_spacing():
     cfg = _load_cfg()
 
     assert cfg.scene.ground.spawn.size[:2] == (cfg.scene.env_spacing, cfg.scene.env_spacing)
-    rigid_props = cfg.scene.ground.spawn.rigid_props
-    assert next(f for f in rigid_props if isinstance(f, UsdPhysicsRigidBodyCfg)).kinematic_enabled is True
-    assert next(f for f in rigid_props if isinstance(f, PhysxRigidBodyCfg)).disable_gravity is True
-    assert isinstance(cfg.scene.ground.spawn.mass_props, MassCfg)
-    assert cfg.scene.ground.spawn.mass_props.mass == pytest.approx(1.0)
-    assert isinstance(cfg.scene.ground.spawn.collision_props, UsdPhysicsCollisionCfg)

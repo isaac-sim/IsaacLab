@@ -159,7 +159,9 @@ def _remote_stat(url: str) -> dict | None:
     url = url.replace(os.sep, "/")
     try:
         info = _ovstorage_run(_ovstorage_stack(url).stat(url))
-    except ovstorage.Error:
+    except ovstorage.Error as exc:
+        # the event loop may still hold the error, whose traceback keeps the locals of every caller alive
+        exc.__traceback__ = None
         # an unreachable server reads as unreported too, so offline runs keep using their local copies
         return None
     return {

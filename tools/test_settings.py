@@ -82,7 +82,10 @@ job's ``TEST_JOBS`` slots; a file never gets more workers than the job has slots
 LONG_RUNNING_TESTS = {"test_nerd_solver.py", "test_contact_sensor.py"}
 """Start long single-worker files early so shorter tests can fill the remaining slots."""
 
-EXCLUSIVE_TESTS = ["test_system_check.py"]  # The real CPU benchmark skips noisy measurements.
+EXCLUSIVE_TESTS = [
+    "test_ovrtx_split_search_memory.py",  # Needs about 13 GB of GPU memory.
+    "test_system_check.py",  # The real CPU benchmark skips noisy measurements.
+]
 """Test files that run with no other test file alongside them, when a job runs several files at once."""
 
 CUROBO_PLANNER_TESTS = [
@@ -90,8 +93,8 @@ CUROBO_PLANNER_TESTS = [
 ]
 """Tests for the cuRobo motion planner.
 
-These tests are skipped in the base image CI jobs and run in the dedicated
-``test-curobo`` CI job which uses the cuRobo Docker image.
+These tests are skipped in the base image CI jobs. The ``build-curobo`` CI job runs them in the cuRobo Docker
+image, and the ``test-curobo`` check reports their failures.
 """
 
 CUROBO_TESTS = [
@@ -99,8 +102,8 @@ CUROBO_TESTS = [
 ]
 """A list of tests that require cuRobo installation.
 
-These tests are skipped in the base image CI jobs and run separately in the
-dedicated ``test-curobo`` CI job which uses the cuRobo Docker image.
+These tests are skipped in the base image CI jobs. The ``build-curobo`` CI job runs them in the cuRobo Docker
+image, and the ``test-curobo`` check reports their failures.
 """
 
 CONTRIB_ENVIRONMENT_TESTS = [
@@ -109,7 +112,7 @@ CONTRIB_ENVIRONMENT_TESTS = [
 """Contributed-environment smoke tests.
 
 These tests are skipped in the package CI jobs and run in the dedicated
-contributed task jobs.
+``test-contrib-environments`` CI job.
 """
 
 QUARANTINED_TESTS: list[str] = []
@@ -119,7 +122,7 @@ These tests are skipped in CI. Add test filenames here to quarantine them.
 """
 
 TESTS_TO_SKIP = [
-    # curobo - require cuRobo installation; run via test-curobo CI job
+    # curobo - require cuRobo installation; run by the build-curobo CI job
     *CUROBO_TESTS,
     # contributed environments - run via the test-contrib-environments CI job
     *CONTRIB_ENVIRONMENT_TESTS,

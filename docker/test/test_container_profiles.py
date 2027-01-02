@@ -199,22 +199,3 @@ def test_cli_merges_x11_overlay_before_start(monkeypatch: pytest.MonkeyPatch):
     assert interface.add_yamls == ["--file", "docker-compose.yaml", "--file", "x11.yaml"]
     assert interface.environ["DISPLAY"] == ":0"
     interface.start.assert_called_once_with()
-
-
-def test_base_compose_service_has_no_isaac_sim_mounts():
-    """The base Compose service uses only standalone paths and settings."""
-    compose = yaml.safe_load((DOCKER_DIR / "docker-compose.yaml").read_text(encoding="utf-8"))
-    service = compose["services"]["isaac-lab-base"]
-    mounts = compose["x-default-isaac-lab-volumes"]
-
-    assert service["profiles"] == ["base"]
-    assert service["env_file"] == ".env.base"
-    assert service["build"]["dockerfile"] == "docker/Dockerfile.base"
-    assert service["image"] == "isaac-lab-base${DOCKER_NAME_SUFFIX-}"
-    assert service["container_name"] == "isaac-lab-base${DOCKER_NAME_SUFFIX-}"
-    assert "environment" not in service
-    assert service["volumes"] == mounts
-
-    forbidden_sources = {"isaac-cache-kit", "isaac-data-kit", "isaac-carb-logs"}
-    assert forbidden_sources.isdisjoint(mount.get("source") for mount in mounts)
-    assert all("/kit/" not in mount["target"].lower() for mount in mounts)

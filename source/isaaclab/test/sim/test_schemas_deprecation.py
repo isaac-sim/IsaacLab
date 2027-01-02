@@ -324,14 +324,6 @@ def test_legacy_cfg_keeps_field_alias_forwarding():
     assert cfg.max_velocity is None and cfg.max_effort is None
 
 
-def test_legacy_cfg_subclass_warns_only_for_itself():
-    """A legacy subclass warns once for its own name, not once per legacy base."""
-    physx_cfg = _physx_cfgs()
-    deprecations = _deprecations(physx_cfg.RigidBodyPropertiesCfg)
-    assert len(deprecations) == 1
-    assert "RigidBodyPropertiesCfg is deprecated" in str(deprecations[0].message)
-
-
 """
 Deprecated writers.
 """

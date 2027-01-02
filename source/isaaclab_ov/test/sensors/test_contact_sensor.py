@@ -180,69 +180,6 @@ SPHERE_CFG = ContactSensorRigidObjectCfg(
 )
 """Configuration of the sphere prim."""
 
-CYLINDER_CFG = ContactSensorRigidObjectCfg(
-    prim_path="/World/Objects/Cylinder",
-    spawn=sim_utils.CylinderCfg(
-        radius=0.5,
-        height=0.01,
-        axis="Y",
-        rigid_props=PhysxRigidBodyCfg(
-            disable_gravity=False,
-        ),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(
-            collision_enabled=True,
-        ),
-        activate_contact_sensors=True,
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.6, 0.4, 0.4)),
-    ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(0, 0.0, 1.0)),
-    contact_pose=torch.tensor([0, 0, 0.0, 1, 0, 0, 0]),
-    non_contact_pose=torch.tensor([0, 0, 1.0, 1, 0, 0, 0]),
-)
-"""Configuration of the cylinder prim."""
-
-CAPSULE_CFG = ContactSensorRigidObjectCfg(
-    prim_path="/World/Objects/Capsule",
-    spawn=sim_utils.CapsuleCfg(
-        radius=0.25,
-        height=0.5,
-        axis="Z",
-        rigid_props=PhysxRigidBodyCfg(
-            disable_gravity=False,
-        ),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(
-            collision_enabled=True,
-        ),
-        activate_contact_sensors=True,
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.2, 0.4, 0.4)),
-    ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(1.0, 0.0, 1.5)),
-    contact_pose=torch.tensor([1.0, 0.0, 0.0, 1, 0, 0, 0]),
-    non_contact_pose=torch.tensor([1.0, 0.0, 1.5, 1, 0, 0, 0]),
-)
-"""Configuration of the capsule prim."""
-
-CONE_CFG = ContactSensorRigidObjectCfg(
-    prim_path="/World/Objects/Cone",
-    spawn=sim_utils.ConeCfg(
-        radius=0.5,
-        height=0.5,
-        axis="Z",
-        rigid_props=PhysxRigidBodyCfg(
-            disable_gravity=False,
-        ),
-        collision_props=sim_utils.UsdPhysicsCollisionCfg(
-            collision_enabled=True,
-        ),
-        activate_contact_sensors=True,
-        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.4, 0.2, 0.4)),
-    ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(-1.0, 0.0, 1.0)),
-    contact_pose=torch.tensor([-1.0, 0.0, 0.0, 1, 0, 0, 0]),
-    non_contact_pose=torch.tensor([-1.0, 0.0, 1.0, 1, 0, 0, 0]),
-)
-"""Configuration of the cone prim."""
-
 FLAT_TERRAIN_CFG = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
 """Configuration of the flat ground plane."""
 

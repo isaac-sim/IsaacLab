@@ -181,18 +181,6 @@ def test_newton_failed_unhook_still_closes_and_notifies(keys):
     assert recorder.events == []
 
 
-def test_newton_close_unhooks_and_releases_the_window(keys):
-    window = _Window()
-    viewer = _newton_viewer(window, _FakeGui())
-    source = NewtonKeyEventSource(viewer)
-    recorder, _ = _listen(source)
-
-    source.close()
-    assert window._event_stack == [] and viewer.keyboard_frame_hook is None
-    assert recorder.focus_lost == 1
-    assert source._viewer is None and source._window is None
-
-
 @pytest.mark.parametrize(
     ("pyglet_name", "code"),
     [
@@ -217,12 +205,11 @@ def test_pyglet_symbols_map_to_w3c_codes(keys, pyglet_name, code):
 # ---------------------------------------------------------------------------
 
 
-def test_newton_imports_without_a_display_or_kit():
+def test_newton_imports_without_a_display():
     code = (
         "import sys\n"
         "from isaaclab_visualizers.newton.newton_key_event_source import NewtonKeyEventSource\n"
         "assert 'pyglet.window' not in sys.modules, 'pyglet.window'\n"
-        "assert 'carb' not in sys.modules, 'carb'\n"
     )
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)

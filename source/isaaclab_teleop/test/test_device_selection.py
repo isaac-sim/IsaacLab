@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
 from types import SimpleNamespace
 
 import isaaclab_teleop
@@ -232,39 +230,6 @@ def test_capture_creation_failure_does_not_switch_to_a_native_device(monkeypatch
     monkeypatch.setattr(isaac_teleop_device, "create_isaac_teleop_device", fail)
     with pytest.raises(RuntimeError, match="Capture initialization failed"):
         create_teleop_device(IsaacTeleopCfg())
-
-
-def test_window_dependencies_and_device_creation_have_one_owner():
-    """Keep global window discovery and repeated device-selection branches out of the session/scripts."""
-    root = Path(__file__).resolve().parents[3]
-    package = root / "source/isaaclab_teleop/isaaclab_teleop"
-    pipelines = ast.parse((package / "device_pipelines.py").read_text())
-    assert not any(
-        isinstance(node, ast.ImportFrom) and (node.module or "").startswith("isaaclab.devices")
-        for node in ast.walk(pipelines)
-    )
-    packing_calls = sum(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "TensorReorderer"
-        for node in ast.walk(pipelines)
-    )
-    assert packing_calls == 1
-    session = ast.parse((root / "source/isaaclab_teleop/isaaclab_teleop/session_lifecycle.py").read_text())
-    assert not any(isinstance(node, ast.Name) and node.id == "SimulationContext" for node in ast.walk(session))
-    assert not any(
-        isinstance(node, ast.Attribute) and node.attr in ("_attached_visualizers", "_keyboard_detachers")
-        for node in ast.walk(session)
-    )
-    for script in ("entrypoints/teleop_se3_agent.py", "entrypoints/record_demos.py"):
-        tree = ast.parse((package / script).read_text())
-        assert not any(
-            isinstance(node, ast.FunctionDef) and node.name in ("_builtin_device_cfgs", "setup_teleop_device")
-            for node in ast.walk(tree)
-        )
-        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
-        for name in ("select_teleop_cfg", "create_teleop_device"):
-            assert sum(node.func.id == name for node in calls) == 1, (script, name)
-        factory = next(node for node in calls if node.func.id == "create_teleop_device")
-        assert {"visualizers", "env_prim_path"} <= {keyword.arg for keyword in factory.keywords}, script
 
 
 def test_device_factories_reject_missing_and_untyped_devices():

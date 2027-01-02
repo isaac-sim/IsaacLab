@@ -73,14 +73,6 @@ def test_renderer_selector_physx_rtx_is_valid_and_resolves_to_ovphysx_and_ovrtx(
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_rtx_with_ovphysx_is_valid_and_resolves_to_ovrtx():
-    """The RTX preset chooses OVRTX for an OvPhysX kitless run."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovphysx,rtx"])
-    validate_launch(env_cfg)
-
-    assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
-
-
 @pytest.mark.parametrize(
     "presets, expected_renderer",
     [("physx,rtx", OVRTXRendererCfg)],

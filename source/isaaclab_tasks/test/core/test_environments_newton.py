@@ -14,7 +14,9 @@ from env_test_utils import SINGLE_ENVIRONMENT_TASKS, _run_environments, setup_en
 
 
 _COVERED_TASKS = [
-    "Isaac-Cartpole",  # Already covered by test_environment_determinism.py
+    # Already covered by test_environment_determinism.py
+    "Isaac-Cartpole",
+    "Isaac-Cartpole-Camera",
 ]
 
 _ENVIRONMENT_TASKS = setup_environment(

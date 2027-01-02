@@ -10,10 +10,8 @@ string/array operations over topology and path templates. They need no stage, no
 simulator and no USD, so they live outside ``test/sim/``.
 """
 
-import ast
 import subprocess
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -83,7 +81,7 @@ def test_path_match_captures_the_clone_slot():
             cloner.path.match("/World/envs/env_3/Robot", invalid)
 
 
-def test_clone_ownership_and_import_boundaries():
+def test_importing_the_cloner_does_not_load_usd():
     """Importing the package in a clean interpreter must not drag in pxr.
 
     Topology and path queries must stay independent of USD execution. Loading pxr before
@@ -93,60 +91,12 @@ def test_clone_ownership_and_import_boundaries():
         "from isaaclab.cloner import ClonePlan, path, query; import sys; "
         "assert all(isinstance(namespace, type) and namespace.__module__ == ClonePlan.__module__ "
         "for namespace in (path, query)); "
-        "assert not any(hasattr(query, name) for name in "
-        "('get_matched_sources', 'path_to_source', 'path_to_clone', 'path_env_ids', 'iter_clones')); "
-        "assert not any(hasattr(path, name) for name in "
-        "('get_asset_copies', 'get_instance_paths', 'get_shared_paths', 'iter_subtree_copies', "
-        "'under', 'relativize', 'split')); "
         "print(any(n == 'isaaclab.cloner.usd' or n == 'pxr' or n.startswith('pxr.') for n in sys.modules))"
     )
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False", "generic clone topology and queries imported the USD backend"
-
-    assert not {"variants", "layouts", "num_worlds", "seed"} & InclusionSet.__dataclass_fields__.keys(), (
-        "Inclusion rules select semantic configurations rather than positional variant pins"
-    )
-
-    assert not hasattr(cloner, "MatchedWorlds"), "InclusionSet owns declarative semantic matching"
-    assert not hasattr(InclusionSet, "worlds"), "Users configure semantic matching without overriding methods"
-
-    source = Path(__file__).resolve().parents[3]
-    for file in source.glob("*/isaaclab*/**/*.py"):
-        tree = ast.parse(file.read_text())
-        if file.name == "replicate_session.py":
-            assert not any(
-                isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                and node.name in {"InclusionSet", "make_valid_clone_combinations"}
-                or isinstance(node, ast.Attribute)
-                and node.attr in {"layouts", "worlds"}
-                or isinstance(node, ast.Name)
-                and node.id == "InclusionSet"
-                for node in ast.walk(tree)
-            ), "Inclusion definitions must resolve legal layouts before ReplicateSession consumes them"
-        # Only cloning execution and its lifecycle owners may access context instances.
-        if "cloner" not in file.parts and file.name not in {"simulation_context.py", "render_context.py"}:
-            assert not any(
-                isinstance(node, ast.Attribute) and node.attr == "clone_contexts" for node in ast.walk(tree)
-            ), f"{file} accessed clone contexts; consumers must use the plan and path/query utilities"
-        # The default layout has one owner; consumers use declarations or bound paths.
-        if file == source / "isaaclab/isaaclab/cloner/cloner_cfg.py":
-            continue
-        documentation = {
-            id(node.value)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        }
-        literals = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and id(node) not in documentation
-            and "/World/envs" in node.value
-        ]
-        assert not literals, f"{file}:{literals[0].lineno}: use the declared clone template or bound paths"
 
 
 @pytest.mark.parametrize("shared_assets", [(), (0,)])

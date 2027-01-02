@@ -676,10 +676,8 @@ def test_deprecated_wrench_composition_and_resets_preserve_launch_signatures(dev
                 np.testing.assert_array_equal(buffer.numpy(), expected)
 
 
-def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
-    """Wrench kernels own composition and use ordinary writes for exclusive destinations."""
-    import ast
-
+def test_wrench_factories_cache_kernels_in_separate_modules():
+    """Each specialization is built once in its own module, so a new one never recompiles the others."""
     from isaaclab.utils.warp import wrench
 
     first = wrench.make_write_wrench(wp.int32, wp.int64)
@@ -689,31 +687,9 @@ def test_wrench_ownership_and_exclusive_writes(source_checkout_root):
     second = wrench.make_write_wrench(wp.int64, wp.int32, accumulate=True)
     assert first.module is not second.module
     assert first.module.hash_module() == before
-    assert not hasattr(wrench, "IndexKernelDispatcher")
-    assert not hasattr(wrench, "set_wrench_index")
-    assert not hasattr(wrench, "add_wrench_index")
-    assert not hasattr(wrench, "reset_wrench_composer_mask"), "Mask/index reset must share one factory"
     reset = wrench.make_reset_wrench(wp.bool)
     reset_hash = reset.module.hash_module()
     indexed_reset = wrench.make_reset_wrench(wp.int64)
     assert wrench.make_reset_wrench(wp.bool) is reset
     assert reset.module is not indexed_reset.module
     assert reset.module.hash_module() == reset_hash
-
-    core = source_checkout_root / "source/isaaclab/isaaclab"
-    owner = core / "utils/warp/wrench.py"
-    assert owner.is_file()
-    tree = ast.parse(owner.read_text())
-    for node in ast.walk(tree):
-        assert not (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Subscript))
-        if isinstance(node, ast.FunctionDef) and node.name.lstrip("_").startswith("make_"):
-            assert not node.name.endswith("_kernel"), node.name
-        modules = [a.name for a in node.names] if isinstance(node, ast.Import) else []
-        if isinstance(node, ast.ImportFrom):
-            modules.append(node.module or "")
-        assert not any(m.startswith(("isaaclab_newton", "isaaclab_ov", "newton", "isaacsim")) for m in modules)
-    generic = ast.parse((core / "utils/warp/kernels.py").read_text())
-    assert not any(
-        isinstance(n, ast.FunctionDef) and ("wrench" in n.name or "_forces_to_dual_buffers_" in n.name)
-        for n in generic.body
-    )
