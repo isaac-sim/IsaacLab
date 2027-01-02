@@ -12,6 +12,9 @@ Follow each project's documentation for its supported versions and setup.
   Underwater robotics: hydrodynamics, buoyancy, currents, thrusters and marine sensors for any articulation.
 * `robot_lab <https://github.com/fan-ziqi/robot_lab>`_:
   Locomotion tasks for quadrupeds, wheeled-legged robots, and humanoids.
+* `SO-101 Data Factory <https://github.com/rynem89/so101-data-factory>`_:
+  Physics-verified synthetic demonstrations for four bimanual manipulation tasks, with LeRobot v3 export,
+  policy training recipes and closed-loop evaluation using Isaac Lab 3.1.
 
 To add your project, open a pull request updating this page and the README with a repository link
 and a short description. Your repository should document its Isaac Lab 3.0+ compatibility.

@@ -229,6 +229,7 @@ Guidelines for modifications:
 * Ruben Grandia
 * Ryan Gresia
 * Ryley McCarroll
+* Ryne Mascarenhas
 * Sahara Yuta
 * saime428
 * Sammy Christen
