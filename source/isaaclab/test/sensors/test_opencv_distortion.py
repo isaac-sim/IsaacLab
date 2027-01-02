@@ -305,6 +305,52 @@ def test_pointcloud_from_rgbd_colors():
     torch.testing.assert_close(colors, points[:, 2:].expand(-1, 3))
 
 
+def test_pointcloud_from_rgbd_rgba_alpha_scale():
+    """RGBA alpha matches RGB scale: 255/255.0 for uint8 and unnormalized integer images, 1.0 otherwise."""
+    depth = torch.tensor([[1.0, 0.0, 3.0], [2.0, torch.nan, 4.0]])
+    intrinsics = torch.eye(3)
+
+    for rgb, expected, dtype in [
+        (None, (0, 0, 0, 255), torch.uint8),
+        ((255, 0, 128), (255, 0, 128, 255), torch.uint8),
+        ((1.0, 0.5, 0.0), (1.0, 0.5, 0.0, 1.0), torch.float32),
+    ]:
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb, num_channels=4)
+        assert colors.dtype == dtype
+        torch.testing.assert_close(colors, torch.tensor(expected, dtype=dtype).expand(4, 4))
+
+    for rgb, expected in [
+        (None, (0.0, 0.0, 0.0, 1.0)),
+        ((255, 0, 128), (1.0, 0.0, 128.0 / 255.0, 1.0)),
+    ]:
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb, normalize_rgb=True, num_channels=4)
+        assert colors.dtype == torch.float32
+        torch.testing.assert_close(colors, torch.tensor(expected, dtype=torch.float32).expand(4, 4))
+
+    uint8_image_np = np.broadcast_to(np.array([[[255, 0, 128]]], dtype=np.uint8), (2, 3, 3)).copy()
+    expected_u8 = torch.tensor([255.0, 0.0, 128.0, 255.0], dtype=torch.float32).expand(4, 4)
+    expected_u8_norm = torch.tensor([1.0, 0.0, 128.0 / 255.0, 1.0], dtype=torch.float32).expand(4, 4)
+
+    for rgb_image in (torch.from_numpy(uint8_image_np), uint8_image_np, wp.array(uint8_image_np, dtype=wp.uint8)):
+        _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb_image, num_channels=4)
+        torch.testing.assert_close(colors, expected_u8)
+
+        _, colors_norm = create_pointcloud_from_rgbd(
+            intrinsics, depth, rgb=rgb_image, normalize_rgb=True, num_channels=4
+        )
+        torch.testing.assert_close(colors_norm, expected_u8_norm)
+
+    float_image = torch.full((2, 3, 3), 0.25, dtype=torch.float32)
+    _, colors_float = create_pointcloud_from_rgbd(intrinsics, depth, rgb=float_image, num_channels=4)
+    torch.testing.assert_close(colors_float, torch.tensor([0.25, 0.25, 0.25, 1.0], dtype=torch.float32).expand(4, 4))
+
+    bool_image_np = np.broadcast_to(np.array([[[True, False, True]]], dtype=np.bool_), (2, 3, 3)).copy()
+    expected_bool = torch.tensor([1.0, 0.0, 1.0, 1.0], dtype=torch.float32).expand(4, 4)
+    for bool_image in (torch.from_numpy(bool_image_np), bool_image_np, wp.array(bool_image_np, dtype=wp.bool)):
+        _, colors_bool = create_pointcloud_from_rgbd(intrinsics, depth, rgb=bool_image, num_channels=4)
+        torch.testing.assert_close(colors_bool, expected_bool)
+
+
 @pytest.mark.parametrize("device", _CUDA_DEVICES)
 def test_set_intrinsic_matrices_skips_only_distortion_cameras_in_batch(device):
     """In a mixed batch only the distortion camera is skipped (with a warning); a plain camera is updated.
