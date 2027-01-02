@@ -173,12 +173,14 @@ class TestFillRayHitsDistanceInfKernel:
             dtype=wp.vec3f,
             device=DEVICE,
         )
+        ray_face_ids = wp.array(np.array([[3, 4], [5, 6]], dtype=np.int32), dtype=wp.int32, device=DEVICE)
+        ray_mesh_ids = wp.array(np.array([[0, 1], [2, 3]], dtype=np.int16), dtype=wp.int16, device=DEVICE)
 
         wp.launch(
             fill_ray_hits_distance_inf_kernel,
             dim=(2, 2),
-            inputs=[env_mask, True],
-            outputs=[ray_hits, ray_distance, ray_normals],
+            inputs=[env_mask, True, True, True],
+            outputs=[ray_hits, ray_distance, ray_normals, ray_face_ids, ray_mesh_ids],
             device=DEVICE,
         )
         wp.synchronize_device(DEVICE)
@@ -186,13 +188,172 @@ class TestFillRayHitsDistanceInfKernel:
         hits_np = _to_numpy(ray_hits)
         distance_np = _to_numpy(ray_distance)
         normals_np = _to_numpy(ray_normals)
+        face_ids_np = _to_numpy(ray_face_ids)
+        mesh_ids_np = _to_numpy(ray_mesh_ids)
 
         np.testing.assert_allclose(hits_np[0], [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], atol=ATOL)
         np.testing.assert_allclose(distance_np[0], [1.0, 2.0], atol=ATOL)
         np.testing.assert_allclose(normals_np[0], [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]], atol=ATOL)
+        np.testing.assert_array_equal(face_ids_np[0], [3, 4])
+        np.testing.assert_array_equal(mesh_ids_np[0], [0, 1])
         assert np.isinf(hits_np[1]).all()
         assert np.isinf(distance_np[1]).all()
         assert np.isinf(normals_np[1]).all()
+        np.testing.assert_array_equal(face_ids_np[1], [-1, -1])
+        np.testing.assert_array_equal(mesh_ids_np[1], [-1, -1])
+
+    def test_multi_mesh_sensors_reset_mesh_ids_to_sentinel_on_miss(self):
+        """Missed rays in multi-mesh ray casters and cameras must reset mesh IDs to -1 while preserving masked envs."""
+        from types import SimpleNamespace
+
+        from isaaclab.sensors.ray_caster.base_multi_mesh_ray_caster import BaseMultiMeshRayCaster
+        from isaaclab.sensors.ray_caster.base_multi_mesh_ray_caster_camera import BaseMultiMeshRayCasterCamera
+        from isaaclab.utils.warp import ProxyArray
+
+        mesh_0 = _make_flat_mesh(size=1.0)
+        mesh_1 = _make_flat_mesh(size=1.0)
+        num_envs = 2
+        mesh_ids = wp.array(
+            np.array([[mesh_0.id, mesh_1.id], [mesh_0.id, mesh_1.id]], dtype=np.uint64),
+            dtype=wp.uint64,
+            device=DEVICE,
+        )
+        mesh_pos = wp.array(
+            np.array([[[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]], [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]], dtype=np.float32),
+            dtype=wp.vec3f,
+            device=DEVICE,
+        )
+        ident_q = np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32)
+        mesh_rot = wp.array(
+            np.broadcast_to(ident_q, (num_envs, 2, 4)).copy(),
+            dtype=wp.quatf,
+            device=DEVICE,
+        )
+
+        class _TestMultiMeshRayCaster(BaseMultiMeshRayCaster):
+            def _initialize_impl(self):
+                pass
+
+            def _update_ray_infos(self, env_mask):
+                pass
+
+        class _TestMultiMeshRayCasterCamera(BaseMultiMeshRayCasterCamera):
+            def _initialize_impl(self):
+                pass
+
+            def _update_ray_infos(self, env_mask):
+                pass
+
+            def _get_view_transforms_wp(self):
+                return self._view_transforms_wp
+
+        # --- BaseMultiMeshRayCaster ---
+        caster = object.__new__(_TestMultiMeshRayCaster)
+        caster._device = DEVICE
+        caster._num_envs = num_envs
+        caster.num_rays = 1
+        caster.cfg = SimpleNamespace(update_mesh_ids=True, max_distance=100.0)
+        caster._track_mesh_transforms = False
+        caster._mesh_ids_wp = mesh_ids
+        caster._mesh_positions_w = mesh_pos
+        caster._mesh_orientations_w = mesh_rot
+        caster._ray_starts_w = wp.array(
+            np.array([[[2.0, 0.0, 1.0]], [[-2.0, 0.0, 1.0]]], dtype=np.float32), dtype=wp.vec3f, device=DEVICE
+        )
+        caster._ray_directions_w = wp.array(
+            np.array([[[0.0, 0.0, -1.0]], [[0.0, 0.0, -1.0]]], dtype=np.float32), dtype=wp.vec3f, device=DEVICE
+        )
+        caster._data = SimpleNamespace(
+            _ray_hits_w=wp.empty((num_envs, 1), dtype=wp.vec3f, device=DEVICE),
+            ray_mesh_ids=ProxyArray(wp.zeros((num_envs, 1), dtype=wp.int16, device=DEVICE)),
+        )
+        caster._ray_distance_wp = wp.empty((num_envs, 1), dtype=wp.float32, device=DEVICE)
+        caster._ray_mesh_id_wp = wp.empty((1, 1), dtype=wp.int16, device=DEVICE)
+        caster._dummy_normal_wp = wp.empty((1, 1), dtype=wp.vec3f, device=DEVICE)
+        caster._dummy_face_id_wp = wp.empty((1, 1), dtype=wp.int32, device=DEVICE)
+
+        # --- BaseMultiMeshRayCasterCamera ---
+        camera = object.__new__(_TestMultiMeshRayCasterCamera)
+        camera._device = DEVICE
+        camera._num_envs = num_envs
+        camera.num_rays = 2
+        camera.cfg = SimpleNamespace(
+            update_mesh_ids=True,
+            max_distance=100.0,
+            data_types=["distance_to_camera"],
+            pattern_cfg=SimpleNamespace(height=1, width=2),
+        )
+        camera._depth_clip_enabled = False
+        camera._depth_clip_fill_value = float("inf")
+        camera._track_mesh_transforms = False
+        camera._mesh_ids_wp = mesh_ids
+        camera._mesh_positions_w = mesh_pos
+        camera._mesh_orientations_w = mesh_rot
+        camera._view_transforms_wp = wp.array(
+            [
+                wp.transformf((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+                wp.transformf((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+            ],
+            dtype=wp.transformf,
+            device=DEVICE,
+        )
+        camera._frame_wp = wp.zeros(num_envs, dtype=wp.int64, device=DEVICE)
+        camera._ray_starts_w = wp.array(
+            np.array(
+                [[[2.0, -0.25, 1.0], [2.0, 0.25, 1.0]], [[-2.0, -0.25, 1.0], [-2.0, 0.25, 1.0]]], dtype=np.float32
+            ),
+            dtype=wp.vec3f,
+            device=DEVICE,
+        )
+        camera._ray_directions_w = wp.array(
+            np.array([[[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]], [[0.0, 0.0, -1.0], [0.0, 0.0, -1.0]]], dtype=np.float32),
+            dtype=wp.vec3f,
+            device=DEVICE,
+        )
+        camera._ray_hits_w = wp.empty((num_envs, 2), dtype=wp.vec3f, device=DEVICE)
+        camera.ray_hits_w = ProxyArray(camera._ray_hits_w)
+        camera._ray_distance_cam_wp = wp.empty((num_envs, 2), dtype=wp.float32, device=DEVICE)
+        camera._ray_normal_w = wp.empty((num_envs, 2), dtype=wp.vec3f, device=DEVICE)
+        camera._ray_mesh_id_wp = wp.zeros((num_envs, 2), dtype=wp.int16, device=DEVICE)
+        camera._ray_face_id_wp = wp.empty((1, 1), dtype=wp.int32, device=DEVICE)
+        camera._data = SimpleNamespace(
+            quat_w_world=SimpleNamespace(warp=camera._view_transforms_wp),
+            image_mesh_ids=ProxyArray(wp.zeros((num_envs, 1, 2, 1), dtype=wp.int16, device=DEVICE)),
+            output={
+                "distance_to_camera": SimpleNamespace(
+                    warp=wp.zeros((num_envs, 1, 2, 1), dtype=wp.float32, device=DEVICE)
+                )
+            },
+        )
+
+        # Step 1: env 0 hits mesh 1, env 1 hits mesh 0.
+        both_active = wp.array(np.array([True, True], dtype=np.bool_), dtype=wp.bool, device=DEVICE)
+        caster._update_buffers_impl(both_active)
+        camera._update_buffers_impl(both_active)
+        wp.synchronize_device(DEVICE)
+        np.testing.assert_array_equal(_to_numpy(caster._data.ray_mesh_ids.warp), [[1], [0]])
+        np.testing.assert_array_equal(_to_numpy(camera._data.image_mesh_ids.warp), [[[[1], [1]]], [[[0], [0]]]])
+
+        # Step 2: move env 0's rays off both meshes (miss); keep env 1 masked off (must keep prior mesh ID 0).
+        caster._ray_starts_w = wp.array(
+            np.array([[[10.0, 0.0, 1.0]], [[-2.0, 0.0, 1.0]]], dtype=np.float32), dtype=wp.vec3f, device=DEVICE
+        )
+        camera._ray_starts_w = wp.array(
+            np.array(
+                [[[10.0, 0.0, 1.0], [10.0, 0.25, 1.0]], [[-2.0, -0.25, 1.0], [-2.0, 0.25, 1.0]]], dtype=np.float32
+            ),
+            dtype=wp.vec3f,
+            device=DEVICE,
+        )
+        env0_only = wp.array(np.array([True, False], dtype=np.bool_), dtype=wp.bool, device=DEVICE)
+        caster._update_buffers_impl(env0_only)
+        camera._update_buffers_impl(env0_only)
+        wp.synchronize_device(DEVICE)
+
+        assert np.isinf(_to_numpy(caster._ray_distance_wp)[0]).all()
+        np.testing.assert_array_equal(_to_numpy(caster._data.ray_mesh_ids.warp), [[-1], [0]])
+        assert np.isinf(_to_numpy(camera._data.output["distance_to_camera"].warp)[0]).all()
+        np.testing.assert_array_equal(_to_numpy(camera._data.image_mesh_ids.warp), [[[[-1], [-1]]], [[[0], [0]]]])
 
 
 # ---------------------------------------------------------------------------

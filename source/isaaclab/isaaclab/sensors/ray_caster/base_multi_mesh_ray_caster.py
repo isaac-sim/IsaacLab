@@ -407,7 +407,7 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
         self._ray_distance_wp = wp.empty((self._view_count, self.num_rays), dtype=wp.float32, device=self._device)
         if self.cfg.update_mesh_ids:
             self._data.ray_mesh_ids = ProxyArray(
-                wp.zeros((self._view_count, self.num_rays), dtype=wp.int16, device=self._device)
+                wp.full((self._view_count, self.num_rays), -1, dtype=wp.int16, device=self._device)
             )
         else:
             # Dummy 1×1 buffer so the kernel launch always has a valid array to bind
@@ -434,12 +434,18 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
         self._update_ray_infos(env_mask)
         self._update_mesh_transforms()
 
-        # Fill output and distance buffers with inf for masked environments
+        # Fill output, distance, and optional mesh-id buffers with miss sentinels for masked environments
         wp.launch(
             fill_ray_hits_distance_inf_kernel,
             dim=(self._num_envs, self.num_rays),
-            inputs=[env_mask, False],
-            outputs=[self._data._ray_hits_w, self._ray_distance_wp, self._dummy_normal_wp],
+            inputs=[env_mask, False, False, bool(self.cfg.update_mesh_ids)],
+            outputs=[
+                self._data._ray_hits_w,
+                self._ray_distance_wp,
+                self._dummy_normal_wp,
+                self._dummy_face_id_wp,
+                self._data.ray_mesh_ids.warp if self.cfg.update_mesh_ids else self._ray_mesh_id_wp,
+            ],
             device=self._device,
         )
 

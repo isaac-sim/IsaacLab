@@ -156,21 +156,29 @@ def fill_ray_hits_distance_inf_kernel(
     # input
     env_mask: wp.array(dtype=wp.bool),
     fill_normals: bool,
+    fill_face_ids: bool,
+    fill_mesh_ids: bool,
     # output
     ray_hits: wp.array2d(dtype=wp.vec3f),
     ray_distance: wp.array2d(dtype=wp.float32),
     ray_normals: wp.array2d(dtype=wp.vec3f),
+    ray_face_ids: wp.array2d(dtype=wp.int32),
+    ray_mesh_ids: wp.array2d(dtype=wp.int16),
 ):
-    """Fill ray hit, distance, and optionally normal buffers with infinity for masked environments.
+    """Fill ray hit, distance, and optional normal, face-id, and mesh-id buffers for masked environments.
 
     Launch with dim=(num_envs, num_rays).
 
     Args:
         env_mask: Boolean mask for which environments to update. Shape is (num_envs,).
         fill_normals: Whether to fill ``ray_normals``.
+        fill_face_ids: Whether to fill ``ray_face_ids`` with ``-1``.
+        fill_mesh_ids: Whether to fill ``ray_mesh_ids`` with ``-1``.
         ray_hits: Ray hit positions to fill with ``wp.inf``. Shape is (num_envs, num_rays).
         ray_distance: Ray distances to fill with ``wp.inf``. Shape is (num_envs, num_rays).
         ray_normals: Ray normals to fill with ``wp.inf`` when requested. Shape is (num_envs, num_rays).
+        ray_face_ids: Ray face IDs to fill with ``-1`` when requested. Shape is (num_envs, num_rays).
+        ray_mesh_ids: Ray mesh IDs to fill with ``-1`` when requested. Shape is (num_envs, num_rays).
     """
     env, ray = wp.tid()
     if not env_mask[env]:
@@ -180,6 +188,10 @@ def fill_ray_hits_distance_inf_kernel(
     ray_distance[env, ray] = wp.inf
     if fill_normals:
         ray_normals[env, ray] = inf_vec
+    if fill_face_ids:
+        ray_face_ids[env, ray] = wp.int32(-1)
+    if fill_mesh_ids:
+        ray_mesh_ids[env, ray] = wp.int16(-1)
 
 
 @wp.kernel(enable_backward=False)

@@ -78,7 +78,7 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
     def _create_buffers(self):
         super()._create_buffers()
         self._data.image_mesh_ids = ProxyArray(
-            wp.zeros((self._num_envs, *self.image_shape, 1), dtype=wp.int16, device=self.device)
+            wp.full((self._num_envs, *self.image_shape, 1), -1, dtype=wp.int16, device=self.device)
         )
 
     def _initialize_rays_impl(self):
@@ -126,7 +126,7 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
 
         # Mesh-id buffers from MultiMeshRayCaster._initialize_rays_impl
         if self.cfg.update_mesh_ids:
-            self._ray_mesh_id_wp = wp.zeros((self._view.count, self.num_rays), dtype=wp.int16, device=self._device)
+            self._ray_mesh_id_wp = wp.full((self._view.count, self.num_rays), -1, dtype=wp.int16, device=self._device)
         else:
             self._ray_mesh_id_wp = wp.empty((1, 1), dtype=wp.int16, device=self._device)
 
@@ -174,12 +174,18 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
 
         return_normal = "normals" in self.cfg.data_types
 
-        # Fill ray hit, distance, and optional normal buffers with inf for masked environments.
+        # Fill ray hit, distance, and optional normal/mesh-id buffers with miss sentinels for masked environments.
         wp.launch(
             ray_caster_kernels.fill_ray_hits_distance_inf_kernel,
             dim=(self._num_envs, self.num_rays),
-            inputs=[env_mask, return_normal],
-            outputs=[self.ray_hits_w.warp, self._ray_distance_cam_wp, self._ray_normal_w],
+            inputs=[env_mask, return_normal, False, bool(self.cfg.update_mesh_ids)],
+            outputs=[
+                self.ray_hits_w.warp,
+                self._ray_distance_cam_wp,
+                self._ray_normal_w,
+                self._ray_face_id_wp,
+                self._ray_mesh_id_wp,
+            ],
             device=self._device,
         )
 
