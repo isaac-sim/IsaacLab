@@ -1,0 +1,1 @@
+* Fixed :class:`~isaaclab.sensors.BaseMultiMeshRayCaster` and :class:`~isaaclab.sensors.BaseMultiMeshRayCasterCamera` to reset ``ray_mesh_ids`` and ``image_mesh_ids`` to ``-1`` for missed rays on active environments instead of retaining stale mesh IDs from prior updates.
