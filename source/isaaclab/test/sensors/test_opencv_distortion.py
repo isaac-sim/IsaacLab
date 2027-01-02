@@ -306,7 +306,7 @@ def test_pointcloud_from_rgbd_colors():
 
 
 def test_pointcloud_from_rgbd_rgba_alpha_scale():
-    """RGBA alpha must match the RGB channel scale (255 for [0, 255] colors, 1.0 for normalized colors)."""
+    """RGBA alpha matches RGB scale: 255/255.0 for uint8 and unnormalized integer images, 1.0 otherwise."""
     depth = torch.tensor([[1.0, 0.0, 3.0], [2.0, torch.nan, 4.0]])
     intrinsics = torch.eye(3)
 
@@ -328,26 +328,27 @@ def test_pointcloud_from_rgbd_rgba_alpha_scale():
         torch.testing.assert_close(colors, torch.tensor(expected, dtype=torch.float32).expand(4, 4))
 
     uint8_image_np = np.broadcast_to(np.array([[[255, 0, 128]]], dtype=np.uint8), (2, 3, 3)).copy()
-    float_image = torch.tensor(
-        [[[1.0, 0.5, 0.25], [0.0, 0.0, 0.0], [0.25, 0.5, 1.0]], [[0.5, 0.5, 0.5], [0.0, 0.0, 0.0], [0.1, 0.2, 0.3]]]
-    )
-    # unproject_depth iterates in (u, v) order while images are indexed as (v, u).
-    u, v = torch.where((depth.T != 0) & torch.isfinite(depth.T))
+    expected_u8 = torch.tensor([255.0, 0.0, 128.0, 255.0], dtype=torch.float32).expand(4, 4)
+    expected_u8_norm = torch.tensor([1.0, 0.0, 128.0 / 255.0, 1.0], dtype=torch.float32).expand(4, 4)
 
     for rgb_image in (torch.from_numpy(uint8_image_np), uint8_image_np, wp.array(uint8_image_np, dtype=wp.uint8)):
         _, colors = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb_image, num_channels=4)
-        expected_u8 = torch.cat((torch.from_numpy(uint8_image_np)[v, u].float(), torch.full((4, 1), 255.0)), dim=-1)
         torch.testing.assert_close(colors, expected_u8)
 
         _, colors_norm = create_pointcloud_from_rgbd(
             intrinsics, depth, rgb=rgb_image, normalize_rgb=True, num_channels=4
         )
-        expected_norm = expected_u8 / 255.0
-        torch.testing.assert_close(colors_norm, expected_norm)
+        torch.testing.assert_close(colors_norm, expected_u8_norm)
 
+    float_image = torch.full((2, 3, 3), 0.25, dtype=torch.float32)
     _, colors_float = create_pointcloud_from_rgbd(intrinsics, depth, rgb=float_image, num_channels=4)
-    expected_float = torch.cat((float_image[v, u], torch.ones((4, 1))), dim=-1)
-    torch.testing.assert_close(colors_float, expected_float)
+    torch.testing.assert_close(colors_float, torch.tensor([0.25, 0.25, 0.25, 1.0], dtype=torch.float32).expand(4, 4))
+
+    bool_image_np = np.broadcast_to(np.array([[[True, False, True]]], dtype=np.bool_), (2, 3, 3)).copy()
+    expected_bool = torch.tensor([1.0, 0.0, 1.0, 1.0], dtype=torch.float32).expand(4, 4)
+    for bool_image in (torch.from_numpy(bool_image_np), bool_image_np, wp.array(bool_image_np, dtype=wp.bool)):
+        _, colors_bool = create_pointcloud_from_rgbd(intrinsics, depth, rgb=bool_image, num_channels=4)
+        torch.testing.assert_close(colors_bool, expected_bool)
 
 
 @pytest.mark.parametrize("device", _CUDA_DEVICES)

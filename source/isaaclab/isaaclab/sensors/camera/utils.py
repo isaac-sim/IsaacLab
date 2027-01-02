@@ -139,7 +139,9 @@ def create_pointcloud_from_rgbd(
 
     A tuple or list supplies one color for every point. Use three integers in [0, 255] for ``uint8``
     output. Colors with a floating-point component, RGB images and normalized colors use ``float32``.
-    Missing colors default to black.
+    Missing colors default to black. When ``num_channels == 4``, opaque alpha is ``255`` for ``uint8``
+    outputs, ``255.0`` for unnormalized integer RGB/RGBA images, and ``1.0`` for floating-point, boolean,
+    or normalized colors.
 
     Args:
         intrinsic_matrix: A (3, 3) array/tensor providing camera's calibration matrix.
@@ -213,11 +215,11 @@ def save_images_to_file(images: torch.Tensor, file_path: str):
 def _is_integer_array(array: TensorData) -> bool:
     """Return whether an array/tensor has an integer dtype without synchronizing device memory."""
     if isinstance(array, torch.Tensor):
-        return not array.is_floating_point() and not array.is_complex()
+        return not array.is_floating_point() and not array.is_complex() and array.dtype != torch.bool
     if isinstance(array, np.ndarray):
         return np.issubdtype(array.dtype, np.integer)
     if isinstance(array, wp.array):
-        return array.dtype not in (wp.float16, wp.float32, wp.float64)
+        return array.dtype not in (wp.float16, wp.float32, wp.float64, wp.bool)
     return False
 
 

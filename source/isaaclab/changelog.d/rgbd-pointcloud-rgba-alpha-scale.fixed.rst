@@ -1,1 +1,1 @@
-* Fixed :func:`~isaaclab.sensors.camera.utils.create_pointcloud_from_rgbd` to match the RGBA alpha padding value to the RGB channel scale (``255`` for ``[0, 255]`` colors and ``1.0`` for normalized colors).
+* Fixed :func:`~isaaclab.sensors.camera.utils.create_pointcloud_from_rgbd` to pad opaque RGBA alpha as ``255`` / ``255.0`` for ``uint8`` and unnormalized integer RGB/RGBA images while keeping ``1.0`` for floating-point, boolean, and normalized colors.
