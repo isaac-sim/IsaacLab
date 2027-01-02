@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -12,8 +12,6 @@ from pathlib import Path
 
 import pytest
 import tomllib
-from packaging.requirements import Requirement
-from packaging.version import Version
 
 pytestmark = pytest.mark.unit
 
@@ -224,15 +222,6 @@ def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
     assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
-
-
-def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):
-    """The aggregate RL extra must reject vulnerable aiohttp versions."""
-    optional = _root_pyproject(source_checkout_root)["project"]["optional-dependencies"]
-    aiohttp = next(Requirement(dependency) for dependency in optional["rl-games"] if dependency.startswith("aiohttp"))
-
-    assert Version("3.14.4") not in aiohttp.specifier
-    assert Version("3.14.5") in aiohttp.specifier
 
 
 def test_uv_run_teleop_extra_keeps_robomimic_in_mimic(source_checkout_root: Path):

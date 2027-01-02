@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+66.0.0 (2027-01-01)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added context manager support to ``SimulationContext`` so a ``with`` block can release a simulation on exit.
+* Added :func:`~isaaclab.utils.mesh.read_triangle_mesh` to read local USD vertices and triangle indices.
+  Vectorized quad and mixed-face triangulation while preserving triangle order and winding.
+* Added USD ``Mesh`` support to :func:`~isaaclab.utils.mesh.create_trimesh_from_geom_shape` and
+  :data:`~isaaclab.utils.mesh.PRIMITIVE_MESH_TYPES`.
+
+Removed
+^^^^^^^
+
+* Removed the unused ``botocore``, ``starlette`` and ``PyOpenGL-accelerate`` dependencies, and ``aiohttp`` from the
+  ``rl-games`` extra. Projects that import these packages need to declare them.
+
+Fixed
+^^^^^
+
+* Fixed :func:`~isaaclab.utils.math.create_rotation_matrix_from_view` returning an invalid rotation when the view
+  direction is almost parallel to the up axis.
+* Fixed exceptions from simulation cleanup masking the original error in ``launch_simulation`` and ``build_simulation_context``.
+* **Breaking:** Fixed :func:`~isaaclab.sensors.camera.utils.create_pointcloud_from_rgbd` truncating constant
+  colors. Float components now produce ``float32`` even for whole values. For ``uint8`` output, pass three integers
+  in [0, 255] with ``normalize_rgb=False``. Out-of-range integer colors now raise ``ValueError``.
+* Removed the unused Numba dependency, which was incompatible with the installed NumPy version,
+  and its coverage.py workaround in the ``test`` extra.
+
+
 65.0.0 (2026-12-31)
 ~~~~~~~~~~~~~~~~~~~
 

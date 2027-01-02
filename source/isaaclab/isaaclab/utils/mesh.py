@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -14,6 +14,7 @@ import trimesh
 from pxr import Usd, UsdGeom
 
 __all__ = [
+    "read_triangle_mesh",
     "create_trimesh_from_geom_mesh",
     "create_trimesh_from_geom_shape",
     "convert_faces_to_triangles",
@@ -21,34 +22,25 @@ __all__ = [
 ]
 
 
-def create_trimesh_from_geom_mesh(mesh_prim: Usd.Prim) -> trimesh.Trimesh:
-    """Reads the vertices and faces of a mesh prim.
-
-    The function reads the vertices and faces of a mesh prim and returns it. If the underlying mesh is a quad mesh,
-    it converts it to a triangle mesh.
-
-    Args:
-        mesh_prim: The mesh prim to read the vertices and faces from.
-
-    Returns:
-        A trimesh.Trimesh object containing the mesh geometry.
-    """
-    if mesh_prim.GetTypeName() != "Mesh":
+def read_triangle_mesh(mesh_prim: Usd.Prim) -> tuple[np.ndarray, np.ndarray]:
+    """Read local vertices (N, 3) and triangle indices (M, 3) without applying the USD prim transform."""
+    if not mesh_prim.IsA(UsdGeom.Mesh):
         raise ValueError(f"Prim at path '{mesh_prim.GetPath()}' is not a mesh.")
-    # cast into UsdGeomMesh
     mesh = UsdGeom.Mesh(mesh_prim)
+    points = np.asarray(mesh.GetPointsAttr().Get())
+    faces = convert_faces_to_triangles(
+        np.asarray(mesh.GetFaceVertexIndicesAttr().Get()), np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+    )
+    return points, faces
 
-    # read the vertices and faces
-    points = np.asarray(mesh.GetPointsAttr().Get()).copy()
 
-    # Load faces and convert to triangle if needed. (Default is quads)
-    num_vertex_per_face = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
-    indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get())
-    return trimesh.Trimesh(points, convert_faces_to_triangles(indices, num_vertex_per_face))
+def create_trimesh_from_geom_mesh(mesh_prim: Usd.Prim) -> trimesh.Trimesh:
+    """Create a Trimesh from the local geometry of a USD mesh prim."""
+    return trimesh.Trimesh(*read_triangle_mesh(mesh_prim))
 
 
 def create_trimesh_from_geom_shape(prim: Usd.Prim) -> trimesh.Trimesh:
-    """Converts a primitive object to a trimesh.
+    """Convert a USD mesh or geometric primitive to a Trimesh in its local coordinates.
 
     Args:
         prim: The prim that should be converted to a trimesh.
@@ -59,43 +51,26 @@ def create_trimesh_from_geom_shape(prim: Usd.Prim) -> trimesh.Trimesh:
         Prim transforms are not applied.
 
     Raises:
-        ValueError: If the prim is not a supported primitive. Check PRIMITIVE_MESH_TYPES for supported primitives.
+        ValueError: If the prim type is not in :data:`PRIMITIVE_MESH_TYPES`.
     """
-    if prim.GetTypeName() not in PRIMITIVE_MESH_TYPES:
-        raise ValueError(f"Prim at path '{prim.GetPath()}' is not a primitive mesh. Cannot convert to trimesh.")
-
-    return _MESH_CONVERTERS_CALLBACKS[prim.GetTypeName()](prim)
+    converter = _MESH_CONVERTERS.get(prim.GetTypeName())
+    if converter is None:
+        raise ValueError(f"Cannot convert USD type '{prim.GetTypeName()}' at '{prim.GetPath()}' to a Trimesh.")
+    return converter(prim)
 
 
 def convert_faces_to_triangles(faces: np.ndarray, point_counts: np.ndarray) -> np.ndarray:
-    """Converts quad mesh face indices into triangle face indices.
-
-    This function expects an array of faces (indices) and the number of points per face. It then converts potential
-    quads into triangles and returns the new triangle face indices as a numpy array of shape (n_faces_new, 3).
-
-    Args:
-        faces: The faces of the quad mesh as a one-dimensional array. Shape is (N,).
-        point_counts: The number of points per face. Shape is (N,).
-
-    Returns:
-        The new face ids with triangles. Shape is (n_faces_new, 3).
-    """
-    # check if the mesh is already triangulated
+    """Fan-triangulate flat USD face indices into an array of shape (num_triangles, 3), preserving winding."""
     if (point_counts == 3).all():
-        return faces.reshape(-1, 3)  # already triangulated
-    all_faces = []
+        return faces.reshape(-1, 3)
+    if (point_counts == 4).all():
+        return faces.reshape(-1, 4).take([0, 1, 2, 0, 2, 3], axis=1).reshape(-1, 3)
 
-    vertex_counter = 0
-    # Iterates over all faces of the mesh to triangulate them.
-    # could be very slow for large meshes
-    for num_points in point_counts:
-        # Triangulate n-gons (n>4) using fan triangulation
-        for i in range(num_points - 2):
-            triangle = np.array([faces[vertex_counter], faces[vertex_counter + 1 + i], faces[vertex_counter + 2 + i]])
-            all_faces.append(triangle)
-
-        vertex_counter += num_points
-    return np.asarray(all_faces)
+    # Every corner after the first two completes a triangle with the first and previous corners.
+    starts = np.cumsum(point_counts) - point_counts
+    first = np.repeat(starts, point_counts)
+    last = np.flatnonzero(np.arange(faces.size) >= first + 2)
+    return np.column_stack((faces[first[last]], faces[last - 1], faces[last]))
 
 
 """
@@ -161,14 +136,15 @@ def _create_cone_trimesh(prim: Usd.Prim) -> trimesh.Trimesh:
     return _align_length_axis(mesh, prim.GetAttribute("axis").Get())
 
 
-_MESH_CONVERTERS_CALLBACKS: dict[str, Callable[[Usd.Prim], trimesh.Trimesh]] = {
+_MESH_CONVERTERS: dict[str, Callable[[Usd.Prim], trimesh.Trimesh]] = {
     "Plane": _create_plane_trimesh,
     "Cube": _create_cube_trimesh,
     "Sphere": _create_sphere_trimesh,
     "Cylinder": _create_cylinder_trimesh,
     "Capsule": _create_capsule_trimesh,
     "Cone": _create_cone_trimesh,
+    "Mesh": create_trimesh_from_geom_mesh,
 }
 
-PRIMITIVE_MESH_TYPES = list(_MESH_CONVERTERS_CALLBACKS.keys())
-"""List of supported primitive mesh types that can be converted to a trimesh."""
+PRIMITIVE_MESH_TYPES = list(_MESH_CONVERTERS)
+"""USD prim types supported by :func:`create_trimesh_from_geom_shape`."""

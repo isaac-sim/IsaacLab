@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -11,6 +11,7 @@ import os
 import sys
 
 import gymnasium as gym
+import numpy as np
 import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -18,11 +19,14 @@ from isaaclab.cli import load_external_tasks
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 from isaaclab.utils.string import string_to_callable
+from isaaclab.visualizers import add_key_callbacks
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 logger = logging.getLogger(__name__)
+
+State = dict[str, "State | torch.Tensor | np.ndarray"]
 
 args_cli: argparse.Namespace
 """Parsed command line, set by :func:`_parse_args`."""
@@ -47,10 +51,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--validate_states",
         action="store_true",
         default=False,
-        help=(
-            "Validate if the states, if available, match between loaded from datasets and replayed. Only valid if"
-            " --num_envs is 1."
-        ),
+        help="Compare the recorded state with every field in the replayed scene. Requires --num_envs 1.",
     )
     parser.add_argument(
         "--validate_success_rate",
@@ -95,7 +96,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 is_paused = False
-is_paused = False
 
 
 def play_cb():
@@ -108,37 +108,67 @@ def pause_cb():
     is_paused = True
 
 
-def compare_states(state_from_dataset, runtime_state, runtime_env_index) -> (bool, str):
-    """Compare states from dataset and runtime.
+def _numpy_to_tensor(value: np.ndarray | np.generic, device: torch.device) -> torch.Tensor:
+    # Torch cannot wrap a reversed view, even if the reversed dimension has size one.
+    if any(stride < 0 for stride in value.strides):
+        value = value.copy()
+    return torch.as_tensor(value, device=device)
 
-    Args:
-        state_from_dataset: State from dataset.
-        runtime_state: State from runtime.
-        runtime_env_index: Index of the environment in the runtime states to be compared.
+
+def compare_states(state_from_dataset: State, runtime_state: State, runtime_env_index: int) -> tuple[bool, str]:
+    """Compare one recorded step with one environment, allowing an absolute error of 0.01.
+
+    The scene defines the fields to check. EpisodeData retains a leading dimension of size one
+    for the recorded step. Unbatched fields are also accepted.
 
     Returns:
-        bool: True if states match, False otherwise.
-        str: Log message if states don't match.
+        Whether the states match and the first differing component of each field.
+        Missing asset groups are reported alongside other mismatches.
+
+    Raises:
+        KeyError: If a recorded group lacks an asset or field.
+        ValueError: If field shapes differ.
     """
-    states_matched = True
-    output_log = ""
-    for asset_type in ["articulation", "rigid_object"]:
-        for asset_name in runtime_state[asset_type].keys():
-            for state_name in runtime_state[asset_type][asset_name].keys():
-                runtime_asset_state = runtime_state[asset_type][asset_name][state_name][runtime_env_index]
-                dataset_asset_state = state_from_dataset[asset_type][asset_name][state_name]
-                if len(dataset_asset_state.shape) == len(runtime_asset_state.shape) + 1:
-                    # Episode states keep their batch dimension (one row per recorded step).
-                    dataset_asset_state = dataset_asset_state[0]
-                if len(dataset_asset_state) != len(runtime_asset_state):
-                    raise ValueError(f"State shape of {state_name} for asset {asset_name} don't match")
-                for i in range(len(dataset_asset_state)):
-                    if abs(dataset_asset_state[i] - runtime_asset_state[i]) > 0.01:
-                        states_matched = False
-                        output_log += f'\tState ["{asset_type}"]["{asset_name}"]["{state_name}"][{i}] don\'t match\r\n'
-                        output_log += f"\t  Dataset:\t{dataset_asset_state[i]}\r\n"
-                        output_log += f"\t  Runtime: \t{runtime_asset_state[i]}\r\n"
-    return states_matched, output_log
+    mismatches = []
+
+    def compare(recorded, runtime):
+        if isinstance(runtime, dict):
+            for key, value in runtime.items():
+                keys.append(key)
+                compare(recorded[key], value)
+                keys.pop()
+            return
+
+        actual = runtime[runtime_env_index]
+        if isinstance(runtime, np.ndarray):
+            actual = _numpy_to_tensor(actual, recorded.device)
+        if isinstance(recorded, np.ndarray):
+            recorded = _numpy_to_tensor(recorded, actual.device)
+        if recorded.shape == (1, *actual.shape):
+            recorded = recorded[0]
+        if recorded.shape != actual.shape:
+            raise ValueError(
+                f"Shape mismatch for {'.'.join(keys)}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
+            )
+
+        matches = (recorded - actual).abs() <= 0.01
+        if matches.all():
+            return
+
+        # Report one component even when an entire mesh differs.
+        index = tuple(torch.nonzero_static(~matches, size=1)[0].tolist())
+        path = "".join(f'["{key}"]' for key in keys) + "".join(f"[{i}]" for i in index)
+        mismatches.append(f"\tState {path} differs: dataset {recorded[index].item()}, runtime {actual[index].item()}")
+
+    for group, assets in runtime_state.items():
+        if not assets:
+            continue
+        if group not in state_from_dataset:
+            mismatches.append(f'\tCannot validate "{group}": missing from the recorded step.')
+            continue
+        keys = [group]
+        compare(state_from_dataset[group], assets)
+    return not mismatches, "\n".join(mismatches)
 
 
 def replay_episodes_loop(  # noqa: C901
@@ -160,108 +190,72 @@ def replay_episodes_loop(  # noqa: C901
     """
     replayed_episode_count = 0
     recorded_episode_count = 0
-    current_episode_indices: list[int | None] = [None] * num_envs
     failed_demo_ids: list[int] = []
+    pending = (index for index in episode_indices_to_replay if index < episode_count)
+    active: dict[int, tuple[int, EpisodeData]] = {}
+    first_step = True
 
     with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while env.sim.is_running():
-            env_episode_data_map = {index: EpisodeData() for index in range(num_envs)}
-            first_loop = True
-            has_next_action = True
-            episode_ended = [False] * num_envs
-            while has_next_action:
-                # initialize actions with idle action so those without next action will not move
-                actions = idle_action.clone()
-                has_next_action = False
-                for env_id in range(num_envs):
-                    env_next_action = env_episode_data_map[env_id].get_next_action()
-                    if env_next_action is None:
-                        # check if the episode is successful after the whole episode_data is
-                        if (
-                            (success_term is not None)
-                            and (current_episode_indices[env_id]) is not None
-                            and (not episode_ended[env_id])
-                        ):
-                            if bool(success_term.func(env, **success_term.params)[env_id]):
-                                recorded_episode_count += 1
-                                plural_trailing_s = "s" if recorded_episode_count > 1 else ""
-
-                                print(
-                                    f"Successfully replayed {recorded_episode_count} episode{plural_trailing_s} out"
-                                    f" of {replayed_episode_count} demos."
-                                )
-                            else:
-                                # if not successful, add to failed demo IDs list
-                                cid = current_episode_indices[env_id]
-                                if cid is not None and cid not in failed_demo_ids:
-                                    failed_demo_ids.append(cid)
-
-                            episode_ended[env_id] = True
-
-                        next_episode_index = None
-                        while episode_indices_to_replay:
-                            next_episode_index = episode_indices_to_replay.pop(0)
-
-                            if next_episode_index < episode_count:
-                                episode_ended[env_id] = False
-                                break
-                            next_episode_index = None
-
-                        if next_episode_index is not None:
-                            replayed_episode_count += 1
-                            current_episode_indices[env_id] = next_episode_index
-                            print(f"{replayed_episode_count:4}: Loading #{next_episode_index} episode to env_{env_id}")
-                            episode_data = dataset_file_handler.load_episode(
-                                episode_names[next_episode_index], env.device
-                            )
-                            env_episode_data_map[env_id] = episode_data
-                            # Set initial state for the new episode
-                            initial_state = episode_data.get_initial_state()
-                            if reset_sim_buffer_each_episode:
-                                env.sim.reset()
-                            env.reset_to(initial_state, torch.tensor([env_id], device=env.device), is_relative=True)
-                            # Get the first action for the new episode
-                            env_next_action = env_episode_data_map[env_id].get_next_action()
-                            has_next_action = True
-                        else:
-                            continue
-                    else:
-                        has_next_action = True
-                    actions[env_id] = env_next_action
-                if not has_next_action:
-                    # Stop before stepping once every environment has exhausted its recorded actions.
-                    break
-                if first_loop:
-                    first_loop = False
-                else:
-                    while is_paused:
-                        env.sim.step_visualization()
+            actions = idle_action.clone()
+            for env_id in range(num_envs):
+                if env_id in active:
+                    index, episode = active[env_id]
+                    action = episode.get_next_action()
+                    if action is not None:
+                        actions[env_id] = action
                         continue
-                env.step(actions)
 
-                if state_validation_enabled:
-                    state_from_dataset = env_episode_data_map[0].get_next_state()
-                    if state_from_dataset is not None:
-                        print(
-                            f"Validating states at action-index: {env_episode_data_map[0].next_state_index - 1:4}",
-                            end="",
-                        )
-                        current_runtime_state = env.scene.get_state(is_relative=True)
-                        states_matched, comparison_log = compare_states(state_from_dataset, current_runtime_state, 0)
-                        if states_matched:
-                            print("\t- matched.")
-                        else:
-                            print("\t- mismatched.")
-                            print(comparison_log)
-            break
+                    del active[env_id]
+                    if success_term is not None:
+                        if bool(success_term.func(env, **success_term.params)[env_id]):
+                            recorded_episode_count += 1
+                            plural = "s" if recorded_episode_count > 1 else ""
+                            print(
+                                f"Successfully replayed {recorded_episode_count} episode{plural} out"
+                                f" of {replayed_episode_count} demos."
+                            )
+                        elif index not in failed_demo_ids:
+                            failed_demo_ids.append(index)
+
+                index = next(pending, None)
+                if index is None:
+                    continue
+                replayed_episode_count += 1
+                print(f"{replayed_episode_count:4}: Loading #{index} episode to env_{env_id}")
+                episode = dataset_file_handler.load_episode(episode_names[index], env.device)
+                active[env_id] = index, episode
+                if reset_sim_buffer_each_episode:
+                    env.sim.reset()
+                env.reset_to(episode.get_initial_state(), torch.tensor([env_id], device=env.device), is_relative=True)
+                actions[env_id] = episode.get_next_action()
+
+            if not active:
+                break
+            while is_paused and not first_step:
+                env.sim.step_visualization()
+            env.step(actions)
+            first_step = False
+
+            if state_validation_enabled:
+                index, episode = active[0]
+                if "states" not in episode.data:
+                    continue
+                step = episode.next_action_index - 1
+                recorded = episode.get_state(step)
+                if recorded is None:
+                    raise ValueError(f"Incomplete recorded state at action {step} in episode {index}")
+                matched, log = compare_states(recorded, env.scene.get_state(is_relative=True), 0)
+                result = "matched." if matched else "mismatched."
+                print(f"Validating states at action-index: {step:4}\t- {result}")
+                if log:
+                    print(log)
 
     return replayed_episode_count, recorded_episode_count, failed_demo_ids
 
 
 def main():
     """Replay episodes loaded from a file."""
-    global is_paused
-
     # Load dataset
     if not os.path.exists(args_cli.dataset_file):
         raise FileNotFoundError(f"The dataset file {args_cli.dataset_file} does not exist.")
@@ -308,7 +302,7 @@ def main():
     # Replay applies recorded actions without automatic episode resets.
     env_cfg.recorders = {}
 
-    with launch_simulation(env_cfg, args_cli):
+    with contextlib.closing(dataset_file_handler), launch_simulation(env_cfg, args_cli):
         replay_dataset(env_cfg, dataset_file_handler, episode_count, episode_indices_to_replay, success_term)
 
 
@@ -320,46 +314,37 @@ def replay_dataset(
     success_term,
 ):
     """Create the environment and replay the selected episodes of the dataset."""
-    from isaaclab.visualizers import add_key_callbacks
-
     num_envs = args_cli.num_envs
 
-    # create environment from loaded config
-    env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
-
-    # Determine if state validation should be conducted
-    state_validation_enabled = False
-    if args_cli.validate_states and num_envs == 1:
-        state_validation_enabled = True
-    elif args_cli.validate_states and num_envs > 1:
+    state_validation_enabled = args_cli.validate_states and num_envs == 1
+    if args_cli.validate_states and num_envs > 1:
         logger.warning("State validation is only supported with a single environment. Skipping state validation.")
 
-    # Get idle action (idle actions are applied to envs without next action)
-    if hasattr(env_cfg, "idle_action"):
-        idle_action = torch.tensor(env_cfg.idle_action, device=env.unwrapped.device).repeat(num_envs, 1)
-    else:
-        idle_action = torch.zeros(env.action_space.shape)
+    with gym.make(args_cli.task, cfg=env_cfg) as wrapped:
+        env = wrapped.unwrapped
+        if hasattr(env_cfg, "idle_action"):
+            idle_action = torch.tensor(env_cfg.idle_action, device=env.device).repeat(num_envs, 1)
+        else:
+            idle_action = torch.zeros(env.action_space.shape, device=env.device)
 
-    # reset before starting
-    env.reset()
-    add_key_callbacks(env.sim.visualizers, {"N": play_cb, "B": pause_cb})
-    print('Press "B" to pause and "N" to resume the replayed actions.')
+        env.reset()
+        add_key_callbacks(env.sim.visualizers, {"N": play_cb, "B": pause_cb})
+        print('Press "B" to pause and "N" to resume the replayed actions.')
 
-    episode_names = list(dataset_file_handler.get_episode_names())
-    replayed_episode_count, recorded_episode_count, failed_demo_ids = replay_episodes_loop(
-        env,
-        dataset_file_handler,
-        episode_names,
-        episode_count,
-        episode_indices_to_replay,
-        num_envs,
-        success_term,
-        state_validation_enabled,
-        idle_action,
-        args_cli.reset_sim_buffer_each_episode,
-    )
+        episode_names = list(dataset_file_handler.get_episode_names())
+        replayed_episode_count, recorded_episode_count, failed_demo_ids = replay_episodes_loop(
+            env,
+            dataset_file_handler,
+            episode_names,
+            episode_count,
+            episode_indices_to_replay,
+            num_envs,
+            success_term,
+            state_validation_enabled,
+            idle_action,
+            args_cli.reset_sim_buffer_each_episode,
+        )
 
-    # Close environment after replay in complete
     plural_trailing_s = "s" if replayed_episode_count > 1 else ""
     print(f"Finished replaying {replayed_episode_count} episode{plural_trailing_s}.")
 
@@ -371,8 +356,6 @@ def replay_dataset(
         if failed_demo_ids:
             print(f"\nFailed demo IDs ({len(failed_demo_ids)} total):")
             print(f"  {sorted(failed_demo_ids)}")
-
-    env.close()
 
 
 def run_replay_demos_cli(argv: list[str] | None = None) -> int:

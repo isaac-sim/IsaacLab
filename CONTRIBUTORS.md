@@ -100,6 +100,7 @@ Guidelines for modifications:
 * Dhananjay Shendre
 * Dhyan Thakkar
 * Diego Ferigo
+* Dmitry Maslennikov
 * Donguk Kim
 * Dongxuan Fan
 * Dorsa Rohani
@@ -115,6 +116,7 @@ Guidelines for modifications:
 * Felix Wang
 * Felix Yu
 * Frank Lai
+* fshamsfakhr
 * Gary Lvov
 * Giulio Romualdi
 * Grzegorz Malczyk
@@ -141,6 +143,7 @@ Guidelines for modifications:
 * Jiakai Zhang
 * Jichuan Hu
 * jih0
+* Jiming Yang
 * Jinghuan Shang
 * Jingzhou Liu
 * Jinqi Wei
@@ -182,6 +185,7 @@ Guidelines for modifications:
 * Mihir Kulkarni
 * Mingxue Gu
 * Mingyu Lee
+* minijinx
 * Muhong Guo
 * Narendra Dahile
 * Neel Anand Jawale
@@ -258,6 +262,7 @@ Guidelines for modifications:
 * Wei Yang
 * Weihua Zhang
 * Welf Rehberg
+* Will C. Forte
 * Xavier Nal
 * Xiaodi Yuan
 * Xinjie Yao

@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -680,10 +680,9 @@ class UsdExporter(BaseUsdExporter):
             # PADMM ones change the result only together with settings USD cannot state (rho_0, warm start method).
             builder = newton.ModelBuilder()
             newton.solvers.SolverKamino.register_custom_attributes(builder)
-            constraints = solver_cfg.to_solver_config().constraints
             for gain in ("alpha", "beta", "gamma"):
                 attribute = builder.custom_attributes[f"kamino:constraints_{gain}"]
-                value = float(getattr(constraints, gain))
+                value = float(getattr(solver_cfg.constraints, gain))
                 if not self._is_import_default(attribute, value):
                     edits.append(UsdEdit(path, attribute.usd_attribute_name, value))
         return edits

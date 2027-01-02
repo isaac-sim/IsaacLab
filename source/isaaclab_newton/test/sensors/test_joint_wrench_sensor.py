@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -6,6 +6,7 @@
 """Tests for the Newton JointWrenchSensor."""
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -18,7 +19,7 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.sim.schemas import PhysxJointCfg
 from joint_wrench_contract import test_joint_wrench_body_ordering, test_joint_wrench_frame  # noqa: F401
 
@@ -29,7 +30,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import Articulation, ArticulationCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.joint_wrench import JointWrenchSensor, JointWrenchSensorCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils import math as math_utils
@@ -113,18 +114,35 @@ class _NestedRootAntSceneCfg(InteractiveSceneCfg):
     wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
 
 
-@pytest.fixture
-def sim():
-    """Simulation context using the Newton backend."""
+def _newton_sim(solver_cfg: MJWarpSolverCfg | KaminoPADMMSolverCfg) -> Iterator[SimulationContext]:
+    """Yield a Newton simulation context stepping ``solver_cfg``."""
     sim_cfg = SimulationCfg(
         dt=1.0 / 200.0,
         physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(),
+            solver_cfg=solver_cfg,
             num_substeps=1,
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim_ctx:
         yield sim_ctx
+
+
+@pytest.fixture
+def sim() -> Iterator[SimulationContext]:
+    """Simulation context using the Newton backend."""
+    yield from _newton_sim(MJWarpSolverCfg())
+
+
+@pytest.fixture
+def kamino_sim() -> Iterator[SimulationContext]:
+    """Simulation context using the Newton backend with the Kamino solver."""
+    yield from _newton_sim(KaminoPADMMSolverCfg())
+
+
+@pytest.mark.integration
+def test_kamino_joint_wrench_frame(kamino_sim: SimulationContext, tmp_path: Path) -> None:
+    """Kamino reports the analytic reaction of the shared cross-backend joint-wrench fixture."""
+    test_joint_wrench_frame(kamino_sim, tmp_path)
 
 
 # ---------------------------------------------------------------------------

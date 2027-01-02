@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -151,7 +151,7 @@ def test_newton_shape_cfg_defaults_match_newton():
 
 def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     """The default must not override Newton's estimate, which grows with the world count."""
-    args = NewtonCollisionPipelineCfg().to_pipeline_args()
+    args = newton_backend.collision_pipeline_args(NewtonCollisionPipelineCfg())
     assert args["max_triangle_pairs"] is None
     assert args["include_static_kinematic_pairs"] is True
 
@@ -168,10 +168,10 @@ def test_hydroelastic_sdf_cfg_matches_newton_config():
     assert pos_cfg.anchor_contact is True
     assert pos_cfg.output_contact_surface is True
 
-    args = NewtonCollisionPipelineCfg(
+    cfg = NewtonCollisionPipelineCfg(
         sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True, mc_edge_clamp_min=0.0)
-    ).to_pipeline_args()
-    hydro_cfg = args["sdf_hydroelastic_config"]
+    )
+    hydro_cfg = newton_backend.collision_pipeline_args(cfg)["sdf_hydroelastic_config"]
     assert isinstance(hydro_cfg, HydroelasticSDF.Config)
     assert hydro_cfg.output_contact_surface is True
     assert hydro_cfg.mc_edge_clamp_min == 0.0
@@ -320,7 +320,7 @@ def test_all_shapes_sdf_provisions_analytic_colliders(device):
     assert builder.shape_sdf_padding[authored_sdf] == 0.02
     assert builder.shape_sdf_max_resolution[force_only] == 32
     assert builder.shape_sdf_narrow_band_range[force_only] == (-0.03, 0.04)
-    assert collision.to_pipeline_args()["speculative_contact_gap_max"] == 0.01
+    assert newton_backend.collision_pipeline_args(collision)["speculative_contact_gap_max"] == 0.01
     assert backend.model.shape_count == 7
     barrel_vertices = builder.shape_source[barrel].vertices
     assert np.hypot(barrel_vertices[:, 0], barrel_vertices[:, 1]).max() > 0.055
@@ -886,15 +886,13 @@ def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, capl
 
 
 def test_collision_cfg_is_rejected_when_the_solver_does_not_use_the_collision_pipeline():
-    backend = backend_stub(
-        cfg=NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg()),
-        model=None,
-        solver=SimpleNamespace(collision_pipeline=None),
-        solver_ops=SimpleNamespace(uses_collision_pipeline=lambda: False),
-    )
+    cfg = NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=True), collision_cfg=NewtonCollisionPipelineCfg())
+    builder = create_builder(cfg)
+    builder.add_shape_sphere(builder.add_body(), radius=0.1)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device="cpu"), builder, dt=0.01)
 
     with pytest.raises(ValueError, match="collision_cfg cannot be set"):
-        backend._allocate_contacts()
+        backend.init_solver()
 
 
 @pytest.mark.parametrize(

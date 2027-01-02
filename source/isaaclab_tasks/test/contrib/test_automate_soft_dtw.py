@@ -1,72 +1,44 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import importlib.util
-from pathlib import Path
+import math
 
 import pytest
 import torch
 
-
-def _load_soft_dtw_module():
-    module_path = Path(__file__).parents[2] / "isaaclab_tasks" / "contrib" / "automate" / "soft_dtw_cuda.py"
-    spec = importlib.util.spec_from_file_location("automate_soft_dtw_under_test", module_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+from isaaclab_tasks.contrib.automate.soft_dtw_cuda import SoftDTW
 
 
-def test_soft_dtw_hard_dtw_value():
-    soft_dtw = _load_soft_dtw_module()
-    criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.0)
-
+def test_soft_dtw_hard_dtw_value() -> None:
+    criterion = SoftDTW(use_cuda=False, device="cpu", gamma=0.0)
     x = torch.tensor([[[0.0], [1.0]]])
     y = torch.tensor([[[0.0], [2.0]]])
-
-    assert criterion(x, y) == pytest.approx(torch.tensor([1.0]))
-
-
-def test_normalized_soft_dtw_identical_sequences_are_zero():
-    soft_dtw = _load_soft_dtw_module()
-    criterion = soft_dtw.SoftDTW(use_cuda=True, device="cuda", gamma=0.1, normalize=True)
-
-    x = torch.tensor([[[0.0, 0.0], [1.0, 0.5], [2.0, 1.0]]])
-
-    assert criterion(x, x) == pytest.approx(torch.zeros(1), abs=1e-6)
+    torch.testing.assert_close(criterion(x, y), torch.tensor([1.0]))
 
 
-def test_soft_dtw_forward_with_lengths_matches_unpadded_calls():
-    soft_dtw = _load_soft_dtw_module()
-    criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.01)
-
-    torch.manual_seed(11)
-    x = torch.randn((3, 3, 2), dtype=torch.float32)
-    y = torch.zeros((3, 5, 2), dtype=torch.float32)
-    y_lengths = torch.tensor([2, 4, 5], dtype=torch.long)
-    for batch_id, y_length in enumerate(y_lengths.tolist()):
-        y[batch_id, :y_length] = torch.randn((y_length, 2), dtype=torch.float32)
-
-    with torch.no_grad():
-        actual = criterion.forward_with_lengths(x, y, y_lengths)
-        expected = torch.cat(
-            [criterion(x[i : i + 1], y[i : i + 1, : int(y_lengths[i].item())]) for i in range(x.shape[0])]
-        )
-
-    assert torch.allclose(actual, expected, atol=1e-6)
+@pytest.mark.parametrize("normalize", [False, True])
+def test_soft_dtw_forward_with_lengths_matches_unpadded_calls(normalize: bool) -> None:
+    criterion = SoftDTW(use_cuda=False, device="cpu", gamma=0.1, normalize=normalize)
+    x = torch.tensor([[[0.0], [0.5]], [[1.0], [0.5]]], requires_grad=True)
+    y = torch.tensor([[[0.5], [float("nan")], [float("nan")]], [[0.5], [0.25], [0.0]]])
+    expected = torch.cat((criterion(x[:1], y[:1, :1]), criterion(x[1:], y[1:])))
+    actual = criterion.forward_with_lengths(x, y, torch.tensor([1, 3]))
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), x), torch.autograd.grad(expected.sum(), x))
 
 
-def test_soft_dtw_backward_produces_finite_gradients():
-    soft_dtw = _load_soft_dtw_module()
-    criterion = soft_dtw.SoftDTW(use_cuda=False, device="cpu", gamma=0.01)
+def test_normalized_soft_dtw_broadcasts_unequal_sequences() -> None:
+    criterion = SoftDTW(use_cuda=True, device="cuda", normalize=True)
+    x = torch.zeros(1, 1, 1, requires_grad=True)
+    y = torch.tensor([[[1.0], [1.0]], [[2.0], [2.0]]], requires_grad=True)
 
-    torch.manual_seed(17)
-    x = torch.randn((2, 4, 3), dtype=torch.float32, requires_grad=True)
-    y = torch.randn((2, 5, 3), dtype=torch.float32)
-
-    criterion(x, y).sum().backward()
-
-    assert x.grad is not None
-    assert torch.isfinite(x.grad).all()
+    # X has one alignment with each Y. Each constant two-point Y has three zero-cost self-alignments.
+    torch.testing.assert_close(criterion(y, y), torch.zeros(2))
+    torch.testing.assert_close(criterion(x, y[:, :1]), torch.tensor([1.0, 4.0]))
+    cost = criterion(x, y)
+    torch.testing.assert_close(cost, torch.tensor([2.0, 8.0]) + 0.5 * math.log(3))
+    cost.sum().backward()
+    torch.testing.assert_close(x.grad, torch.full_like(x, -12.0))
+    torch.testing.assert_close(y.grad, 2 * y)

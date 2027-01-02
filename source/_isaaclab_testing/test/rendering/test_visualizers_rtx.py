@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -9,8 +9,6 @@ Kept apart from ``test_visualizers_kit``: OVRTX cannot share a process with Kit,
 that module launches at import.
 """
 
-import os
-import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -310,8 +308,6 @@ def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lig
         "newton.viewer.ViewerRTX.__init__",
         Mock(side_effect=AssertionError("RTX windows must use the simulation renderer, not construct ViewerRTX")),
     )
-    if sys.platform == "linux" and not os.environ.get("DISPLAY"):
-        monkeypatch.setenv("PYOPENGL_PLATFORM", "egl")
 
     texture = tmp_path / "red.hdr"
     texture.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n" + bytes((128, 0, 0, 129)) * 8)

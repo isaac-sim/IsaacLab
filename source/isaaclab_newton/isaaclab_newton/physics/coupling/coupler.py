@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -25,6 +25,7 @@ from isaaclab.utils import instantiate
 from isaaclab.utils.string import resolve_matching_names
 
 from ..mpm_solver_cfg import MPMSolverCfg
+from ..newton_backend import collision_pipeline_args
 from ..newton_collision_cfg import NewtonCollisionPipelineCfg
 from ..newton_manager_cfg import NewtonSolverCfg
 from ..newton_solver import NewtonSolver, solver_kwargs
@@ -97,7 +98,7 @@ def _build_proxy_coupled_solver(
                 raise ValueError(
                     "Proxy collision pipelines do not support sdf_all_shapes or speculative_contact_gap_max."
                 )
-            values["collision_pipeline"] = partial(CollisionPipeline, **collision_cfg.to_pipeline_args())
+            values["collision_pipeline"] = partial(CollisionPipeline, **collision_pipeline_args(collision_cfg))
         proxies.append(SolverCoupledProxy.Proxy(**values))
     coupling_values = solver_kwargs(SolverCoupledProxy.Config, cfg, deterministic_mode)
     coupling_values["proxies"] = proxies

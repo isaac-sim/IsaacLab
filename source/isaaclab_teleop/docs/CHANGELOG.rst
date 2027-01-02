@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.2 (2027-01-01)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed ``replay_demos --validate_states`` skipping cable, deformable, rigid object collection, and
+  surface gripper states. Replay reports missing asset groups and continues checking the rest of the scene.
+  A partial state recording now raises an error at the first action with missing data.
+* Fixed live teleoperation, recording and replay closing other workers' simulations after failed environment creation.
+
+
 7.0.1 (2026-12-31)
 ~~~~~~~~~~~~~~~~~~
 

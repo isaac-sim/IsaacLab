@@ -49,18 +49,14 @@ dependencies = [
     "warp-lang==1.20.1",
     "warp-nn>=0.5.0",
     "matplotlib>=3.10.3",
-    # pillow: floor, not exact — an exact pin below Isaac Sim's prebundled version forces a
-    # downgrade that deletes the prebundled copy other extensions symlink into (nvbugs 6410989).
-    "pillow>=13.0.0",
-    "botocore",  # omni.replicator.core S3 backend
-    "starlette>=1.3.1",  # livestream; minimum patched for current security advisories
+    "pillow>=13.0.0",  # security floor
     "ovstorage==0.3.0",
     "filelock",
     "lazy_loader>=0.4",
     # ----- project template generator -----
     "Jinja2",
     # Pink IK stack.
-    # pin-pink: Isaac Sim 6.x needs >=3.3, 3.4+ breaks pink_ik; daqp >0.8.5 changes behavior.
+    # pin-pink: 3.4+ breaks pink_ik; daqp >0.8.5 changes behavior.
     "pin ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pin-pink==3.3.0 ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "daqp==0.8.5 ; platform_system == 'Linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
@@ -74,7 +70,6 @@ dependencies = [
     # ----- tasks -----
     "tensorboard",
     "tensordict>=0.10.0",
-    "numba>=0.63.1",
     # ----- rl utilities -----
     # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
     "hydra-core>=1.4.0rc3",
@@ -102,7 +97,6 @@ dependencies = [
     "pycollada>=0.9",
     "resolve-robotics-uri-py>=0.4.0",
     "newton-usd-schemas>=0.9.0",
-    "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----
     "imgui-bundle>=1.93.101",
     "typing-extensions>=4.15.0",
@@ -136,8 +130,6 @@ test = [
     "pytest-xdist",
     "junitparser",
     "flaky",
-    # numba subclasses coverage.types.Tracer at import; >=7.6.1 restores that shim
-    "coverage>=7.6.1",
 ]
 
 # Everything a contributor needs: the test suite plus the documentation toolchain.
@@ -163,7 +155,6 @@ skrl = ["skrl[torch,warp]>=2.1.1"]
 skrl-jax = ["jax[cuda13] ; sys_platform == 'linux'", "skrl[jax]>=2.1.1"]
 
 rl-games = [
-    "aiohttp>=3.14.5",  # security floor
     "rl-games @ git+https://github.com/isaac-sim/rl_games.git@optional-ray",
     "gym",
     "standard-distutils",

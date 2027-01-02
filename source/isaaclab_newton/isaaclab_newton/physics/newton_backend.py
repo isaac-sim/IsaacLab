@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 import warp as wp
 from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State
+from newton.geometry import HydroelasticSDF
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
@@ -146,6 +147,18 @@ class NewtonCloneRecord:
     """Shape batches the scene data backend publishes as geometry."""
     initial_body_variants: tuple[tuple[int, int], ...] = ()
     """Initial ``(body, variant)`` selections resolved by the clone composition root."""
+
+
+def collision_pipeline_args(cfg: NewtonCollisionPipelineCfg | None) -> dict[str, Any]:
+    """Build Newton pipeline arguments, preserving Warp pressure functions and their data."""
+    if cfg is None:
+        return {"broad_phase": "explicit"}
+
+    args = vars(cfg).copy()
+    del args["sdf_all_shapes"]  # Applied to the builder before model finalization.
+    if cfg.sdf_hydroelastic_config is not None:
+        args["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**vars(cfg.sdf_hydroelastic_config))
+    return args
 
 
 def _configure_sdf_all_shapes(builder: ModelBuilder, cfg: NewtonCollisionPipelineCfg.SDFAllShapesCfg) -> list[int]:
@@ -580,10 +593,14 @@ class NewtonBackend:
                 f"Newton deterministic mode {mode.name} is not supported by {type(solver_cfg).__name__}, which"
                 f" supports at most {max_mode.name}. Request a weaker mode or select a solver that supports it."
             )
-        if self.cfg.collision_cfg is not None and (contact_max := self.cfg.collision_cfg.rigid_contact_max) is not None:
+        collision_cfg = self.cfg.collision_cfg
+        if collision_cfg is not None and collision_cfg.rigid_contact_max is not None:
             # Solver scratch and the collision pipeline must agree on the explicit contact capacity.
-            self.model.rigid_contact_max = contact_max
-        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, self._collision_args())
+            self.model.rigid_contact_max = collision_cfg.rigid_contact_max
+        collision_args = collision_pipeline_args(collision_cfg)
+        # Newton's collision pipeline supports at most run-to-run determinism.
+        collision_args["deterministic"] = min(mode, wp.DeterministicMode.RUN_TO_RUN)
+        ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, collision_args)
         solver = self.solver = ops.native
         # A newly built solver already reflects the setup-time model. Subsequent changes remain queued.
         self.model_changes.clear()
@@ -599,6 +616,15 @@ class NewtonBackend:
             self.timestamp += 1
         if not ops.single_state:
             ops.init_state(self.state_1)
+        if solver.collision_pipeline is None:
+            if ops.uses_collision_pipeline():
+                self.collision_pipeline = ops.create_collision_pipeline(**collision_args)
+            elif collision_cfg is not None:
+                raise ValueError(
+                    f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
+                    " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
+                    " use_mujoco_contacts=False)."
+                )
         self._allocate_contacts()
         kinds = set(observable_kinds or ())
         requested = kinds.union(*(cfg.class_type.observable_kinds for cfg in self.cfg.monitors))
@@ -933,39 +959,22 @@ class NewtonBackend:
     def _allocate_contacts(self) -> None:
         """Allocate contact storage; solver observables belong to initialization or sensor registration."""
         self.invalidate_graph()
-        model, solver, ops = self.model, self.solver, self.solver_ops
-        collision_cfg = self.cfg.collision_cfg
-        if solver.collision_pipeline is not None:
-            # The solver owns its pipeline, e.g. Kamino's Moreau integrator, and detects into its own contacts.
-            self.contacts = solver.contacts
-        elif not ops.uses_collision_pipeline():
-            if collision_cfg is not None:
-                raise ValueError(
-                    f"NewtonCfg.collision_cfg cannot be set while {type(solver).__name__} does not use Newton's"
-                    " collision pipeline. Remove collision_cfg, or configure the solver to use the pipeline (e.g."
-                    " use_mujoco_contacts=False)."
-                )
-            self.contacts = ops.create_contacts()
+        if self.solver.collision_pipeline is not None:
+            # Kamino's Moreau integrator detects into its own contacts.
+            self.contacts = self.solver.contacts
+        elif self.collision_pipeline is not None:
+            self.contacts = self.collision_pipeline.contacts()
+        else:
+            self.contacts = self.solver_ops.create_contacts()
             if self.contact_sensors and self.contacts is None:
                 # Native detectors need output storage when a sensor requests contact forces.
                 self.contacts = Contacts(
-                    rigid_contact_max=model.rigid_contact_max or 0,
+                    rigid_contact_max=self.model.rigid_contact_max or 0,
                     soft_contact_max=0,
                     device=self.device,
                 )
-        else:
-            if self.collision_pipeline is None:
-                self.collision_pipeline = ops.create_collision_pipeline(**self._collision_args())
-            self.contacts = self.collision_pipeline.contacts()
         if self.contacts is not None:
-            ops.prepare_contacts(self.contacts, self.collision_pipeline)
-
-    def _collision_args(self) -> dict[str, Any]:
-        """Return the :class:`~newton.CollisionPipeline` arguments of :attr:`NewtonCfg.collision_cfg`."""
-        collision_cfg = self.cfg.collision_cfg
-        args = collision_cfg.to_pipeline_args() if collision_cfg is not None else {"broad_phase": "explicit"}
-        args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
-        return args
+            self.solver_ops.prepare_contacts(self.contacts, self.collision_pipeline)
 
     def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""

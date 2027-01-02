@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -17,7 +17,7 @@ import pytest
 import isaaclab_tasks  # noqa: F401 -- triggers task registration
 
 # Lightweight config construction is stricter than full launch resolution.
-_FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "isaaclab_isaacsim", "scipy")
+_FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "isaaclab_isaacsim", "newton", "scipy")
 
 _ALL_ISAAC_TASKS = sorted(
     name for name in gymnasium.registry if name.startswith("Isaac-") or name == "IsaacContrib-NIST-Franka"
@@ -116,7 +116,7 @@ def test_config_load_does_not_import_backend_modules(task_name: str, all_cfg_che
     """Config loading must not import forbidden runtime modules.
 
     Config classes are pure data.  They must not pull in backend modules
-    (pxr, omni, carb, isaacsim) or heavyweight libraries (scipy).
+    (pxr, omni, carb, isaacsim, newton) or heavyweight libraries (scipy).
 
     Fix: use lazy_loader.attach_stub with .pyi stubs in __init__.py files,
     TYPE_CHECKING guards for annotation-only imports, and string references

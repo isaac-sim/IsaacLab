@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+8.0.4 (2027-01-01)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_contrib.sensors.tacsl_sensor.VisuoTactileSensor` placing tactile points incorrectly when the
+  elastomer mesh had quad faces, or a translation, rotation or scale relative to the elastomer body.
+* Fixed :class:`~isaaclab_contrib.terrains.TrailParallelRampsCfg` drawing a new height for every ramp instead of one height
+  for the tallest ramp. Clear cached trail terrains with parallel ramps to regenerate them.
+
+
 8.0.3 (2026-12-31)
 ~~~~~~~~~~~~~~~~~~
 

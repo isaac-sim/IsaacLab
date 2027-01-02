@@ -1,4 +1,4 @@
-# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# Copyright (c) 2022-2027, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from isaaclab.utils import configclass, to_dict
+from isaaclab.utils import configclass
 
 
 @configclass
@@ -310,22 +310,3 @@ class NewtonCollisionPipelineCfg:
 
     sdf_all_shapes: SDFAllShapesCfg | None = None
     """Optional strict SDF provisioning for every finite colliding shape."""
-
-    def to_pipeline_args(self) -> dict[str, Any]:
-        """Build keyword arguments for :class:`newton.CollisionPipeline`.
-
-        Converts this configuration into the dict expected by
-        ``CollisionPipeline.__init__``, handling nested config conversion
-        (e.g. :class:`HydroelasticSDFCfg` → ``HydroelasticSDF.Config``).
-
-        Returns:
-            Keyword arguments suitable for ``CollisionPipeline(model, **args)``.
-        """
-        from newton.geometry import HydroelasticSDF
-
-        cfg_dict = to_dict(self)
-        cfg_dict.pop("sdf_all_shapes", None)
-        cfg_dict.pop("sdf_hydroelastic_config", None)
-        if self.sdf_hydroelastic_config is not None:
-            cfg_dict["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**vars(self.sdf_hydroelastic_config))
-        return cfg_dict
