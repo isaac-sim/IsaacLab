@@ -205,6 +205,8 @@ class UsdFrameView(BaseFrameView):
 
         positions_array = Vt.Vec3dArray.FromNumpy(self._to_numpy(positions)) if positions is not None else None
         orientations_array = Vt.QuatdArray.FromNumpy(self._to_numpy(orientations)) if orientations is not None else None
+        if positions_array is None and orientations_array is None:
+            return
 
         xform_cache = UsdGeom.XformCache(Usd.TimeCode.Default())
 
@@ -219,21 +221,13 @@ class UsdFrameView(BaseFrameView):
                 if parent_prim.IsValid() and parent_prim.GetPath() != Sdf.Path.absoluteRootPath:
                     parent_world_tf = xform_cache.GetLocalToWorldTransform(parent_prim)
                     if orientations_array is None:
-                        # Preserve the prim's existing local orientation without introducing
-                        # scale/shear drift from non-uniform ancestor or local scales.
-                        local_rot_tf = Gf.Matrix4d()
-                        local_rot_tf.SetRotateOnly(
-                            xform_cache.GetLocalTransformation(prim)[0].RemoveScaleShear().ExtractRotationQuat()
-                        )
-                        offset_world = (local_rot_tf * parent_world_tf).ExtractTranslation()
-                        local_pos = parent_world_tf.GetInverse().TransformDir(world_pos - offset_world)
+                        # Preserve local orientation and scale; Transform() maps world points to parent local space.
+                        local_pos = parent_world_tf.GetInverse().Transform(world_pos)
                         local_quat = None
                     else:
-                        prim_tf = Gf.Matrix4d()
+                        prim_tf = xform_cache.GetLocalToWorldTransform(prim) if world_pos is None else Gf.Matrix4d()
                         if world_pos is not None:
                             prim_tf.SetTranslateOnly(world_pos)
-                        else:
-                            prim_tf.SetTranslateOnly(xform_cache.GetLocalToWorldTransform(prim).ExtractTranslation())
                         prim_tf.SetRotateOnly(world_quat)
                         local_tf = prim_tf * parent_world_tf.GetInverse()
                         local_pos = local_tf.ExtractTranslation()
