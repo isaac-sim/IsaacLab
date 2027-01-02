@@ -53,7 +53,6 @@ FORWARDED_NAMES = [
     "PhysxSpatialTendonPropertiesCfg",
 ]
 
-# Deprecated forwarded names that ``test_schemas_deprecation.py`` does not already cover.
 FORWARDED_MATERIAL_NAMES = [
     "DeformableBodyMaterialCfg",
     "RigidBodyMaterialCfg",

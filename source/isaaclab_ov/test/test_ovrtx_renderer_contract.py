@@ -82,7 +82,7 @@ _SPAWN = PinholeCameraCfg(
     clipping_range=(0.1, 1.0e5),
 )
 _SPLIT_IMAGE_SIZE = 64
-_SPLIT_CUBE_SIZE = 1.0
+SPLIT_CUBE_SIZE = 1.0
 _SPLIT_FAR_CUBE_X = 10.0
 _SPLIT_CUBES = (
     ("near", 0.0, "near_cube", (0.8, 0.1, 0.1)),
@@ -99,7 +99,7 @@ _SPLIT_CAMERA_POSITIONS = (
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
 
-def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
+def make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
         height=8,
         width=16,
@@ -110,7 +110,7 @@ def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
 
 
 def _make_ovrtx_camera_render_data(render_scope_name: str = "RenderCamera_0") -> OVRTXCameraRenderData:
-    spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
+    spec = SensorRenderSpec(make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
     return OVRTXCameraRenderData(spec, render_scope_name, [f"/World/envs/env_{i}/Camera" for i in range(2)], "auto")
 
 
@@ -184,7 +184,7 @@ def _make_mocked_scene_renderer(monkeypatch, use_ovstage: bool, clone_env_paths:
 
 
 @pytest.fixture(autouse=True)
-def _simulation_registry(monkeypatch):
+def simulation_registry(monkeypatch):
     from pxr import Usd
 
     from isaaclab.renderers import RenderContext
@@ -450,7 +450,7 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     """Reject unavailable modes before creating render products; accept compatible late cameras."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg.minimal_only = True
-    cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
+    cfg = replace(make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
         _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1))
@@ -874,7 +874,7 @@ def test_render_data_registration_dispatch_and_path_reuse(monkeypatch):
         renderer.create_render_data(replace(spec, cfg=SensorBaseCfg()), data_path=path)
     renderer.create_render_data(spec, data_path=path)
     assert renderer.get_lidar_prim_paths(path) == ("/World/envs/env_0/Lidar", "/World/envs/env_1/Lidar")
-    camera_cfg = _make_camera_cfg(["rgb"])
+    camera_cfg = make_camera_cfg(["rgb"])
     camera = replace(spec, cfg=camera_cfg, prim_paths=(camera_cfg.prim_path,))
     with pytest.raises(FileExistsError):
         renderer.create_render_data(camera, data_path=path)
@@ -1277,7 +1277,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     # with both.
     unsplit.spec.cfg.render_settings = RtxRenderSettingsCfg(samples_per_pixel=4)
     wrist_paths = [f"/World/envs/env_{i}/Wrist" for i in range(2)]
-    wrist_cfg = _make_camera_cfg(["rgb"])
+    wrist_cfg = make_camera_cfg(["rgb"])
     wrist_cfg.prim_path = "/World/envs/env_.*/Wrist"
     wrist_spec = SensorRenderSpec(wrist_cfg, "cpu", 2, tuple(wrist_paths), 2)
     split = OVRTXCameraRenderData(wrist_spec, "RenderCamera_1", wrist_paths, 1)
@@ -1372,7 +1372,7 @@ def _add_search_camera(
     The renderer reads the variable once, so the test gives each sensor its own value of ``max_envs``.
     """
     renderer._max_cameras_per_render_product = max_envs
-    cfg = _make_camera_cfg(["rgb"])
+    cfg = make_camera_cfg(["rgb"])
     cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
@@ -1592,7 +1592,7 @@ def test_ovrtx_render_does_not_search_without_auto(monkeypatch, caplog, max_envs
 def test_ovrtx_split_search_names_an_auto_sensor_without_one_camera_path_per_environment(monkeypatch, caplog):
     """A warning and the error note name an "auto" sensor that the search cannot split for lack of camera paths."""
     renderer, _ = _make_search_cameras(monkeypatch, False, 8, [])
-    cfg = _make_camera_cfg(["rgb"])
+    cfg = make_camera_cfg(["rgb"])
     # The camera is not below an environment root, so the renderer cannot complete its camera paths.
     cfg.prim_path = "/World/Camera"
     with caplog.at_level(logging.WARNING):
@@ -2287,7 +2287,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         assert renderer.visual_material_writer is not None
         sizes = ((96, 96), (384, 512)) if geometry == "rigid" else ((480, 640), (384, 512))
         for index, (height, width) in enumerate(sizes):
-            cfg = _make_camera_cfg(
+            cfg = make_camera_cfg(
                 ["rgb", "distance_to_image_plane"] if index == 0 else ["rgb", "distance_to_image_plane", "normals"]
             )
             cfg.height, cfg.width = height, width
@@ -2463,7 +2463,7 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, tmp_path):
     sim = SimulationContext.from_stage()
     sim.device = "cuda:0"
     sim.get_visualization_dt = lambda: 0.025
-    stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
+    stage, renderer = make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
     camera_path = "/World/envs/env_0/Camera"
     camera = UsdGeom.Camera.Define(stage, camera_path)
     camera.CreateProjectionAttr("orthographic")
@@ -2520,9 +2520,9 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, tmp_path):
     artifact_dir.mkdir(parents=True, exist_ok=True)
     try:
         renderer.prepare_stage(stage, 1)
-        cfg = _make_camera_cfg(["rgb", "motion_vectors", "distance_to_image_plane"])
+        cfg = make_camera_cfg(["rgb", "motion_vectors", "distance_to_image_plane"])
         cfg.height = cfg.width = 512
-        path, data = _add_live_camera(renderer, cfg, (camera_path,), torch.tensor([[0.0, 0, 5]], device="cuda:0"))
+        path, data = add_live_camera(renderer, cfg, (camera_path,), torch.tensor([[0.0, 0, 5]], device="cuda:0"))
         quats = convert_camera_frame_orientation_convention(
             torch.tensor([[0.0, 0, 0, 1.0]], device="cuda:0"), origin="opengl", target="world"
         )
@@ -2591,7 +2591,7 @@ def _segmentation_key(pixel: torch.Tensor) -> int | tuple[int, ...]:
     return int(pixel[0]) if pixel.numel() == 1 else tuple(pixel.tolist())
 
 
-def _make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg: OVRTXRendererCfg):
+def make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg: OVRTXRendererCfg):
     """Return an in-memory stage and a renderer on the GPU with a clone plan of ``num_envs`` environments.
 
     The stage has a dome light and the environment roots ``env_template.format(0)`` to ``num_env_xforms - 1``. The
@@ -2624,7 +2624,7 @@ def _make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg:
     return stage, renderer
 
 
-def _add_live_camera(
+def add_live_camera(
     renderer: OVRTXRenderer, camera_cfg: CameraCfg, camera_prim_paths: tuple[str, ...], positions: torch.Tensor
 ) -> tuple[str, CameraData]:
     """Register a camera sensor of ``camera_cfg`` with ``renderer``, with output buffers and one pose per environment.
@@ -2697,7 +2697,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     cfg = OVRTXRendererCfg(
         colorize_semantic_segmentation=colorize_semantic, colorize_instance_segmentation=colorize_instance
     )
-    stage, renderer = _make_live_scene(env_template, num_envs, 1 if use_ovstage else num_envs, cfg)
+    stage, renderer = make_live_scene(env_template, num_envs, 1 if use_ovstage else num_envs, cfg)
     # A render product has at most one simple shading type, and simple shading excludes rgb. So each simple shading
     # type needs a camera kind of its own.
     camera_kinds = [
@@ -2725,7 +2725,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         camera.AddTranslateOp().Set(Gf.Vec3d(*_SPLIT_CAMERA_POSITIONS[0]))
     for name, x, label, color in _SPLIT_CUBES:
         cube = UsdGeom.Cube.Define(stage, env_template.format(0) + f"/{name}")
-        cube.CreateSizeAttr(_SPLIT_CUBE_SIZE)
+        cube.CreateSizeAttr(SPLIT_CUBE_SIZE)
         cube.CreateDisplayColorAttr([color])
         cube.AddTranslateOp().Set(Gf.Vec3d(x, 0, 0))
         add_labels(cube.GetPrim(), [label])
@@ -2751,17 +2751,17 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     positions = torch.tensor(_SPLIT_CAMERA_POSITIONS, device="cuda:0")
     # The center pixel of each camera sees the top of a cube on the ground.
     center = _SPLIT_IMAGE_SIZE // 2
-    expected_depth = positions[:, 2] - _SPLIT_CUBE_SIZE / 2
+    expected_depth = positions[:, 2] - SPLIT_CUBE_SIZE / 2
     cameras = []
 
     def add_camera(data_types, max_envs):
         # One renderer start costs seconds, so the sensors share one renderer and the test gives each sensor its own
         # value.
         renderer._max_cameras_per_render_product = max_envs
-        camera_cfg = _make_camera_cfg(data_types)
+        camera_cfg = make_camera_cfg(data_types)
         camera_cfg.height = camera_cfg.width = _SPLIT_IMAGE_SIZE
         paths = tuple(env_template.format(i) + f"/cam{len(cameras)}" for i in range(1 if use_ovstage else num_envs))
-        cameras.append(_add_live_camera(renderer, camera_cfg, paths, positions))
+        cameras.append(add_live_camera(renderer, camera_cfg, paths, positions))
         return cameras[-1]
 
     def render(sensors):
@@ -3013,7 +3013,7 @@ def test_ovrtx_set_outputs_wraps_caller_torch_zero_copy():
         "depth": RenderBufferSpec(1, wp.float32),
         "motion_vectors": RenderBufferSpec(2, wp.float32),
     }
-    cfg = _make_camera_cfg(["rgb", *layouts])
+    cfg = make_camera_cfg(["rgb", *layouts])
     data = CameraData.allocate(
         data_types=cfg.data_types,
         height=8,
@@ -3118,7 +3118,7 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
     }
 
     for camera_id in range(2):
-        cfg = _make_camera_cfg(list(outputs))
+        cfg = make_camera_cfg(list(outputs))
         render_data = _register_camera(
             renderer,
             SensorRenderSpec(
@@ -3179,7 +3179,7 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
     monkeypatch.setattr(renderer, "_map_render_var_to_dlpack", contextlib.nullcontext)
 
     renderer._max_cameras_per_render_product = 3
-    cfg = _make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
+    cfg = make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
     render_data = _register_camera(renderer, SensorRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
     paths = render_data.render_product_paths
     assert paths == ("/RenderCamera_0/RenderProduct_0", "/RenderCamera_0/RenderProduct_1")
@@ -3552,7 +3552,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         _register_camera(
             renderer,
             SensorRenderSpec(
-                cfg=_make_camera_cfg(["depth"]),
+                cfg=make_camera_cfg(["depth"]),
                 device="cpu",
                 num_instances=len(paths[index]),
                 view_count=len(paths[index]),
@@ -3666,7 +3666,7 @@ def test_ovstage_camera_captures_share_a_prim():
         scene.populate(authored.ExportToString())
         data = []
         for index, camera_paths in enumerate((paths[:2], paths[1:])):
-            spec = SensorRenderSpec(_make_camera_cfg(["depth"]), "cuda:0", 2, tuple(camera_paths), 2)
+            spec = SensorRenderSpec(make_camera_cfg(["depth"]), "cuda:0", 2, tuple(camera_paths), 2)
             capture = OVRTXCameraRenderData(spec, f"Capture{index}", camera_paths, "all")
             captures.callback(capture.cleanup)
             capture.xform_binding = capture.resources.enter_context(scene.query(camera_paths))

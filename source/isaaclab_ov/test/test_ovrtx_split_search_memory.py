@@ -24,11 +24,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 # Local imports should be imported last
 from test_ovrtx_renderer_contract import (  # noqa: E402, F401  # isort: skip
-    _SPLIT_CUBE_SIZE,
-    _add_live_camera,
-    _make_camera_cfg,
-    _make_live_scene,
-    _simulation_registry,
+    SPLIT_CUBE_SIZE,
+    add_live_camera,
+    make_camera_cfg,
+    make_live_scene,
+    simulation_registry,
 )
 
 pytestmark = pytest.mark.ov
@@ -50,9 +50,9 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     num_envs, image_size, spp = 4, 1024, 40
     SimulationContext.from_stage().device = device
     env_template = "/World/envs/env_{}"
-    stage, renderer = _make_live_scene(env_template, num_envs, num_envs, OVRTXRendererCfg())
+    stage, renderer = make_live_scene(env_template, num_envs, num_envs, OVRTXRendererCfg())
     UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam0").AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
-    UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(_SPLIT_CUBE_SIZE)
+    UsdGeom.Cube.Define(stage, env_template.format(0) + "/cube").CreateSizeAttr(SPLIT_CUBE_SIZE)
 
     errors = []
     native_step = ovrtx.Renderer.step
@@ -67,13 +67,13 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     monkeypatch.setattr(ovrtx.Renderer, "step", recording_step)
     try:
         renderer.prepare_stage(stage, num_envs)
-        camera_cfg = _make_camera_cfg(["rgb"])
+        camera_cfg = make_camera_cfg(["rgb"])
         camera_cfg.height = camera_cfg.width = image_size
         camera_cfg.render_settings = RtxRenderSettingsCfg(
             samples_per_pixel=spp, attributes={"omni:rtx:post:aa:op": ("Token", "rtxaa")}
         )
         positions = torch.tensor([[0.0, 0.0, 5.0]] * num_envs, device=device)
-        path, data = _add_live_camera(
+        path, data = add_live_camera(
             renderer, camera_cfg, tuple(env_template.format(i) + "/cam0" for i in range(num_envs)), positions
         )
 
