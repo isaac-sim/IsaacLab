@@ -1,0 +1,1 @@
+* Fixed :class:`~isaaclab.sim.views.UsdFrameView` world-pose reads and writes under scaled parent prims to remove scale and shear before extracting rotations and preserve local orientation on position-only writes.

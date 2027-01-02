@@ -217,22 +217,27 @@ class UsdFrameView(BaseFrameView):
                 world_quat = orientations_array[idx] if orientations_array is not None else None
 
                 if parent_prim.IsValid() and parent_prim.GetPath() != Sdf.Path.absoluteRootPath:
-                    if positions_array is None or orientations_array is None:
-                        prim_tf = xform_cache.GetLocalToWorldTransform(prim)
-                        prim_tf.Orthonormalize()
-                        if world_pos is not None:
-                            prim_tf.SetTranslateOnly(world_pos)
-                        if world_quat is not None:
-                            prim_tf.SetRotateOnly(world_quat)
+                    parent_world_tf = xform_cache.GetLocalToWorldTransform(parent_prim)
+                    if orientations_array is None:
+                        # Preserve the prim's existing local orientation without introducing
+                        # scale/shear drift from non-uniform ancestor or local scales.
+                        local_rot_tf = Gf.Matrix4d()
+                        local_rot_tf.SetRotateOnly(
+                            xform_cache.GetLocalTransformation(prim)[0].RemoveScaleShear().ExtractRotationQuat()
+                        )
+                        offset_world = (local_rot_tf * parent_world_tf).ExtractTranslation()
+                        local_pos = parent_world_tf.GetInverse().TransformDir(world_pos - offset_world)
+                        local_quat = None
                     else:
                         prim_tf = Gf.Matrix4d()
-                        prim_tf.SetTranslateOnly(world_pos)
+                        if world_pos is not None:
+                            prim_tf.SetTranslateOnly(world_pos)
+                        else:
+                            prim_tf.SetTranslateOnly(xform_cache.GetLocalToWorldTransform(prim).ExtractTranslation())
                         prim_tf.SetRotateOnly(world_quat)
-
-                    parent_world_tf = xform_cache.GetLocalToWorldTransform(parent_prim)
-                    local_tf = prim_tf * parent_world_tf.GetInverse()
-                    local_pos = local_tf.ExtractTranslation()
-                    local_quat = local_tf.ExtractRotationQuat()
+                        local_tf = prim_tf * parent_world_tf.GetInverse()
+                        local_pos = local_tf.ExtractTranslation()
+                        local_quat = local_tf.RemoveScaleShear().ExtractRotationQuat()
                 else:
                     # Root-level prim: world == local
                     local_pos = world_pos
@@ -377,8 +382,7 @@ class UsdFrameView(BaseFrameView):
         positions = Vt.Vec3dArray(len(indices_list))
         orientations = Vt.QuatdArray(len(indices_list))
         for idx, prim_idx in enumerate(indices_list):
-            prim_tf = transform_of(self._prims[prim_idx])
-            prim_tf.Orthonormalize()
+            prim_tf = transform_of(self._prims[prim_idx]).RemoveScaleShear()
             positions[idx] = prim_tf.ExtractTranslation()
             orientations[idx] = prim_tf.ExtractRotationQuat()
 
