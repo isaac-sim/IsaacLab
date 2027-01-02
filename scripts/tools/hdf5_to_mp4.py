@@ -127,6 +127,11 @@ def write_demo_to_mp4(obs: h5py.Group, key: str, output_path: str, size: tuple[i
     is_depth = "depth" in key
     video = cv2.VideoWriter(output_path, cv2.VideoWriter_fourcc(*"mp4v"), framerate, size, isColor=not is_depth)
     try:
+        if not video.isOpened():
+            raise RuntimeError(
+                f"Could not open MP4 writer for '{output_path}' ({size[0]}x{size[1]} at {framerate} fps). "
+                "Check the output path and whether your OpenCV build supports mp4v encoding."
+            )
         for ix, frame in enumerate(frames):
             if is_depth:
                 depth = (frame[..., 0] - MIN_DEPTH) / (MAX_DEPTH - MIN_DEPTH)
