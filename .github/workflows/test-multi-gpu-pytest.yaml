@@ -100,9 +100,9 @@ jobs:
             ^\.github/actions/(run-tests|ecr-build-push-pull|detect-changes)/ :: Shared actions
 
   # One runner builds the image and runs every multi-GPU suite the change needs, one after another.
-  # It carries the required unit-test check name. The smoke name is reported by the job below.
+  # The jobs below report its failures under the required check names.
   test-multi-gpu-pytest:
-    name: Multi-GPU unit tests
+    name: Multi-GPU tests
     needs: [changes]
     if: >-
       needs.changes.outputs.unit == 'true' || needs.changes.outputs.smoke == 'true' ||
@@ -245,16 +245,28 @@ jobs:
               sys.exit(1)
           PY
 
-  # Required check name for the smoke steps above. Starts a runner only to fail when they might have.
-  test-multi-gpu-smoke-kitless:
-    name: Multi-GPU training smoke (kit-less)
+  # Required check names for the suites above. Each starts a runner only to fail, when the combined job
+  # did not pass and its own suite was selected.
+  test-multi-gpu-unit:
+    name: Multi-GPU unit tests
     runs-on: ubuntu-latest
-    needs: [test-multi-gpu-pytest]
-    if: always() && contains(fromJSON('["failure", "cancelled"]'), needs.test-multi-gpu-pytest.result)
-    steps:
+    needs: [changes, test-multi-gpu-pytest]
+    if: >-
+      always() && needs.changes.outputs.unit == 'true' &&
+      contains(fromJSON('["failure", "cancelled"]'), needs.test-multi-gpu-pytest.result)
+    steps: &combined-job-failed
       - run: |
           echo '::error::The combined multi-GPU job did not pass.'
           exit 1
+
+  test-multi-gpu-smoke-kitless:
+    name: Multi-GPU training smoke (kit-less)
+    runs-on: ubuntu-latest
+    needs: [changes, test-multi-gpu-pytest]
+    if: >-
+      always() && (needs.changes.outputs.smoke == 'true' || needs.changes.outputs.split_gpu == 'true') &&
+      contains(fromJSON('["failure", "cancelled"]'), needs.test-multi-gpu-pytest.result)
+    steps: *combined-job-failed
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-multi-gpu-smoke-kit:

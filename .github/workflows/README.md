@@ -53,7 +53,7 @@ status-check rules that reference them.
   | `isaaclab_assets` | Small packages, MP4 conversion and headless demos | `standalone demos (headless, non-Kit)` and the small package checks |
   | `isaaclab_newton` | Newton, neural, visualizer and golden-image helper tests | `isaaclab_visualizers` |
   | `isaaclab_ov` | OvPhysX, OVRTX and rendering correctness | `rendering-correctness-kitless (legacy)` |
-  | `Multi-GPU unit tests` | Device shards, training smoke and split rendering | `Multi-GPU training smoke (kit-less)` |
+  | `Multi-GPU tests` | Device shards, training smoke and split rendering | `Multi-GPU unit tests`, `Multi-GPU training smoke (kit-less)` |
 
 - The names in the last column, and `test-curobo`, are required by repository ruleset `16056339`. Their jobs start a runner only to fail when the combined job fails. Otherwise they are skipped, which counts as passing. Remove a job here once its name leaves the ruleset.
 - The two task jobs use `continue-on-error: true`, so only their own checks turn red when they fail. They limit concurrent simulations, to six in `isaaclab_tasks [1/3]` and three in `test-contrib-environments`, because more exhaust the memory of a 32 GB GPU.
