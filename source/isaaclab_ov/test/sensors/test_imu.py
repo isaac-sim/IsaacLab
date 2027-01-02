@@ -172,8 +172,30 @@ _DEVICES = ["cpu", "cuda:0"]
 
 
 # ===========================================================================
-# Constant-acceleration test (rigid bodies)
+# Constant-velocity / constant-acceleration tests (rigid bodies)
 # ===========================================================================
+
+
+@pytest.mark.parametrize("device", _DEVICES)
+def test_constant_velocity(sim_ctx, device):
+    """Writing the same velocity before every step adds no acceleration, so the falling ball reads zero."""
+    _spawn_envs(NUM_ENVS)
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    imu_ball = _make_imu(sim_ctx, "/World/env_[^/]+/ball")
+    sim_ctx.reset()
+
+    dt = sim_ctx.get_physics_dt()
+    velocity = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]], device=device).repeat(NUM_ENVS, 1)
+    for idx in range(10):
+        balls.write_root_velocity_to_sim(velocity)
+        balls.write_data_to_sim()
+        sim_ctx.step()
+        balls.update(dt)
+        imu_ball.update(dt, force_recompute=True)
+        # the first steps include the jump from rest
+        if idx > 1:
+            lin_acc_b = imu_ball.data.lin_acc_b.torch
+            torch.testing.assert_close(lin_acc_b, torch.zeros_like(lin_acc_b), rtol=0, atol=1e-3)
 
 
 @pytest.mark.parametrize("device", _DEVICES)

@@ -105,8 +105,9 @@ class TestExtractAllUint32TilesKernel:
 class TestExtractAllRgbaTilesKernel:
     """Tests for the RGB/RGBA case of ``extract_all_tiles_kernel``."""
 
-    def test_three_channel_output_skips_alpha(self):
-        """A 3-channel output buffer only copies RGB, even if the tiled input has an alpha channel."""
+    @pytest.mark.parametrize("num_channels", [2, 3, 4], ids=["motion_vectors", "rgb", "rgba"])
+    def test_output_channel_count_selects_the_copied_channels(self, num_channels):
+        """A narrower output takes the first channels of the 4-channel tiled input, and an RGBA output all of them."""
         num_cols = 1
         num_envs = 1
         tile_width = 2
@@ -120,7 +121,7 @@ class TestExtractAllRgbaTilesKernel:
         )
 
         tiled_wp = wp.array(tiled_np, dtype=wp.uint8, ndim=3, device=DEVICE)
-        output_wp = wp.zeros(shape=(1, 2, 2, 3), dtype=wp.uint8, device=DEVICE)
+        output_wp = wp.zeros(shape=(1, 2, 2, num_channels), dtype=wp.uint8, device=DEVICE)
 
         wp.launch(
             kernel=extract_all_tiles_kernel,
@@ -130,7 +131,9 @@ class TestExtractAllRgbaTilesKernel:
         )
         wp.synchronize()
 
-        expected = _reference_extract_all_tiles(tiled_np, num_envs, num_cols, tile_width, tile_height, 3, np.uint8)
+        expected = _reference_extract_all_tiles(
+            tiled_np, num_envs, num_cols, tile_width, tile_height, num_channels, np.uint8
+        )
         np.testing.assert_array_equal(output_wp.numpy(), expected)
 
 

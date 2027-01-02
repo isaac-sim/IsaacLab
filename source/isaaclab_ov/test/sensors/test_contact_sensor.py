@@ -14,8 +14,9 @@ Detailed-contact tests cover filtered positions and friction, optional tracking 
 force history, selective reset, multi-body indexing, and insufficient contact capacity.
 
 The ``disable_contact_processing`` PhysX/Kit setting is not available in the
-kitless OVPhysX flow; :func:`test_cube_contact_time` therefore drops that
-parametrize axis and runs once per device.
+kitless OVPhysX flow; :func:`test_cube_contact_time` and
+:func:`test_sphere_contact_time` therefore drop that parametrize axis and run
+once per device.
 """
 
 from __future__ import annotations
@@ -160,6 +161,25 @@ CUBE_CFG = ContactSensorRigidObjectCfg(
 )
 """Configuration of the cube prim."""
 
+SPHERE_CFG = ContactSensorRigidObjectCfg(
+    prim_path="/World/Objects/Sphere",
+    spawn=sim_utils.SphereCfg(
+        radius=0.25,
+        rigid_props=PhysxRigidBodyCfg(
+            disable_gravity=False,
+        ),
+        collision_props=sim_utils.UsdPhysicsCollisionCfg(
+            collision_enabled=True,
+        ),
+        activate_contact_sensors=True,
+        visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.4, 0.4, 0.6)),
+    ),
+    init_state=RigidObjectCfg.InitialStateCfg(pos=(0, 1.0, 1.0)),
+    contact_pose=torch.tensor([0, 1.0, 0.25, 1, 0, 0, 0]),
+    non_contact_pose=torch.tensor([0, 1.0, 1.0, 1, 0, 0, 0]),
+)
+"""Configuration of the sphere prim."""
+
 FLAT_TERRAIN_CFG = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
 """Configuration of the flat ground plane."""
 
@@ -215,6 +235,12 @@ def timing_terrain_seed() -> Iterator[None]:
 def test_cube_contact_time(device, timing_terrain_seed):
     """Checks contact sensor values for contact time and air time for a cube collision primitive."""
     _run_contact_sensor_test(CUBE_CFG, _SIM_DT, device, _TERRAINS, _DURATIONS)
+
+
+@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
+def test_sphere_contact_time(device, timing_terrain_seed):
+    """Checks contact sensor values for contact time and air time for a sphere collision primitive."""
+    _run_contact_sensor_test(SPHERE_CFG, _SIM_DT, device, _TERRAINS, _DURATIONS)
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
