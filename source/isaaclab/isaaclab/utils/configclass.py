@@ -184,11 +184,20 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
     Returns:
         An iterable of key-value pairs. Leaves have no children.
     """
-    if type(cfg) in _SCALARS:
+    cfg_type = type(cfg)
+    if cfg_type in _SCALARS:
         return ()
     if isinstance(cfg, (list, tuple)):
         return enumerate(cfg)
-    if isinstance(cfg, Mapping):
+    if isinstance(cfg, dict):
+        return cfg.items()
+    # Avoid populating the Mapping ABC caches for objects that cannot supply items().
+    # Inspect statically so a non-mapping config's items descriptor is never invoked.
+    if (
+        cfg_type.__getattribute__ is not object.__getattribute__
+        or hasattr(cfg_type, "__getattr__")
+        or inspect.getattr_static(cfg, "items", MISSING) is not MISSING
+    ) and isinstance(cfg, Mapping):
         return cfg.items()
     if not hasattr(cfg, "__dict__"):
         if dataclasses.is_dataclass(cfg) and not isinstance(cfg, type):
@@ -198,7 +207,7 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
         callable(cfg) and inspect.isroutine(cfg)
     ):
         return ()
-    declared = getattr(type(cfg), "__dataclass_fields__", ())
+    declared = getattr(cfg_type, "__dataclass_fields__", ())
     return ((k, v) for k, v in vars(cfg).items() if not k.startswith("_") or k in declared)
 
 
