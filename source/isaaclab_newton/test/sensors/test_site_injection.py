@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Site injection, sensor index validation, and hard-reset lifecycle tests."""
+"""Site injection, fixed child frame, sensor index validation, and hard-reset lifecycle tests."""
 
 import pytest
 import torch
@@ -13,7 +13,7 @@ from isaaclab_newton.sensors.frame_transformer.frame_transformer import FrameTra
 from newton import ModelBuilder
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import RigidObjectCfg
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import FrameTransformerCfg, ImuCfg, PvaCfg, RayCasterCfg
 from isaaclab.sensors.ray_caster.patterns import GridPatternCfg
@@ -135,6 +135,59 @@ def test_hard_resets_keep_sensor_sites(num_envs, device):
             for name, reading in readings.items():
                 torch.testing.assert_close(reading, first_pass[name], msg=lambda message: f"{name}: {message}")
             assert len(sim.backend_manager.backend.imu_sensors) == 1
+
+
+# ---------------------------------------------------------------------------
+# Fixed child frames
+# ---------------------------------------------------------------------------
+
+
+@configclass
+class ChildFrameSceneCfg(InteractiveSceneCfg):
+    """A cube with an IMU and a PVA sensor on a fixed child frame, which is turned 90 degrees about Z."""
+
+    env_spacing = 4.0
+    cube = _cube_cfg("Cube", 0.0)
+    mount = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Cube/mount",
+        spawn=sim_utils.SphereCfg(radius=0.01),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(0.3, 0.0, 0.0), rot=(0.0, 0.0, 0.70710678, 0.70710678)),
+    )
+    imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Cube/mount", offset=ImuCfg.OffsetCfg(pos=(0.2, 0.0, 0.0)))
+    pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Cube/mount", offset=PvaCfg.OffsetCfg(pos=(0.2, 0.0, 0.0)))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+@pytest.mark.integration
+def test_imu_and_pva_measure_at_fixed_child_frame(device):
+    """An IMU and a PVA sensor below a body measure at the child frame, composed with the configured offset.
+
+    The sites were requested on the child prim, which is not a body, so building the scene failed.
+
+    The sensors sit at (0.3, 0.2, 0) in the cube frame. The cube falls freely and spins at 2 rad/s about Z, so
+    the accelerometer reads only the centripetal acceleration, (-1.2, -0.8, 0) m/s^2 in the cube frame.
+    """
+    sim_cfg = SimulationCfg(device=device, dt=0.005, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
+    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(ChildFrameSceneCfg(num_envs=2), sim)
+        sim.reset()
+
+        def expect(reading: torch.Tensor, value: tuple[float, ...], atol: float = 1e-5) -> None:
+            expected = torch.tensor([value] * 2, device=reading.device)
+            torch.testing.assert_close(reading, expected, atol=atol, rtol=0.0)
+
+        spin = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 2.0]] * 2, device=sim.device)
+        scene["cube"].write_root_velocity_to_sim_index(root_velocity=spin)
+        scene["pva"].update(sim.get_physics_dt())
+        pva = scene["pva"].data
+        expect(pva.pos_w.torch - scene.env_origins, (0.3, 0.2, 1.0))
+        expect(pva.quat_w.torch, (0.0, 0.0, 0.70710678, 0.70710678))
+        expect(pva.lin_vel_b.torch, (0.6, 0.4, 0.0))
+
+        sim.step(visualize=False)
+        scene.update(sim.get_physics_dt())
+        expect(scene["imu"].data.ang_vel_b.torch, (0.0, 0.0, 2.0), atol=1e-3)
+        expect(scene["imu"].data.lin_acc_b.torch, (-0.8, 1.2, 0.0), atol=1e-2)
 
 
 # ---------------------------------------------------------------------------
